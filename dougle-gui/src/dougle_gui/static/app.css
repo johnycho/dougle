@@ -46,7 +46,7 @@ pre { background: var(--code); padding: 12px; border-radius: 8px; overflow-x: au
 pre code { background: none; padding: 0; }
 
 .shell { display: grid; grid-template-columns: 200px 1fr; min-height: 100vh; }
-.side { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--panel); }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; padding: 20px 12px; border-right: 1px solid var(--line); background: var(--panel); }
 .side a { color: var(--text); padding: 7px 10px; border-radius: 8px; }
 .side a:hover { background: var(--accent-soft); text-decoration: none; }
 .side a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -188,3 +188,25 @@ table.list th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .progress.running { background: var(--accent-soft); color: var(--accent); }
 .progress.done { background: var(--ok-soft); color: var(--ok); }
 .progress.failed, .progress.cancelled { background: var(--bad-soft); color: var(--bad); }
+
+.side-foot .status-wrap { position: relative; }
+.side-foot .status-panel { position: absolute; left: 0; bottom: calc(100% + 6px); width: 252px; z-index: 20; display: flex; flex-direction: column; gap: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 6px; }
+.side-foot .status-panel[hidden] { display: none; }
+.side-foot .status-summary { display: block; width: 100%; text-align: left; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 12px; color: var(--text); cursor: pointer; }
+.side-foot .status-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.side-foot .status-summary:hover, .side-foot .status-summary[aria-expanded="true"] { border-color: var(--accent); }
+.side-foot .status-items { display: flex; flex-direction: column; }
+.side-foot .srow { position: relative; display: flex; align-items: center; gap: 0; padding: 3px 0; min-width: 0; min-height: 24px; }
+.side-foot .srow + .srow { border-top: 1px solid var(--line); }
+.side-foot .srow .k { flex: none; width: 46px; color: var(--muted); font-size: 11px; }
+.side-foot .srow .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot .status-panel .foot-card { border: none; border-radius: 0; padding: 8px 6px; }
+.side-foot .status-panel .foot-card + .foot-card { border-top: 1px solid var(--line); }
+.side-foot .srow.warn .v { color: var(--warn); }
+.side-foot .srow.bad .v { color: var(--bad); }
+.side-foot .srow .switcher { margin-left: auto; }
+/* Account menus open to the right of their row so they cover neither the cards below nor the toggle above. */
+.side-foot .switch-menu { left: calc(100% + 10px); right: auto; top: 50%; bottom: auto; transform: translateY(-50%); width: 180px; }
+/* One line each, so switching the toggle never changes the card height. */
+.side-foot .switch-row b, .side-foot .switch-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-foot .switch-row > span { min-width: 0; }
