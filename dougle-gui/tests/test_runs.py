@@ -81,6 +81,17 @@ def test_follow_up_ask_resumes_session(fake_claude, tmp_path):
     assert err.value.code == "resume_not_allowed"
 
 
+def test_run_stays_running_between_turns_until_exit(fake_claude, tmp_path):
+    binary, _ = fake_claude
+    run = Runner(claude_bin=str(binary), workdir=tmp_path).start("ask", "LINGER")
+    deadline = time.time() + 10
+    while not run.result and time.time() < deadline:
+        time.sleep(0.05)
+    assert run.result == "최종 답변입니다." and run.status == "running"
+    wait(run)
+    assert run.status == "done" and run.result == "다음 턴"
+
+
 def test_failed_result_marks_run_failed(fake_claude, tmp_path):
     binary, _ = fake_claude
     run = wait(Runner(claude_bin=str(binary), workdir=tmp_path).start("ask", "FAIL"))

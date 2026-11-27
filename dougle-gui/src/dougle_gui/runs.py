@@ -136,12 +136,16 @@ class Run:
     secret: str = ""
     approvals: dict[str, dict] = field(default_factory=dict)
     stderr_thread: threading.Thread | None = None
+    # Outcome of the latest turn. The process can keep running after a result (a background task
+    # starts new turns), so the run status is settled only when it exits.
+    outcome: str | None = None
     process: subprocess.Popen | None = None
     cond: threading.Condition = field(default_factory=threading.Condition)
 
     def emit(self, event: dict) -> None:
         with self.cond:
             self.last_activity = time.time()
+            event.setdefault("at", round(self.last_activity, 3))
             if len(self.events) < MAX_EVENTS or event["kind"] == "exit":
                 self.events.append(event)
             if event["kind"] == "exit":
@@ -182,7 +186,7 @@ def _tool_summary(name: str, data: dict) -> str:
         value = data.get(key)
         if isinstance(value, str) and value:
             text = " ".join(value.split())
-            return text[:160] + ("…" if len(text) > 160 else "")
+            return text[:3000] + ("…" if len(text) > 3000 else "")
     return ""
 
 
@@ -424,15 +428,16 @@ class Runner:
                     run.turns = event.get("turns")
                     run.denials = event.get("denials") or []
                     run.session = event.get("session") or run.session
-                    run.status = "done" if event["ok"] else "failed"
+                    run.outcome = "done" if event["ok"] else "failed"
                 run.emit(event)
         code = run.process.wait()
         if run.stderr_thread is not None:
             run.stderr_thread.join(timeout=5)
         if run.status == "running":
-            run.status = "cancelled" if run.cancel_requested else "failed"
-        elif run.status == "done" and code != 0:
-            run.status = "failed"
+            if run.cancel_requested:
+                run.status = "cancelled"
+            else:
+                run.status = "done" if run.outcome == "done" and code == 0 else "failed"
         run.finished = time.time()
         run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
 

@@ -237,10 +237,22 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
     const result = event.reason === 'timeout' ? '거부 (10분 동안 응답 없음)'
       : event.reason === 'run_ended' ? '거부 (작업 종료)'
       : { allow: '허용', allow_always: '허용 (같은 요청 계속 허용)', deny: '거부' }[event.decision] || event.decision;
-    steps.appendChild(h(`<div class="${event.decision === 'deny' ? 'skip' : ''}" title="${esc(detail)}">- 승인: ${esc(tool)} ${esc(detail.slice(0, 120))} → ${esc(result)}</div>`));
+    steps.appendChild(h(`<div class="${event.decision === 'deny' ? 'skip' : ''}" title="${esc(detail)}">- 승인: ${esc(tool)} ${esc(detail)} → ${esc(result)}</div>`));
     steps.scrollTop = steps.scrollHeight;
   }
-  let texts = [];
+  // A run can go on for several turns (a background task starts new ones), so each finished turn's
+  // answer stays as its own block and the turn in progress shows its latest text below them.
+  const turns = [];
+  let live = '';
+  let answerMeta = '';
+  const clock = at => at ? new Date(at * 1000).toLocaleTimeString('ko-KR', { hour12: false }) : '';
+  const drawAnswer = () => {
+    const atBottom = answer.scrollHeight - answer.scrollTop - answer.clientHeight < 40;
+    const many = turns.length + (live ? 1 : 0) > 1;
+    const block = (text, at, cls) => `<div class="turn${cls}">${many && at ? `<div class="turn-at">${clock(at)}</div>` : ''}${markdown(text)}</div>`;
+    answer.innerHTML = turns.map(t => block(t.text, t.at, '')).join('') + (live ? block(live.text, live.at, ' live') : '') + answerMeta;
+    if (atBottom) answer.scrollTop = answer.scrollHeight;
+  };
   cancel.addEventListener('click', async () => { cancel.disabled = true; try { await api(`/api/runs/${runId}/cancel`, { body: {} }); } catch (e) { answer.insertAdjacentHTML('beforeend', errorBox(e)); } });
 
   // Progress line: running (elapsed, last activity, waiting for approval) or finished (duration).
@@ -297,14 +309,17 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
     else if (event.kind === 'stderr') steps.appendChild(h(`<div class="err">- ${esc(event.text)}</div>`));
     else if (event.kind === 'approval') { approvalCard(event); drawProgress(); refreshActive(); }
     else if (event.kind === 'approval_done') { approvalDone(event); drawProgress(); refreshActive(); }
-    else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${esc(event.tool)} ${esc(event.detail.slice(0, 160))}</div>`));
-    else if (event.kind === 'text') { texts.push(event.text); answer.innerHTML = markdown(texts[texts.length - 1]); }
+    else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${esc(event.tool)} ${esc(event.detail)}</div>`));
+    else if (event.kind === 'text') { live = { text: event.text, at: event.at }; drawAnswer(); }
     else if (event.kind === 'result') {
-      answer.innerHTML = markdown(event.text || texts[texts.length - 1] || '');
+      const text = event.text || (live && live.text) || '';
+      if (text) turns.push({ text, at: event.at || (live && live.at) });
+      live = '';
       const meta = [];
       if (event.turns) meta.push(`${event.turns}턴`);
       if (typeof event.cost === 'number') meta.push(`약 $${event.cost.toFixed(3)}`);
-      if (meta.length) answer.insertAdjacentHTML('beforeend', `<p class="hint">${meta.join(', ')}</p>`);
+      answerMeta = meta.length ? `<p class="hint">${meta.join(', ')}</p>` : '';
+      drawAnswer();
       if (event.denials && event.denials.length) {
         box.querySelector('.denials').innerHTML = `<div class="notice warn">실행하지 못한 도구가 있습니다. 승인 카드에서 거부했거나, 공유 준비 단계라 원격에 쓸 수 있는 명령이 막혔거나, 허용 목록 밖이었던 경우입니다. 자주 쓰는 도구라면 <code>dougle-gui --allow-tool &lt;규칙&gt;</code> 으로 미리 허용할 수 있습니다.<ul>${event.denials.map(d => `<li><code>${esc(d.tool)}</code> ${esc(d.detail)}</li>`).join('')}</ul></div>`;
       }
@@ -325,10 +340,16 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
   return box;
 }
 
+// Views that follow the run list register here; the sidebar poll feeds them, so runs started in other
+// tabs show up without a reload. A listener goes away once its element leaves the page.
+const runListeners = new Map();
+function onRuns(el, fn) { runListeners.set(el, fn); }
+
 async function refreshActive() {
   const el = document.getElementById('active-run');
   try {
     const runs = await api('/api/runs');
+    runListeners.forEach((fn, owner) => { if (owner.isConnected) fn(runs); else runListeners.delete(owner); });
     const running = runs.find(r => r.status === 'running');
     const waiting = running && running.pending_approvals > 0;
     el.innerHTML = running ? `<a href="#/run/${running.id}"><span class="spinner"></span> ${esc(KIND_LABEL[running.kind])} ${waiting ? '<strong>승인 대기</strong>' : '실행 중'}</a>` : '';
@@ -668,12 +689,16 @@ async function pageBot() {
     ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td>${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
 }
 
+const runsSignature = runs => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}`).join(',');
+
 async function pageRuns() {
-  setView('<h1>작업 기록</h1><p class="sub">불러오는 중입니다…</p>');
+  if (!document.getElementById('runs-page')) setView('<h1>작업 기록</h1><p class="sub">불러오는 중입니다…</p>');
   let runs;
   try { runs = await api('/api/runs'); } catch (e) { return setView('<h1>작업 기록</h1>' + errorBox(e)); }
-  setView(`<h1>작업 기록</h1><p class="sub">이 GUI 를 켠 뒤 실행한 작업입니다. GUI 를 끄면 목록은 사라지지만 지식 저장 결과는 남습니다.</p>
+  const seen = runsSignature(runs);
+  setView(`<h1 id="runs-page">작업 기록</h1><p class="sub">이 GUI 를 켠 뒤 실행한 작업입니다. GUI 를 끄면 목록은 사라지지만 지식 저장 결과는 남습니다.</p>
     <div class="panel">${runs.length ? `<table class="list"><thead><tr><th>시각</th><th>종류</th><th>내용</th><th>상태</th></tr></thead><tbody>${runs.map(r => `<tr><td>${new Date(r.created * 1000).toLocaleTimeString('ko-KR')}</td><td>${esc(KIND_LABEL[r.kind])}${r.phase === 'prepare' ? ' 준비' : r.phase === 'confirm' ? ' 게시' : ''}</td><td><a href="#/run/${r.id}">${esc(r.title)}</a></td><td>${esc(STATUS_LABEL[r.status] || r.status)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
+  onRuns(document.getElementById('runs-page'), list => { if (runsSignature(list) !== seen) pageRuns(); });
 }
 
 function pageRun(id) {
