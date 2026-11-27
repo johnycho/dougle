@@ -48,6 +48,7 @@ def cli(argv: list[str] | None = None) -> int:
     runner = Runner(
         claude_bin=args.claude_bin,
         allowed_tools=tuple(dict.fromkeys([*DEFAULT_ALLOWED_TOOLS, *args.allow_tool])),
+        auto_approve=not args.no_approval,
     )
     token = None
     if args.token or args.new_token:

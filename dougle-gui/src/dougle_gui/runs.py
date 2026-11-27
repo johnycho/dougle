@@ -39,6 +39,22 @@ _READ_COMMANDS = (
     "sort", "uniq", "cut", "tr", "jq", "base64", "stat", "file", "du", "basename",
     "dirname", "shasum", "date", "echo", "test",
 )
+# Read-only infrastructure lookups (caller identity, describe/list calls, cluster
+# reads) that answer questions about real state without changing it. Calls that
+# reveal secret values (`get-secret-value`, `kubectl get secret`) are not here.
+READ_ONLY_INFRA = (
+    "Bash(aws sts get-caller-identity:*)",
+    "Bash(aws configure list:*)",
+    "Bash(aws * describe-*)",
+    "Bash(aws * list-*)",
+    "Bash(kubectl config current-context:*)",
+    "Bash(kubectl config get-contexts:*)",
+    "Bash(kubectl get pods:*)",
+    "Bash(kubectl get deploy:*)",
+    "Bash(kubectl get cronjob:*)",
+    "Bash(kubectl get rollout:*)",
+    "Bash(kubectl describe pod:*)",
+)
 DEFAULT_ALLOWED_TOOLS = (
     "Skill",
     "Read",
@@ -52,6 +68,7 @@ DEFAULT_ALLOWED_TOOLS = (
     "Bash(git:*)",
     "Bash(gh:*)",
     *(f"Bash({name}:*)" for name in _READ_COMMANDS),
+    *READ_ONLY_INFRA,
 )
 
 # Remote writes are blocked while a publish is only being prepared. Read-only
@@ -228,8 +245,11 @@ class Runner:
         allowed_tools: tuple[str, ...] = DEFAULT_ALLOWED_TOOLS,
         extra_args: tuple[str, ...] = (),
         approval_timeout: float = APPROVAL_TIMEOUT,
+        auto_approve: bool = False,
     ):
         self.claude_bin = claude_bin
+        # When on, every prompt is allowed without a card; tools blocked outright still never run.
+        self.auto_approve = auto_approve
         # Set by the server once it knows its port; None means prompts are denied automatically.
         self.approval_url: str | None = None
         self.approval_timeout = approval_timeout
@@ -438,8 +458,9 @@ class Runner:
         key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = _approval_detail(tool_input)
-        if key in self.always_allowed:
-            run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail})
+        if self.auto_approve or key in self.always_allowed:
+            reason = "auto" if self.auto_approve else "always"
+            run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
             return {"behavior": "allow"}
         approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
         with run.cond:
@@ -482,6 +503,19 @@ class Runner:
                 self.always_allowed.add(approval["key"])
         run.emit({"kind": "approval_done", "id": approval_id, "decision": decision})
         return {"id": approval_id, "status": decision}
+
+    def set_auto_approve(self, on: bool) -> dict:
+        """Switch automatic approval; turning it on also allows the cards already waiting."""
+        self.auto_approve = on
+        if on:
+            for run in list(self.runs.values()):
+                with run.cond:
+                    pending = [a for a in run.approvals.values() if a["status"] == "pending"]
+                    for approval in pending:
+                        approval["status"] = "allow"
+                for approval in pending:
+                    run.emit({"kind": "approval_done", "id": approval["id"], "decision": "allow", "reason": "auto"})
+        return {"auto_approve": self.auto_approve}
 
     def shutdown(self) -> None:
         for run in list(self.runs.values()):

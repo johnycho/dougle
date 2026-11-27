@@ -34,6 +34,13 @@ const ERRORS = {
   preparation_not_finished: '게시 준비가 아직 끝나지 않았습니다.',
   already_confirmed: '이미 게시를 진행한 준비 결과입니다.',
   not_found: '찾을 수 없습니다.',
+  gh_account_unknown: 'gh 에 로그인돼 있지 않은 계정입니다. 터미널에서 gh auth login 으로 먼저 추가해 주세요.',
+  gh_switch_failed: 'GitHub 계정을 바꾸지 못했습니다.',
+  gh_switch_runs_active: '실행 중인 작업이 끝난 뒤 계정을 바꿔 주세요. 작업 도중 계정이 바뀌면 두 계정이 섞입니다.',
+  aws_cli_not_found: 'aws CLI 를 찾지 못했습니다. AWS CLI(또는 saml2aws)를 설치해 주세요.',
+  aws_login_unsupported_os: '터미널 창 자동 열기는 macOS 에서만 됩니다. 터미널에서 직접 로그인해 주세요.',
+  plugin_update_runs_active: '실행 중인 작업이 끝난 뒤 업데이트해 주세요.',
+  plugin_update_failed: '플러그인을 업데이트하지 못했습니다. 터미널에서 claude plugin update dougle@dougle-marketplace 를 실행해 보세요.',
 };
 function message(code) { return ERRORS[code] || `요청을 처리하지 못했습니다 (${code}).`; }
 
@@ -290,7 +297,7 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
     else if (event.kind === 'stderr') steps.appendChild(h(`<div class="err">- ${esc(event.text)}</div>`));
     else if (event.kind === 'approval') { approvalCard(event); drawProgress(); refreshActive(); }
     else if (event.kind === 'approval_done') { approvalDone(event); drawProgress(); refreshActive(); }
-    else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(이전에 계속 허용함): ${esc(event.tool)} ${esc(event.detail.slice(0, 160))}</div>`));
+    else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${esc(event.tool)} ${esc(event.detail.slice(0, 160))}</div>`));
     else if (event.kind === 'text') { texts.push(event.text); answer.innerHTML = markdown(texts[texts.length - 1]); }
     else if (event.kind === 'result') {
       answer.innerHTML = markdown(event.text || texts[texts.length - 1] || '');
@@ -674,6 +681,161 @@ function pageRun(id) {
   renderRun(document.getElementById('out'), id);
 }
 
+// ---- sidebar footer: approvals, accounts, plugin, environment -------------
+let awsExpiryTimer = null;
+function showAwsExpiry() {
+  clearInterval(awsExpiryTimer);
+  const el = document.getElementById('aws-expiry');
+  if (!el) return;
+  const end = new Date(el.dataset.expires);
+  if (isNaN(end)) { el.textContent = ''; return; }
+  const draw = () => {
+    const left = Math.floor((end - Date.now()) / 60000);
+    const at = end.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const dot = document.getElementById('aws-dot');
+    if (dot) dot.className = `dot ${left <= 0 ? 'bad' : left <= 30 ? 'warn' : 'ok'}`;
+    el.classList.toggle('bad', left <= 30);
+    el.textContent = left <= 0 ? '세션 만료됨'
+      : `${at} 만료(${left >= 60 ? `${Math.floor(left / 60)}시간 ` : ''}${left % 60}분 남음)`;
+  };
+  draw();
+  awsExpiryTimer = setInterval(draw, 60000);
+}
+
+async function whoami() {
+  const el = document.getElementById('whoami');
+  let who, cfg;
+  try { [who, cfg] = await Promise.all([api('/api/whoami'), api('/api/config')]); } catch (_) { el.textContent = ''; return; }
+  const aws = who.aws;
+  const awsLabel = aws ? esc(aws.role ? `${aws.account} · ${aws.role}` : aws.account) : '로그인 안 됨';
+  const accounts = who.gh_accounts || [];
+  el.innerHTML = `${cfg.approvals ? `<div class="foot-card">
+      <label class="switch-row" title="켜져 있으면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다. 켤 때 이미 떠 있는 카드도 허용합니다. GUI 를 다시 띄우면 켜진 상태로 돌아갑니다.">
+        <input type="checkbox" class="switch" id="auto-approve" ${cfg.auto_approve ? 'checked' : ''}>
+        <span><b>명령 실행 전 승인 묻지 않기</b><small id="auto-hint"></small></span>
+      </label>
+    </div>` : ''}
+    <div class="foot-card">
+      <div class="kv gh-row"><span class="k">GitHub</span><span class="v" title="GitHub CLI(gh) 로그인 계정. 가져오기·공유하기가 이 계정으로 저장소를 읽고 씁니다."><i class="dot ${who.gh ? 'ok' : 'bad'}"></i>${who.gh ? esc(who.gh) : '로그인 필요'}</span>
+        ${accounts.length > 1 ? `<button type="button" class="switcher" id="gh-switch" aria-haspopup="menu" aria-expanded="false" title="GitHub 계정 전환">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="switch-menu" id="gh-menu" role="menu" hidden><div class="menu-head">계정 전환</div>${accounts.map(a => `<button type="button" role="menuitem" data-login="${esc(a)}"${a === who.gh ? ' class="on" aria-current="true"' : ''}><span class="check">${a === who.gh ? '✓' : ''}</span>${esc(a)}</button>`).join('')}</div>` : ''}
+      </div>
+    </div>
+    <div class="foot-card">
+      <div class="kv" title="DB 조회·인프라 확인은 현재 AWS 자격증명으로 실행됩니다. 프로필: ${esc(aws ? aws.profile : '')}"><span class="k">AWS</span><span class="v"><i class="dot ${aws ? 'ok' : 'warn'}" id="aws-dot"></i>${awsLabel}</span></div>
+      ${aws && aws.expires ? `<div class="kv-sub" id="aws-expiry" data-expires="${esc(aws.expires)}"></div>` : ''}
+      ${who.aws_login ? `<button class="mini end" id="aws-login" title="터미널 창에서 ${esc(who.aws_login)} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.">${aws ? '재로그인' : '로그인'}</button>` : ''}
+    </div>
+    <div class="foot-card" id="plugin"><div class="kv" title="dougle 플러그인 버전"><span class="k">스킬</span><span class="v">확인 중…</span></div></div>
+    <div class="foot-card" id="env">
+      <div class="kv" title="${esc(who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.')}"><span class="k">Claude</span><span class="v"><i class="dot ${who.claude.path ? 'ok' : 'bad'}"></i>${who.claude.path ? esc(who.claude.version ? `v${who.claude.version}` : '연결됨') : '찾지 못함'}</span></div>
+      <div class="kv"><span class="k">Slack</span><span class="v" id="env-bot">확인 중…</span></div>
+      <div class="kv" title="${esc(cfg.store)}"><span class="k">저장소</span><span class="v" id="env-store">${esc(cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~'))}</span></div>
+    </div>`;
+  pluginBadge();
+  envStatus();
+  const auto = document.getElementById('auto-approve');
+  if (auto) {
+    const hint = () => {
+      document.getElementById('auto-hint').textContent = auto.checked ? 'DB·인프라 조회와 게시를 확인 없이 바로 실행' : '명령마다 확인 카드로 승인';
+    };
+    hint();
+    auto.addEventListener('change', async () => {
+      try { auto.checked = (await api('/api/approvals/auto', { body: { on: auto.checked } })).auto_approve; }
+      catch (_) { auto.checked = !auto.checked; }
+      hint();
+    });
+  }
+  const login = document.getElementById('aws-login');
+  if (login) login.addEventListener('click', () => awsLogin(aws));
+  const ghSwitch = document.getElementById('gh-switch');
+  if (ghSwitch) {
+    const menu = document.getElementById('gh-menu');
+    const close = () => { menu.hidden = true; ghSwitch.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey); };
+    const outside = ev => { if (!menu.contains(ev.target) && !ghSwitch.contains(ev.target)) close(); };
+    const onKey = ev => { if (ev.key === 'Escape') { close(); ghSwitch.focus(); } };
+    ghSwitch.addEventListener('click', () => {
+      if (!menu.hidden) return close();
+      menu.hidden = false;
+      ghSwitch.setAttribute('aria-expanded', 'true');
+      document.addEventListener('click', outside);
+      document.addEventListener('keydown', onKey);
+      (menu.querySelector('button:not(.on)') || menu.querySelector('button')).focus();
+    });
+    menu.querySelectorAll('[data-login]').forEach(item => item.addEventListener('click', async () => {
+      const to = item.dataset.login;
+      close();
+      if (to === who.gh) return;
+      if (!confirm(`GitHub 계정을 ${who.gh || '(없음)'} → ${to} 로 바꿀까요? 이후 가져오기·공유하기가 ${to} 계정으로 실행됩니다.`)) return;
+      ghSwitch.disabled = true;
+      try { await api('/api/gh/switch', { body: { login: to } }); } catch (e) { alert(message(e.message || e)); }
+      whoami();
+    }));
+  }
+  showAwsExpiry();
+}
+
+// Plugin version with an always-present button: a click checks the marketplace again and updates when newer.
+async function pluginBadge() {
+  const el = document.getElementById('plugin');
+  let st;
+  try { st = await api('/api/plugin'); } catch (_) { return; }
+  el.innerHTML = `<div class="kv" title="dougle 플러그인 버전. 작업마다 Claude 를 새로 띄우므로 업데이트하면 다음 작업부터 바로 적용됩니다."><span class="k">스킬</span><span class="v">${st.installed ? esc(st.installed) : '설치 안 됨'}</span><button class="mini${st.update_available ? ' primary' : ''}" id="plugin-action" title="마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.">${st.update_available ? `${esc(st.latest)} 업데이트` : '업데이트'}</button></div>`;
+  document.getElementById('plugin-action').addEventListener('click', async ev => {
+    const button = ev.target;
+    button.disabled = true;
+    button.textContent = '확인 중…';
+    try {
+      const now = await api('/api/plugin?fresh=1');
+      if (!now.update_available) {
+        alert(now.latest ? `최신 버전(${now.installed})입니다.` : '최신 버전을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
+        return pluginBadge();
+      }
+      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 다음 작업부터 새 버전이 쓰입니다.`)) return pluginBadge();
+      button.textContent = '업데이트 중…';
+      const after = await api('/api/plugin/update', { body: {} });
+      alert(`dougle ${after.installed} 로 업데이트했습니다.`);
+    } catch (e) { alert(message(e.message || e)); }
+    pluginBadge();
+  });
+}
+
+async function envStatus() {
+  const bot = document.getElementById('env-bot');
+  const store = document.getElementById('env-store');
+  api('/api/bot').then(({ bot: b }) => {
+    const state = !b.installed ? ['', '설치 안 됨'] : b.error ? ['bad', '상태 확인 실패']
+      : b.status ? (b.status.running ? ['ok', '실행 중'] : ['warn', '중지됨']) : ['', '알 수 없음'];
+    bot.innerHTML = `<a href="#/bot"><i class="dot ${state[0]}"></i>${state[1]}</a>`;
+  }).catch(() => { bot.textContent = '확인 실패'; });
+  api('/api/overview').then(o => {
+    store.parentElement.insertAdjacentHTML('afterend', `<div class="kv-sub">${o.exists ? `주제 ${o.topics}개 · 소스 ${o.sources}개` : '아직 없음'}</div>`);
+  }).catch(() => {});
+}
+
+// The login runs in a terminal (password, MFA, role); watch the caller identity until it changes.
+let awsPoll = null;
+async function awsLogin(before) {
+  const button = document.getElementById('aws-login');
+  try { await api('/api/aws/login', { body: {} }); } catch (e) { return alert(message(e.message || e)); }
+  button.disabled = true;
+  button.textContent = '터미널에서 로그인 중…';
+  const was = before ? before.account : '';
+  const started = Date.now();
+  clearInterval(awsPoll);
+  awsPoll = setInterval(async () => {
+    let who, login;
+    try { [who, login] = await Promise.all([api('/api/whoami'), api('/api/aws/login')]); } catch (_) { return; }
+    const now = who.aws ? who.aws.account : '';
+    if (login.login !== 'running' || (now && now !== was) || Date.now() - started > 11 * 60 * 1000) {
+      if (login.login === 'kept') alert('AWS 로그인이 실패해 터미널 창을 열어 두었습니다. 창의 오류를 확인해 주세요.');
+      clearInterval(awsPoll);
+      whoami();
+    }
+  }, 4000);
+}
+
 // ---- router --------------------------------------------------------------
 function route() {
   closeStreams();
@@ -702,4 +864,5 @@ window.addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshActive(); });
 route();
 refreshActive();
+whoami();
 setInterval(refreshActive, 4000);
