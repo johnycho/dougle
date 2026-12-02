@@ -236,23 +236,32 @@ function markdown(src) {
 
 // ---- run rendering (shared by ask / connect / publish / runs) ------------
 const KIND_LABEL = { ask: '질문', connect: '연결', fetch: '가져오기', publish: '공유' };
-const STATUS_LABEL = { running: '실행 중', done: '완료', failed: '실패', cancelled: '취소됨', interrupted: '중단됨(GUI 재시작)' };
+// Every state shown on the page (run list, run head, progress line, sidebar, tab title) takes its emoji and words
+// from here: `waiting` is an open approval, `unpublished` a publish preparation not confirmed yet, and `step` a
+// finished run that a later step of the same job continued.
+const STATUS_LABEL = { running: '실행 중', waiting: '승인 대기', done: '완료', failed: '실패', cancelled: '취소됨',
+  interrupted: '중단됨(GUI 재시작)', unpublished: '게시 전', step: '이 단계 완료' };
+const STATUS_ICON = { running: '⏳', waiting: '✋', done: '✅', failed: '❌', cancelled: '⏹️', interrupted: '⚠️',
+  unpublished: '📝', step: '☑️' };
+const statusText = key => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL[key]}` : STATUS_LABEL[key] || key;
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
 const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
 // The first run of a run's job; a server from before jobs had roots answers without one.
 const rootOf = r => r.root || r.id;
 // A run an automation started (server `source`, e.g. a Slack relay) rather than a person in this GUI.
-const sourceChip = r => r.source ? ` <span class="chip accent" title="${esc(r.source)}">자동화</span>` : '';
+const sourceChip = r => r.source ? ` <span class="chip accent" title="${esc(r.source)}">🤖 자동화</span>` : '';
+const waitingChip = () => ` <span class="chip warn">${statusText('waiting')}</span>`;
+const unpublishedChip = () => `<span class="chip warn" title="준비 결과를 확인하고 게시해야 팀 저장소에 올라갑니다.">${statusText('unpublished')}</span>`;
 // A run's state as the run list shows it; `step` marks a finished run that a later step of the same job continued.
 function runStateHtml(status, pending, step) {
   if (!status) return '';
-  if (status === 'running') return `<span class="spinner"></span> 실행 중${pending ? ' <span class="chip warn">승인 대기</span>' : ''}`;
-  return esc(step && status === 'done' ? '이 단계 완료' : STATUS_LABEL[status] || status);
+  if (status === 'running') return esc(statusText('running')) + (pending ? waitingChip() : '');
+  return esc(statusText(step && status === 'done' ? 'step' : status));
 }
 // The state of a whole job from its last run: a finished publish preparation still waits for the confirmation.
 function jobStateHtml(last) {
-  if (last.phase === 'prepare' && last.status === 'done') return '<span class="chip warn" title="준비 결과를 확인하고 게시해야 팀 저장소에 올라갑니다.">게시 전</span> 준비 완료';
+  if (last.phase === 'prepare' && last.status === 'done') return `${unpublishedChip()} 준비 완료`;
   return runStateHtml(last.status, last.pending);
 }
 
@@ -330,15 +339,17 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
     if (timing.status === 'running') {
       const parts = [`${duration(now - timing.created)} 경과`, `마지막 활동 ${duration(now - timing.last)} 전`];
       progress.className = 'progress running';
-      progress.innerHTML = waiting ? `<strong>승인을 기다리는 중입니다.</strong> 아래 카드에서 허용이나 거부를 눌러 주세요. (${parts.join(', ')})`
-        : `<strong>진행 중입니다.</strong> ${parts.join(', ')}`;
+      progress.innerHTML = waiting ? `<strong>${STATUS_ICON.waiting} 승인을 기다리는 중입니다.</strong> 아래 카드에서 허용이나 거부를 눌러 주세요. (${parts.join(', ')})`
+        : `<strong>${STATUS_ICON.running} 진행 중입니다.</strong> ${parts.join(', ')}`;
     } else {
       const took = timing.finished ? `, ${duration(timing.finished - timing.created)} 걸림` : '';
       // A preparation is never the end of a publish; the job's state is in the head of its first box.
-      const done = box.dataset.phase === 'prepare' ? '이 단계 완료' : '완료했습니다';
-      const label = { done, failed: '실패했습니다', cancelled: '취소했습니다', interrupted: 'GUI 가 다시 시작되면서 중단됐습니다' }[timing.status] || timing.status;
+      const step = box.dataset.phase === 'prepare' && timing.status === 'done';
+      const label = step ? STATUS_LABEL.step : { done: '완료했습니다', failed: '실패했습니다', cancelled: '취소했습니다',
+        interrupted: 'GUI 가 다시 시작되면서 중단됐습니다' }[timing.status] || timing.status;
+      const icon = STATUS_ICON[step ? 'step' : timing.status];
       progress.className = `progress ${timing.status}`;
-      progress.innerHTML = `<strong>${esc(label)}</strong>${took}`;
+      progress.innerHTML = `<strong>${icon ? icon + ' ' : ''}${esc(label)}</strong>${took}`;
     }
   }
   function setStatus(status) {
@@ -392,7 +403,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
     } else if (event.kind === 'exit') {
       if (event.finished) timing.finished = event.finished;
       setStatus(event.status);
-      if (document.hidden) document.title = `(${STATUS_LABEL[event.status] || event.status}) Dougle`;
+      if (document.hidden) document.title = `${STATUS_ICON[event.status] || `(${STATUS_LABEL[event.status] || event.status})`} Dougle`;
       box.querySelector('.log').open = false;
       if (event.status !== 'done' && !answer.textContent.trim()) answer.innerHTML = `<div class="notice bad">작업이 ${esc(STATUS_LABEL[event.status] || event.status)} 상태로 끝났습니다. 진행 과정을 확인해 주세요.</div>`;
     }
@@ -466,8 +477,8 @@ async function refreshActive() {
     runListeners.forEach((fn, owner) => { if (owner.isConnected) fn(runs); else runListeners.delete(owner); });
     const running = runs.find(r => r.status === 'running');
     const waiting = running && running.pending_approvals > 0;
-    el.innerHTML = running ? `<a href="#/run/${running.id}"><span class="spinner"></span> ${esc(KIND_LABEL[running.kind])} ${waiting ? '<strong>승인 대기</strong>' : '실행 중'}</a>` : '';
-    if (waiting) document.title = '(승인 대기) Dougle';
+    el.innerHTML = running ? `<a href="#/run/${running.id}">${esc(KIND_LABEL[running.kind])} ${waiting ? `<strong>${statusText('waiting')}</strong>` : statusText('running')}</a>` : '';
+    if (waiting) document.title = `${STATUS_ICON.waiting} Dougle`;
     else if (!document.hidden) document.title = 'Dougle';
   } catch (_) { el.textContent = ''; }
 }
@@ -817,8 +828,8 @@ async function pageRuns() {
       const last = chainOf(r)[0];
       const kind = esc(KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
       const state = last.phase === 'prepare' && last.status === 'done'
-        ? '<span class="chip warn" title="준비 결과를 확인하고 게시해야 팀 저장소에 올라갑니다.">게시 전</span>'
-        : esc(STATUS_LABEL[last.status] || last.status) + (last.pending_approvals ? ' <span class="chip warn">승인 대기</span>' : '');
+        ? unpublishedChip()
+        : esc(statusText(last.status)) + (last.pending_approvals ? waitingChip() : '');
       return `<tr><td class="nowrap">${when(r.created)}</td><td class="nowrap">${kind}${sourceChip(r)}</td><td class="msg" title="${esc(r.title)}"><a href="#/run/${r.id}">${esc(r.title)}</a></td>${noted ? `<td>${notes[i] || '<span class="hint">-</span>'}</td>` : ''}<td class="nowrap">${state}</td></tr>`;
     }).join('')}</tbody></table>` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
   onRuns(document.getElementById('runs-page'), list => { if (runsSignature(list) !== seen) pageRuns(); });
