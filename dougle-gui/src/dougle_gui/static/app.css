@@ -209,7 +209,7 @@ table.list td.msg { min-width: 10em; }
 .progress { font-size: 13px; border-radius: 8px; padding: 6px 10px; margin: 2px 0 6px; background: var(--code); color: var(--muted); }
 .progress.running { background: var(--accent-soft); color: var(--accent); }
 .progress.done { background: var(--ok-soft); color: var(--ok); }
-.progress.failed, .progress.cancelled { background: var(--bad-soft); color: var(--bad); }
+.progress.failed, .progress.cancelled, .progress.interrupted { background: var(--bad-soft); color: var(--bad); }
 
 .side-foot .status-wrap { position: relative; }
 .side-foot .status-panel { position: absolute; left: 0; bottom: calc(100% + 6px); width: 252px; z-index: 20; display: flex; flex-direction: column; gap: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 6px; }

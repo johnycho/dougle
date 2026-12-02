@@ -236,7 +236,7 @@ function markdown(src) {
 
 // ---- run rendering (shared by ask / connect / publish / runs) ------------
 const KIND_LABEL = { ask: '질문', connect: '연결', fetch: '가져오기', publish: '공유' };
-const STATUS_LABEL = { running: '실행 중', done: '완료', failed: '실패', cancelled: '취소됨' };
+const STATUS_LABEL = { running: '실행 중', done: '완료', failed: '실패', cancelled: '취소됨', interrupted: '중단됨(GUI 재시작)' };
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
 const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
@@ -336,7 +336,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
       const took = timing.finished ? `, ${duration(timing.finished - timing.created)} 걸림` : '';
       // A preparation is never the end of a publish; the job's state is in the head of its first box.
       const done = box.dataset.phase === 'prepare' ? '이 단계 완료' : '완료했습니다';
-      const label = { done, failed: '실패했습니다', cancelled: '취소했습니다' }[timing.status] || timing.status;
+      const label = { done, failed: '실패했습니다', cancelled: '취소했습니다', interrupted: 'GUI 가 다시 시작되면서 중단됐습니다' }[timing.status] || timing.status;
       progress.className = `progress ${timing.status}`;
       progress.innerHTML = `<strong>${esc(label)}</strong>${took}`;
     }
@@ -812,7 +812,7 @@ async function pageRuns() {
     return denied ? `<span class="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">실행 못 한 도구 ${denied}</span>` : '';
   });
   const noted = notes.some(Boolean);
-  setView(`<h1 id="runs-page">작업 기록</h1><p class="sub">이 GUI 를 켠 뒤 실행한 작업입니다. GUI 를 끄면 목록은 사라지지만 지식 저장 결과는 남습니다.</p>
+  setView(`<h1 id="runs-page">작업 기록</h1><p class="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p>
     <div class="panel">${roots.length ? `<table class="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>${noted ? '<th>비고</th>' : ''}<th>상태</th></tr></thead><tbody>${roots.map((r, i) => {
       const last = chainOf(r)[0];
       const kind = esc(KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');

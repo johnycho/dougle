@@ -24,12 +24,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .approval_mcp import PROMPT_TOOL, SERVER_NAME
+from .runstore import FIELDS, RunStore
 
 KINDS = ("ask", "connect", "fetch", "publish")
 MAX_INPUT = 4000
 MAX_SOURCE = 60
 MAX_EVENTS = 5000
+# Runs kept in memory only, and runs kept on disk; the oldest finished ones go first, their files too.
 KEEP_RUNS = 30
+KEEP_STORED_RUNS = 200
 APPROVAL_TIMEOUT = 600
 APPROVAL_DECISIONS = ("allow", "allow_always", "deny")
 
@@ -248,6 +251,29 @@ def translate(line: str) -> list[dict]:
     return events
 
 
+def restore(data: dict) -> Run:
+    """A run read back from its record. Its process is gone: a run that was going is `interrupted`, and an
+    approval card it was waiting on is closed as denied, so nothing on the page waits for an answer."""
+    run = Run(id=data["id"], kind=str(data.get("kind", "")), title=str(data.get("title", "")),
+              phase=str(data.get("phase") or "run"), argv=[], created=float(data.get("created") or 0))
+    for name in FIELDS:
+        if name in data and name not in ("id", "kind", "title", "phase", "created"):
+            setattr(run, name, data[name])
+    run.events = [e for e in run.events if isinstance(e, dict)] if isinstance(run.events, list) else []
+    run.denials = run.denials if isinstance(run.denials, list) else []
+    run.root = run.root or run.parent or run.id
+    decided = {e.get("id") for e in run.events if e.get("kind") == "approval_done"}
+    for event in [e for e in run.events if e.get("kind") == "approval" and e.get("id") not in decided]:
+        run.events.append({"kind": "approval_done", "id": event.get("id"), "decision": "deny", "reason": "run_ended"})
+    if run.status == "running":
+        run.status = "interrupted"
+        run.finished = run.finished or run.last_activity or run.created
+    if not any(e.get("kind") == "exit" for e in run.events):
+        run.events.append({"kind": "exit", "code": None, "status": run.status, "finished": run.finished})
+    run.closed = True
+    return run
+
+
 class Runner:
     def __init__(
         self,
@@ -257,6 +283,7 @@ class Runner:
         extra_args: tuple[str, ...] = (),
         approval_timeout: float = APPROVAL_TIMEOUT,
         auto_approve: bool = False,
+        store: RunStore | None = None,
     ):
         self.claude_bin = claude_bin
         # When on, every prompt is allowed without a card; tools blocked outright still never run.
@@ -270,6 +297,9 @@ class Runner:
         self.extra_args = tuple(extra_args)
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
+        self.store = store or RunStore(None)
+        for data in self.store.load():
+            self.runs[data["id"]] = restore(data)
 
     def claude_path(self) -> str | None:
         if "/" in self.claude_bin:
@@ -414,15 +444,18 @@ class Runner:
                 raise RunError("claude_start_failed", 503) from exc
             self.runs[run.id] = run
             self._trim()
+            self.store.save(run)
         run.stderr_thread = threading.Thread(target=self._pump_stderr, args=(run,), daemon=True)
         run.stderr_thread.start()
         threading.Thread(target=self._pump, args=(run,), daemon=True).start()
         return run
 
     def _trim(self) -> None:
+        keep = KEEP_STORED_RUNS if self.store.root is not None else KEEP_RUNS
         finished = [run for run in self.runs.values() if run.status != "running"]
-        for run in sorted(finished, key=lambda r: r.created)[: max(0, len(self.runs) - KEEP_RUNS)]:
+        for run in sorted(finished, key=lambda r: r.created)[: max(0, len(self.runs) - keep)]:
             self.runs.pop(run.id, None)
+            self.store.delete(run.id)
 
     def _pump_stderr(self, run: Run) -> None:
         assert run.process and run.process.stderr
@@ -444,6 +477,9 @@ class Runner:
                     run.session = event.get("session") or run.session
                     run.outcome = "done" if event["ok"] else "failed"
                 run.emit(event)
+                # The session makes the run resumable and a result is a finished turn; other events wait for these.
+                if event["kind"] in ("session", "result"):
+                    self.store.save(run)
         code = run.process.wait()
         if run.stderr_thread is not None:
             run.stderr_thread.join(timeout=5)
@@ -454,6 +490,7 @@ class Runner:
                 run.status = "done" if run.outcome == "done" and code == 0 else "failed"
         run.finished = time.time()
         run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
+        self.store.save(run)
 
     def cancel(self, run_id: str) -> Run:
         run = self.runs.get(run_id)
