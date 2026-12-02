@@ -27,6 +27,7 @@ from .approval_mcp import PROMPT_TOOL, SERVER_NAME
 
 KINDS = ("ask", "connect", "fetch", "publish")
 MAX_INPUT = 4000
+MAX_SOURCE = 60
 MAX_EVENTS = 5000
 KEEP_RUNS = 30
 APPROVAL_TIMEOUT = 600
@@ -129,6 +130,10 @@ class Run:
     denials: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
     parent: str | None = None
+    # First run of the job: a publish confirmation belongs to its preparation.
+    root: str = ""
+    # Who started the run when it was not a person in the GUI (an automation that posts questions); None otherwise.
+    source: str | None = None
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -168,6 +173,8 @@ class Run:
             "finished": self.finished,
             "last_activity": self.last_activity or self.created,
             "parent": self.parent,
+            "root": self.root or self.id,
+            "source": self.source,
             "events": len(self.events),
             "pending_approvals": sum(a["status"] == "pending" for a in self.approvals.values()),
         }
@@ -330,9 +337,13 @@ class Runner:
                 return run
         return None
 
-    def start(self, kind: str, text: str, session: str | None = None) -> Run:
+    def start(self, kind: str, text: str, session: str | None = None, source: str | None = None) -> Run:
         if kind not in KINDS:
             raise RunError("invalid_kind")
+        if source is not None:
+            source = " ".join(source.split()) or None
+            if source and (len(source) > MAX_SOURCE or not source.isprintable()):
+                raise RunError("invalid_source")
         text = (text or "").strip()
         if not text:
             raise RunError("empty_input")
@@ -349,7 +360,7 @@ class Runner:
             blocked = PUBLISH_PREPARE_BLOCKED
             ask = PUBLISH_PREPARE_ASK
             phase = "prepare"
-        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask)
+        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask, source=source)
 
     def confirm_publish(self, run_id: str) -> Run:
         parent = self.runs.get(run_id)
@@ -361,13 +372,13 @@ class Runner:
             raise RunError("preparation_not_finished", 409)
         if any(run.parent == parent.id for run in self.runs.values()):
             raise RunError("already_confirmed", 409)
-        run = self._launch(
-            "publish", parent.title, "confirm", PUBLISH_CONFIRM_TEXT, session=parent.session, blocked=()
+        return self._launch(
+            "publish", parent.title, "confirm", PUBLISH_CONFIRM_TEXT, session=parent.session, blocked=(),
+            parent=parent,
         )
-        run.parent = parent.id
-        return run
 
-    def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=()) -> Run:
+    def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
+                source: str | None = None) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
@@ -381,6 +392,9 @@ class Runner:
                 argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret),
                 created=time.time(),
                 secret=secret,
+                parent=parent.id if parent else None,
+                root=(parent.root or parent.id) if parent else run_id,
+                source=source,
             )
             # The approval tool call waits for a person; keep Claude from timing it out first.
             env = {**os.environ, "MCP_TOOL_TIMEOUT": str(int((self.approval_timeout + 60) * 1000))}

@@ -31,6 +31,7 @@ const ERRORS = {
   gh_timeout: 'GitHub 응답이 늦어 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
   gh_failed: 'GitHub 저장소를 읽지 못했습니다.',
   input_too_long: '입력이 너무 깁니다.',
+  invalid_source: '실행 출처(source)는 60자 이하의 한 줄 문자열이어야 합니다.',
   preparation_not_finished: '게시 준비가 아직 끝나지 않았습니다.',
   already_confirmed: '이미 게시를 진행한 준비 결과입니다.',
   not_found: '찾을 수 없습니다.',
@@ -41,6 +42,9 @@ const ERRORS = {
   aws_login_unsupported_os: '터미널 창 자동 열기는 macOS 에서만 됩니다. 터미널에서 직접 로그인해 주세요.',
   plugin_update_runs_active: '실행 중인 작업이 끝난 뒤 업데이트해 주세요.',
   plugin_update_failed: '플러그인을 업데이트하지 못했습니다. 터미널에서 claude plugin update dougle@dougle-marketplace 를 실행해 보세요.',
+  gui_update_unavailable: '로컬 체크아웃에서 설치한 GUI 라 화면에서 업데이트하지 않습니다. 저장소에서 git pull 후 다시 설치해 주세요.',
+  gui_update_runs_active: '실행 중인 작업이 있어 GUI 를 업데이트하지 않았습니다. 작업이 끝난 뒤 다시 눌러 주세요.',
+  gui_update_failed: 'GUI 업데이트에 실패했습니다. 터미널에서 pipx upgrade dougle-gui 를 실행한 뒤 GUI 를 다시 띄워 주세요.',
 };
 function message(code) { return ERRORS[code] || `요청을 처리하지 못했습니다 (${code}).`; }
 
@@ -67,6 +71,40 @@ function esc(value) {
 }
 function h(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
 function setView(html) { view.innerHTML = html; view.focus({ preventScroll: true }); }
+// Each top-level list table goes into its own box that scrolls sideways when the table is wider than the page.
+// Tables nested in another table's row scroll with that table.
+function wrapTables(root) {
+  root.querySelectorAll('table.list').forEach(table => {
+    if (table.parentElement.classList.contains('table-scroll') || table.parentElement.closest('table')) return;
+    const box = document.createElement('div');
+    box.className = 'table-scroll';
+    table.replaceWith(box);
+    box.append(table);
+  });
+}
+// Table cells wrap only between words. A short word joined by - / . : (package name, commit, date) would
+// otherwise break after its hyphen or slash, so it is kept whole; a longer one (repo path) may break there,
+// and one longer than 30 characters (URL) anywhere, instead of widening the table. Each cell is done once.
+function keepTokens(root) {
+  root.querySelectorAll('table td:not([data-tokens]), table th:not([data-tokens])').forEach(cell => {
+    cell.dataset.tokens = '';
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n; (n = walker.nextNode());) if (/\S{31,}|\S[-/.:]\S/.test(n.data) && !n.parentElement.closest('.nowrap, .long')) nodes.push(n);
+    nodes.forEach(n => {
+      const parts = n.data.split(/(\s+)/).map(word => {
+        const cls = word.length > 30 ? 'long' : word.length <= 20 && /\S[-/.:]\S/.test(word) ? 'nowrap' : '';
+        if (!cls) return document.createTextNode(word);
+        const span = document.createElement('span');
+        span.className = cls;
+        span.textContent = word;
+        return span;
+      });
+      n.replaceWith(...parts);
+    });
+  });
+}
+new MutationObserver(() => { wrapTables(view); keepTokens(view); }).observe(view, { childList: true, subtree: true });
 function errorBox(err) { return `<div class="notice bad">${esc(message(err.message || err))}</div>`; }
 
 // Labels and plain-language meanings shared by chips (tooltips) and the legend.
@@ -201,8 +239,26 @@ const KIND_LABEL = { ask: '질문', connect: '연결', fetch: '가져오기', pu
 const STATUS_LABEL = { running: '실행 중', done: '완료', failed: '실패', cancelled: '취소됨' };
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
+const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
+// The first run of a run's job; a server from before jobs had roots answers without one.
+const rootOf = r => r.root || r.id;
+// A run an automation started (server `source`, e.g. a Slack relay) rather than a person in this GUI.
+const sourceChip = r => r.source ? ` <span class="chip accent" title="${esc(r.source)}">자동화</span>` : '';
+// A run's state as the run list shows it; `step` marks a finished run that a later step of the same job continued.
+function runStateHtml(status, pending, step) {
+  if (!status) return '';
+  if (status === 'running') return `<span class="spinner"></span> 실행 중${pending ? ' <span class="chip warn">승인 대기</span>' : ''}`;
+  return esc(step && status === 'done' ? '이 단계 완료' : STATUS_LABEL[status] || status);
+}
+// The state of a whole job from its last run: a finished publish preparation still waits for the confirmation.
+function jobStateHtml(last) {
+  if (last.phase === 'prepare' && last.status === 'done') return '<span class="chip warn" title="준비 결과를 확인하고 게시해야 팀 저장소에 올라갑니다.">게시 전</span> 준비 완료';
+  return runStateHtml(last.status, last.pending);
+}
 
-function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
+// The box keeps its status, phase and open approvals in data-status / data-phase / data-pending; `onState` draws
+// the state line from them instead when the box is part of a job with several steps.
+function renderRun(container, runId, { onFinish, onState, showPrompt = true } = {}) {
   const box = h(`<div class="run"><div class="head"><div class="title"></div><div class="row"><span class="state"></span><button class="danger cancel" hidden>취소</button></div></div>
     <div class="progress"></div>
     <details class="log" open><summary>진행 과정</summary><div class="steps"></div></details><div class="approvals"></div><div class="denials"></div><div class="answer"></div></div>`);
@@ -213,6 +269,11 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
   const cancel = box.querySelector('.cancel');
   const approvals = box.querySelector('.approvals');
   const cards = {};
+  const report = () => {
+    box.dataset.status = timing.status;
+    box.dataset.pending = Object.keys(cards).length;
+    if (onState) onState(); else state.innerHTML = runStateHtml(timing.status, Object.keys(cards).length);
+  };
   function approvalCard(event) {
     const card = h(`<div class="approval"><div><strong>권한이 필요한 작업입니다.</strong> 허용하면 이어서 진행하고, 거부하면 이 명령은 건너뜁니다.</div>
       <div class="row" style="margin:6px 0"><code>${esc(event.tool)}</code></div><pre>${esc(event.detail)}</pre>
@@ -273,21 +334,26 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
         : `<strong>진행 중입니다.</strong> ${parts.join(', ')}`;
     } else {
       const took = timing.finished ? `, ${duration(timing.finished - timing.created)} 걸림` : '';
-      const label = { done: '완료했습니다', failed: '실패했습니다', cancelled: '취소했습니다' }[timing.status] || timing.status;
+      // A preparation is never the end of a publish; the job's state is in the head of its first box.
+      const done = box.dataset.phase === 'prepare' ? '이 단계 완료' : '완료했습니다';
+      const label = { done, failed: '실패했습니다', cancelled: '취소했습니다' }[timing.status] || timing.status;
       progress.className = `progress ${timing.status}`;
       progress.innerHTML = `<strong>${esc(label)}</strong>${took}`;
     }
   }
   function setStatus(status) {
     timing.status = status;
-    state.innerHTML = status === 'running' ? '<span class="spinner"></span> 실행 중' : esc(STATUS_LABEL[status] || status);
+    report();
     cancel.hidden = status !== 'running';
     if (status === 'running' && !ticker) ticker = setInterval(() => { if (!box.isConnected) { clearInterval(ticker); return; } drawProgress(); }, 1000);
     if (status !== 'running' && ticker) { clearInterval(ticker); ticker = null; }
     drawProgress();
   }
   api(`/api/runs/${runId}`).then(run => {
-    box.querySelector('.title').innerHTML = showPrompt ? `<strong>${esc(KIND_LABEL[run.kind] || run.kind)}${run.phase === 'prepare' ? ' 준비' : run.phase === 'confirm' ? ' 게시' : ''}</strong>: ${esc(run.title)}` : '';
+    box.dataset.phase = run.phase;
+    // A later step of a job repeats the first step's input, so it shows only its step name.
+    const label = `<strong>${esc(KIND_LABEL[run.kind] || run.kind)}${PHASE_LABEL[run.phase] || ''}</strong>`;
+    box.querySelector('.title').innerHTML = !showPrompt ? '' : run.parent ? label : `${label}${sourceChip(run)}: ${esc(run.title)}`;
     timing.created = run.created;
     timing.finished = run.finished;
     timing.last = run.last_activity || run.created;
@@ -307,8 +373,8 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
         : h(`<div class="err">- 도구 오류: ${esc(event.text)}</div>`));
     }
     else if (event.kind === 'stderr') steps.appendChild(h(`<div class="err">- ${esc(event.text)}</div>`));
-    else if (event.kind === 'approval') { approvalCard(event); drawProgress(); refreshActive(); }
-    else if (event.kind === 'approval_done') { approvalDone(event); drawProgress(); refreshActive(); }
+    else if (event.kind === 'approval') { approvalCard(event); report(); drawProgress(); refreshActive(); }
+    else if (event.kind === 'approval_done') { approvalDone(event); report(); drawProgress(); refreshActive(); }
     else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${esc(event.tool)} ${esc(event.detail)}</div>`));
     else if (event.kind === 'text') { live = { text: event.text, at: event.at }; drawAnswer(); }
     else if (event.kind === 'result') {
@@ -338,6 +404,54 @@ function renderRun(container, runId, { onFinish, showPrompt = true } = {}) {
     api(`/api/runs/${runId}`).then(run => onFinish && onFinish(run)).catch(() => {});
   });
   return box;
+}
+
+// A job and its steps (a publish preparation, then its confirmation), with the confirm button under a finished
+// preparation that was not confirmed yet.
+async function renderChain(container, rootId) {
+  container.innerHTML = '';
+  const wrap = h('<div class="chain"></div>');
+  container.appendChild(wrap);
+  let runs;
+  try { runs = await api('/api/runs'); } catch (e) { container.innerHTML = errorBox(e); return; }
+  const chain = runs.filter(r => rootOf(r) === rootId).sort((a, b) => a.created - b.created);
+  if (!chain.length) { container.innerHTML = errorBox('not_found'); return; }
+  const ids = [];
+  const boxes = [];
+  // The top state speaks for the whole job (its last run, as in the run list); a block that a later step
+  // continued shows '이 단계 완료' rather than '완료'.
+  const drawStates = () => {
+    const last = boxes[boxes.length - 1];
+    boxes.forEach((box, i) => {
+      box.querySelector('.state').innerHTML = i === 0
+        ? jobStateHtml({ status: last.dataset.status, pending: +last.dataset.pending, phase: last.dataset.phase })
+        : runStateHtml(box.dataset.status, +box.dataset.pending, box !== last);
+    });
+  };
+  const add = run => {
+    if (ids.includes(run.id)) return;
+    wrap.querySelectorAll(':scope > .panel.confirm').forEach(el => el.remove());
+    ids.push(run.id);
+    const box = renderRun(wrap, run.id, { onState: drawStates, onFinish: done => { if (ids[ids.length - 1] === run.id) confirmBox(done); } });
+    Object.assign(box.dataset, { status: run.status, pending: run.pending_approvals || 0, phase: run.phase });
+    boxes.push(box);
+    drawStates();
+  };
+  const confirmBox = done => {
+    if (done.phase !== 'prepare' || done.status !== 'done') return;
+    const panel = h(`<div class="panel confirm"><div class="notice warn">위 준비 결과에서 올라갈 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요. 확인을 누르면 같은 세션에서 원격 저장소에 올립니다.</div>
+      <div class="row" style="justify-content:flex-end"><button class="primary">이 내용으로 게시</button></div></div>`);
+    wrap.appendChild(panel);
+    const button = panel.querySelector('button');
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try { const next = await api(`/api/runs/${done.id}/confirm`, { body: {} }); refreshActive(); add(next); }
+      catch (e) { panel.insertAdjacentHTML('beforeend', errorBox(e)); }
+    });
+  };
+  chain.forEach(add);
+  // A confirmation sent from another tab continues here.
+  onRuns(wrap, list => list.filter(r => rootOf(r) === rootId && !ids.includes(r.id)).sort((a, b) => a.created - b.created).forEach(add));
 }
 
 // Views that follow the run list register here; the sidebar poll feeds them, so runs started in other
@@ -381,7 +495,7 @@ async function pageKnowledge() {
       <td><a href="https://${esc(b.repository)}" target="_blank" rel="noopener noreferrer">${esc(b.repository.replace(/^github\.com\//, ''))}</a></td>
       <td>${esc(b.project)}</td>
       <td>${commitLink(b.repository, b.merged) || '아직 없음'}</td>
-      <td>${b.operation_kind === 'fetch' && b.operation_at ? esc(when(b.operation_at)) : '-'}</td>
+      <td class="nowrap">${b.operation_kind === 'fetch' && b.operation_at ? esc(when(b.operation_at)) : '-'}</td>
       <td>${commitLink(b.repository, b.published) || '없음'}</td>
       <td>${b.pending ? '<span class="chip warn">작업 미완료</span>' : '<span class="chip ok">정상</span>'}</td></tr>`).join('');
   setView(`
@@ -451,7 +565,7 @@ async function pageSources() {
   setView(`<h1>소스</h1><p class="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
     ${legend('source')}
     <div class="panel"><table class="list"><thead><tr><th>ID</th><th>대상</th><th>상태</th><th>관찰</th></tr></thead><tbody>
-    ${sources.map(s => `<tr><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td>${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${esc(s.observed).slice(0, 40)}</td></tr>`).join('')}
+    ${sources.map(s => `<tr><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${esc(s.observed).slice(0, 40)}</td></tr>`).join('')}
     </tbody></table></div>`);
 }
 
@@ -653,18 +767,7 @@ async function pagePublish() {
         ? `${target} 의 ${scope} 지식 패키지에 다음 토픽을 공유해 주세요: ${picked.join(', ')}`
         : `${target} 에 ${scope} 지식 패키지를 공유해 주세요`;
       const run = await startRun('publish', request);
-      out.innerHTML = '';
-      renderRun(out, run.id, { onFinish: done => {
-        if (done.status !== 'done') return;
-        const confirmBox = h(`<div class="panel"><div class="notice warn">위 준비 결과에서 올라갈 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요. 확인을 누르면 같은 세션에서 원격 저장소에 올립니다.</div>
-          <div class="row" style="justify-content:flex-end"><button class="primary">이 내용으로 게시</button></div></div>`);
-        out.appendChild(confirmBox);
-        confirmBox.querySelector('button').addEventListener('click', async () => {
-          confirmBox.querySelector('button').disabled = true;
-          try { const next = await api(`/api/runs/${done.id}/confirm`, { body: {} }); refreshActive(); renderRun(out, next.id); }
-          catch (e) { confirmBox.insertAdjacentHTML('beforeend', errorBox(e)); }
-        });
-      } });
+      await renderChain(out, rootOf(run));
     } catch (e) { out.innerHTML = errorBox(e); }
   });
 }
@@ -686,7 +789,7 @@ async function pageBot() {
   setView(`<h1>Slack</h1><p class="sub">상태만 보여줍니다. 봇 시작, 중지와 답변 승인은 Claude Code 대화에서 진행해 주세요.</p>
     <div class="panel"><h2 style="margin-top:0">dougle-bot</h2>${botHtml}</div>
     <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2>
-    ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td>${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
+    ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td class="nowrap">${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
 }
 
 const runsSignature = runs => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}`).join(',');
@@ -696,23 +799,59 @@ async function pageRuns() {
   let runs;
   try { runs = await api('/api/runs'); } catch (e) { return setView('<h1>작업 기록</h1>' + errorBox(e)); }
   const seen = runsSignature(runs);
+  // One row per job: a publish confirmation goes with its preparation, and the row shows the job's latest state.
+  // A confirmation whose preparation was already dropped from the list is a row of its own.
+  const ids = new Set(runs.map(r => r.id));
+  const jobOf = r => ids.has(rootOf(r)) ? rootOf(r) : r.id;
+  const roots = runs.filter(r => jobOf(r) === r.id);
+  const chainOf = r => runs.filter(x => jobOf(x) === r.id).sort((a, b) => b.created - a.created);
+  const when = s => new Date(s * 1000).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  // Tools that could not run (denied card, blocked during preparation, outside the allow list) need a look.
+  const notes = roots.map(r => {
+    const denied = chainOf(r).reduce((n, x) => n + (x.denials || []).length, 0);
+    return denied ? `<span class="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">실행 못 한 도구 ${denied}</span>` : '';
+  });
+  const noted = notes.some(Boolean);
   setView(`<h1 id="runs-page">작업 기록</h1><p class="sub">이 GUI 를 켠 뒤 실행한 작업입니다. GUI 를 끄면 목록은 사라지지만 지식 저장 결과는 남습니다.</p>
-    <div class="panel">${runs.length ? `<table class="list"><thead><tr><th>시각</th><th>종류</th><th>내용</th><th>상태</th></tr></thead><tbody>${runs.map(r => `<tr><td>${new Date(r.created * 1000).toLocaleTimeString('ko-KR')}</td><td>${esc(KIND_LABEL[r.kind])}${r.phase === 'prepare' ? ' 준비' : r.phase === 'confirm' ? ' 게시' : ''}</td><td><a href="#/run/${r.id}">${esc(r.title)}</a></td><td>${esc(STATUS_LABEL[r.status] || r.status)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
+    <div class="panel">${roots.length ? `<table class="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>${noted ? '<th>비고</th>' : ''}<th>상태</th></tr></thead><tbody>${roots.map((r, i) => {
+      const last = chainOf(r)[0];
+      const kind = esc(KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
+      const state = last.phase === 'prepare' && last.status === 'done'
+        ? '<span class="chip warn" title="준비 결과를 확인하고 게시해야 팀 저장소에 올라갑니다.">게시 전</span>'
+        : esc(STATUS_LABEL[last.status] || last.status) + (last.pending_approvals ? ' <span class="chip warn">승인 대기</span>' : '');
+      return `<tr><td class="nowrap">${when(r.created)}</td><td class="nowrap">${kind}${sourceChip(r)}</td><td class="msg" title="${esc(r.title)}"><a href="#/run/${r.id}">${esc(r.title)}</a></td>${noted ? `<td>${notes[i] || '<span class="hint">-</span>'}</td>` : ''}<td class="nowrap">${state}</td></tr>`;
+    }).join('')}</tbody></table>` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
   onRuns(document.getElementById('runs-page'), list => { if (runsSignature(list) !== seen) pageRuns(); });
 }
 
-function pageRun(id) {
+// Keeps the window at the bottom of `el` while it grows (answer text, a new turn, an approval card, the confirmation
+// step), like a terminal: opening the page lands on the newest part, and scrolling up to read stops following until
+// the reader comes back to the bottom.
+function followBottom(el) {
+  const doc = document.scrollingElement;
+  let follow = true;
+  const stop = () => { observer.disconnect(); window.removeEventListener('scroll', onScroll); };
+  const onScroll = () => { if (!el.isConnected) return stop(); follow = doc.scrollHeight - doc.scrollTop - doc.clientHeight < 80; };
+  const observer = new ResizeObserver(() => { if (!el.isConnected) return stop(); if (follow) doc.scrollTop = doc.scrollHeight; });
+  observer.observe(el);
+  window.addEventListener('scroll', onScroll, { passive: true });
+}
+
+async function pageRun(id) {
   setView('<p class="sub"><a href="#/runs">← 작업 기록</a></p><div id="out"></div>');
-  renderRun(document.getElementById('out'), id);
+  followBottom(document.getElementById('out'));
+  let root = id;
+  try { root = rootOf(await api(`/api/runs/${id}`)); } catch (_) { /* rendered as not found */ }
+  renderChain(document.getElementById('out'), root);
 }
 
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
 let awsExpiryTimer = null;
 // What the one-line summary shows; filled by whoami(), the expiry timer and the plugin check.
-const foot = { gh: null, aws: null, awsLeft: null, update: null, plugin: true, claude: true, open: false };
+const foot = { gh: null, aws: null, awsLeft: null, update: null, plugin: true, claude: true, gui: null, open: false };
 const CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function summaryRows(ghSw) {
-  return ['GitHub', 'AWS', '스킬', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v"></span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
+  return ['GitHub', 'AWS', '스킬', 'Claude', 'GUI'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v"></span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
 }
 // Collapsed rows: who or which version when fine, otherwise what needs attention.
 function drawSummary() {
@@ -727,10 +866,13 @@ function drawSummary() {
     ['AWS', ...aws],
     ['스킬', ...(!foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`] : ['ok', foot.version])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
+    // Only a GUI installed from GitHub can update itself; any other install hides the row.
+    ['GUI', ...(!foot.gui ? [] : foot.gui.update_available ? ['warn', `업데이트 ${foot.gui.ahead}건`] : ['ok', foot.gui.installed])],
   ];
   list.forEach(([k, c, v]) => {
     const row = rows.querySelector(`.srow[data-k="${k}"]`);
     if (!row) return;
+    row.hidden = !c;
     row.className = `srow ${c}`;
     row.querySelector('.dot').className = `dot ${c}`;
     row.querySelector('.v').textContent = v || '';
@@ -814,6 +956,7 @@ async function whoami() {
       <div class="kv"><span class="k">Slack</span><span class="v" id="env-bot">확인 중…</span></div>
       <div class="kv" title="${esc(cfg.store)}"><span class="k">저장소</span><span class="v" id="env-store">${esc(cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~'))}</span></div>
     </div>
+    <div class="foot-card" id="gui-update" hidden></div>
     </div>
     <div class="status-summary" id="status-summary" role="button" tabindex="0" aria-controls="status-panel" aria-expanded="false" title="계정·스킬·환경 상태. 누르면 자세히 보고 로그인·전환·업데이트할 수 있습니다."><div class="status-items" id="status-items">${summaryRows(ghSw)}</div></div></div>`;
   Object.assign(foot, { gh: who.gh, aws, awsLeft: null, awsLabel: aws ? aws.role || aws.account : '',
@@ -821,6 +964,7 @@ async function whoami() {
   bindStatusPanel();
   drawSummary();
   pluginBadge();
+  guiBadge();
   envStatus();
   const auto = document.getElementById('auto-approve');
   if (auto) {
@@ -886,6 +1030,44 @@ async function pluginBadge() {
       alert(`dougle ${after.installed} 로 업데이트했습니다.`);
     } catch (e) { alert(message(e.message || e)); }
     pluginBadge();
+  });
+}
+
+// The GUI's own installed commit against its GitHub branch. Updating reinstalls it and restarts the server;
+// the page waits for the new server and reloads itself.
+async function guiBadge() {
+  const el = document.getElementById('gui-update');
+  let st;
+  try { st = await api('/api/gui'); } catch (_) { return; }
+  if (!el || !st.available) return;
+  foot.gui = st;
+  drawSummary();
+  el.hidden = false;
+  const tip = st.update_available ? `${st.branch} 에 새 커밋 ${st.ahead}건:\n${st.messages.join('\n')}`
+    : `${st.repo}${st.branch ? ' ' + st.branch : ''} 의 최신 커밋을 설치해 쓰고 있습니다.`;
+  el.innerHTML = `<div class="kv" title="${esc(tip)}"><span class="k">GUI</span><span class="v"><i class="dot ${st.update_available ? 'warn' : 'ok'}"></i>${esc(st.installed)}</span>
+    <button class="mini${st.update_available ? ' primary' : ''}" id="gui-action" title="GitHub ${esc(st.branch || '')} 를 다시 확인하고, 새 커밋이 있으면 설치한 뒤 GUI 를 다시 시작합니다.">${st.update_available ? `${st.ahead}건 업데이트` : '확인'}</button></div>`;
+  document.getElementById('gui-action').addEventListener('click', async ev => {
+    const button = ev.target;
+    button.disabled = true;
+    button.textContent = '확인 중…';
+    let now;
+    try { now = await api('/api/gui?fresh=1'); } catch (e) { alert(message(e.message || e)); return guiBadge(); }
+    if (!now.update_available) {
+      alert(now.latest ? `최신 커밋(${now.installed})입니다.` : '최신 커밋을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
+      return guiBadge();
+    }
+    if (!confirm(`Dougle GUI 를 ${now.installed} → ${now.latest} 로 업데이트하고 다시 시작할까요?\n\n${now.messages.join('\n')}\n\n실행 중인 작업이 없을 때만 진행합니다.`)) return guiBadge();
+    button.textContent = '설치 중…';
+    try { await api('/api/gui/update', { body: {} }); } catch (e) { alert(message(e.message || e)); return guiBadge(); }
+    button.textContent = '다시 시작 중…';
+    // The old server answers until it execs; wait for the new one to report the new commit.
+    const started = Date.now();
+    const poll = setInterval(async () => {
+      let after;
+      try { after = await api('/api/gui'); } catch (_) { return; }
+      if (after.installed !== now.installed || Date.now() - started > 60000) { clearInterval(poll); location.reload(); }
+    }, 1500);
   });
 }
 

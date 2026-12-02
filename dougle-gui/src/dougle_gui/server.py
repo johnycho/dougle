@@ -26,6 +26,7 @@ from .bot import bot_status
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
 from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner
+from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
 
 STATIC = {
@@ -49,6 +50,7 @@ class App:
         remote: Remote | None = None,
         approvals: bool = True,
         plugin: Plugin | None = None,
+        gui: GuiUpdates | None = None,
     ):
         self.store = store
         self.runner = runner
@@ -57,6 +59,7 @@ class App:
         self.remote = remote or Remote()
         self.approvals = approvals
         self.plugin = plugin or Plugin(runner.claude_bin)
+        self.gui = gui or GuiUpdates(None)
         self.port = 0
         self._claude_version: tuple[str | None, str | None] | None = None
 
@@ -194,6 +197,8 @@ def make_handler(app: App):
                 return self._json(200, account.login_state)
             if path == "/api/plugin":
                 return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1"))
+            if path == "/api/gui":
+                return self._json(200, app.gui.state(fresh=(query.get("fresh") or [""])[0] == "1"))
             if path == "/api/overview":
                 return self._json(200, store.overview())
             if path == "/api/index":
@@ -285,7 +290,10 @@ def make_handler(app: App):
                     session = data.get("session")
                     if session is not None and not (isinstance(session, str) and re.fullmatch(r"[0-9a-f-]{8,64}", session)):
                         raise RunError("invalid_session")
-                    run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session)
+                    source = data.get("source")
+                    if source is not None and not isinstance(source, str):
+                        raise RunError("invalid_source")
+                    run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session, source)
                     return self._json(201, run.summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/cancel", url.path):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
@@ -306,10 +314,17 @@ def make_handler(app: App):
                         raise RunError("plugin_update_runs_active", 409)
                     output = app.plugin.update()
                     return self._json(200, app.plugin.state(fresh=True) | {"output": output})
+                if url.path == "/api/gui/update":
+                    if app.gui.source is None:
+                        raise GuiUpdateError("gui_update_unavailable")
+                    # The restart would cut a running skill off and lose its progress stream.
+                    if app.runner.active() is not None:
+                        raise GuiUpdateError("gui_update_runs_active")
+                    return self._json(200, {"output": app.gui.update(), "restarting": True})
                 raise RunError("not_found", 404)
             except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)
-            except PluginError as exc:
+            except (PluginError, GuiUpdateError) as exc:
                 self._json(exc.status, {"error": exc.code, "detail": exc.detail})
 
     return Handler

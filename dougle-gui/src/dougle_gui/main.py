@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from .runs import DEFAULT_ALLOWED_TOOLS, Runner
+from .selfupdate import GuiUpdates, installed_source
 from .server import App, serve, url, wait_forever
 from .store import Store
 from .token import TokenError, load_or_create
@@ -57,7 +58,8 @@ def cli(argv: list[str] | None = None) -> int:
         except (OSError, TokenError) as exc:
             print(f"접속 토큰을 준비하지 못했습니다: {exc}", file=sys.stderr)
             return 1
-    app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval)
+    app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval,
+              gui=GuiUpdates(installed_source()))
     try:
         httpd = serve(app, args.port)
     except OSError as exc:

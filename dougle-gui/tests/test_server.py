@@ -1,5 +1,6 @@
 import http.client
 import json
+import time
 
 from dougle_gui.server import url
 
@@ -105,3 +106,17 @@ def test_default_mode_still_blocks_cross_site_requests(open_server):
         assert request(app, "POST", path, token=None, headers={"Content-Type": "text/plain"})[0] == 415
     assert request(app, "OPTIONS", "/api/runs", token=None)[0] == 501
     assert calls() == []
+
+
+def test_runs_accept_an_automation_source(server):
+    app, _ = server
+    status, run, _ = request(app, "POST", "/api/runs", body={"kind": "ask", "input": "질문", "source": "3qna 자동화"})
+    assert status == 201 and run["source"] == "3qna 자동화"
+    for _ in range(100):
+        if request(app, "GET", f"/api/runs/{run['id']}")[1]["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert request(app, "GET", f"/api/runs/{run['id']}")[1]["source"] == "3qna 자동화"
+    assert next(r for r in request(app, "GET", "/api/runs")[1] if r["id"] == run["id"])["source"] == "3qna 자동화"
+    assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": "x", "source": 3})[:2] == (
+        400, {"error": "invalid_source"})
