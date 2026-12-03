@@ -231,3 +231,8 @@ table.list td.msg { min-width: 10em; }
 /* One line each, so switching the toggle never changes the card height. */
 .side-foot .switch-row b, .side-foot .switch-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-foot .switch-row > span { min-width: 0; }
+
+/* The running hourglass turns over and rests, like a real one being flipped. */
+.spin { display: inline-block; animation: hourglass 2.4s ease-in-out infinite; }
+@keyframes hourglass { 0%, 35% { transform: rotate(0deg); } 50%, 85% { transform: rotate(180deg); } 100% { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }

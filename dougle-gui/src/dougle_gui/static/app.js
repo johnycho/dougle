@@ -244,6 +244,9 @@ const STATUS_LABEL = { running: '실행 중', waiting: '승인 대기', done: '�
 const STATUS_ICON = { running: '⏳', waiting: '✋', done: '✅', failed: '❌', cancelled: '⏹️', interrupted: '⚠️',
   unpublished: '📝', step: '☑️' };
 const statusText = key => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL[key]}` : STATUS_LABEL[key] || key;
+// The running hourglass turns over while a run works; redrawing its element restarts the turn, so callers keep it.
+const runningIcon = () => `<span class="spin" aria-hidden="true">${STATUS_ICON.running}</span>`;
+const runningText = () => `${runningIcon()} ${esc(STATUS_LABEL.running)}`;
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
 const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
@@ -256,7 +259,7 @@ const unpublishedChip = () => `<span class="chip warn" title="준비 결과를 �
 // A run's state as the run list shows it; `step` marks a finished run that a later step of the same job continued.
 function runStateHtml(status, pending, step) {
   if (!status) return '';
-  if (status === 'running') return esc(statusText('running')) + (pending ? waitingChip() : '');
+  if (status === 'running') return runningText() + (pending ? waitingChip() : '');
   return esc(statusText(step && status === 'done' ? 'step' : status));
 }
 // The state of a whole job from its last run: a finished publish preparation still waits for the confirmation.
@@ -338,10 +341,17 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
     const waiting = Object.keys(cards).length > 0;
     if (timing.status === 'running') {
       const parts = [`${duration(now - timing.created)} 경과`, `마지막 활동 ${duration(now - timing.last)} 전`];
-      progress.className = 'progress running';
-      progress.innerHTML = waiting ? `<strong>${STATUS_ICON.waiting} 승인을 기다리는 중입니다.</strong> 아래 카드에서 허용이나 거부를 눌러 주세요. (${parts.join(', ')})`
-        : `<strong>${STATUS_ICON.running} 진행 중입니다.</strong> ${parts.join(', ')}`;
+      // The line is drawn once per mode and only its times change each second, so the hourglass keeps turning.
+      const mode = waiting ? 'waiting' : 'running';
+      if (progress.dataset.mode !== mode) {
+        progress.dataset.mode = mode;
+        progress.className = 'progress running';
+        progress.innerHTML = waiting ? `<strong>${STATUS_ICON.waiting} 승인을 기다리는 중입니다.</strong> 아래 카드에서 허용이나 거부를 눌러 주세요. (<span class="times"></span>)`
+          : `<strong>${runningIcon()} 진행 중입니다.</strong> <span class="times"></span>`;
+      }
+      progress.querySelector('.times').textContent = parts.join(', ');
     } else {
+      progress.dataset.mode = '';
       const took = timing.finished ? `, ${duration(timing.finished - timing.created)} 걸림` : '';
       // A preparation is never the end of a publish; the job's state is in the head of its first box.
       const step = box.dataset.phase === 'prepare' && timing.status === 'done';
@@ -477,10 +487,12 @@ async function refreshActive() {
     runListeners.forEach((fn, owner) => { if (owner.isConnected) fn(runs); else runListeners.delete(owner); });
     const running = runs.find(r => r.status === 'running');
     const waiting = running && running.pending_approvals > 0;
-    el.innerHTML = running ? `<a href="#/run/${running.id}">${esc(KIND_LABEL[running.kind])} ${waiting ? `<strong>${statusText('waiting')}</strong>` : statusText('running')}</a>` : '';
+    // Redrawn only when it changes, so the polled sidebar does not restart the hourglass every few seconds.
+    const html = running ? `<a href="#/run/${running.id}">${esc(KIND_LABEL[running.kind])} ${waiting ? `<strong>${statusText('waiting')}</strong>` : runningText()}</a>` : '';
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
     if (waiting) document.title = `${STATUS_ICON.waiting} Dougle`;
     else if (!document.hidden) document.title = 'Dougle';
-  } catch (_) { el.textContent = ''; }
+  } catch (_) { el.textContent = ''; el.dataset.html = ''; }
 }
 
 async function startRun(kind, input, session) {
@@ -599,6 +611,7 @@ async function pageAsk(params) {
       <div class="row" style="justify-content:space-between;margin-top:8px"><button type="button" id="reset">새 대화</button><button class="primary">질문하기</button></div></form>`);
   const box = document.getElementById('thread');
   const form = document.getElementById('ask');
+  const toBottom = followBottom(box);
   const draw = () => {
     box.innerHTML = '';
     for (const item of thread.items) {
@@ -624,6 +637,7 @@ async function pageAsk(params) {
       const wrap = h('<div class="msg"></div>');
       box.appendChild(wrap);
       renderRun(wrap, run.id, { showPrompt: false, onFinish: done => { if (done.session) thread.session = done.session; form.querySelector('.primary').disabled = false; } });
+      toBottom();
     } catch (e) {
       form.insertAdjacentHTML('beforeend', errorBox(e));
       form.querySelector('.primary').disabled = false;
@@ -837,7 +851,8 @@ async function pageRuns() {
 
 // Keeps the window at the bottom of `el` while it grows (answer text, a new turn, an approval card, the confirmation
 // step), like a terminal: opening the page lands on the newest part, and scrolling up to read stops following until
-// the reader comes back to the bottom.
+// the reader comes back to the bottom. The returned function jumps to the bottom and follows again, for a new entry
+// the reader just added.
 function followBottom(el) {
   const doc = document.scrollingElement;
   let follow = true;
@@ -846,6 +861,7 @@ function followBottom(el) {
   const observer = new ResizeObserver(() => { if (!el.isConnected) return stop(); if (follow) doc.scrollTop = doc.scrollHeight; });
   observer.observe(el);
   window.addEventListener('scroll', onScroll, { passive: true });
+  return () => { follow = true; doc.scrollTop = doc.scrollHeight; };
 }
 
 async function pageRun(id) {
