@@ -73,12 +73,27 @@ def test_follow_up_ask_resumes_session(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     first = wait(runner.start("ask", "첫 질문"))
-    wait(runner.start("ask", "이어서", session=first.session))
+    second = wait(runner.start("ask", "이어서", session=first.session))
     argv = calls()[1]
     assert argv[argv.index("--resume") + 1] == first.session
+    assert second.parent == first.id and second.summary()["root"] == first.id
+    third = wait(runner.start("ask", "또 이어서", session=second.session))
+    assert third.parent == second.id and third.summary()["root"] == first.id
+    assert wait(runner.start("ask", "새 대화")).parent is None
     with pytest.raises(RunError) as err:
         runner.start("connect", "~/repo", session=first.session)
     assert err.value.code == "resume_not_allowed"
+
+
+def test_run_stays_running_between_turns_until_exit(fake_claude, tmp_path):
+    binary, _ = fake_claude
+    run = Runner(claude_bin=str(binary), workdir=tmp_path).start("ask", "LINGER")
+    deadline = time.time() + 10
+    while not run.result and time.time() < deadline:
+        time.sleep(0.05)
+    assert run.result == "최종 답변입니다." and run.status == "running"
+    wait(run)
+    assert run.status == "done" and run.result == "다음 턴"
 
 
 def test_failed_result_marks_run_failed(fake_claude, tmp_path):
@@ -117,6 +132,8 @@ def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, 
     assert "Bash(gh api:*)" in blocked and "--settings" not in argv
     confirm = wait(runner.confirm_publish(prepare.id))
     assert confirm.phase == "confirm" and confirm.parent == prepare.id
+    # Both steps are one job in the run list.
+    assert prepare.summary()["root"] == prepare.id and confirm.summary()["root"] == prepare.id
     argv = calls()[1]
     assert "--disallowedTools" not in argv
     assert argv[argv.index("--resume") + 1] == prepare.session
@@ -153,3 +170,14 @@ def test_missing_claude_binary(tmp_path):
     with pytest.raises(RunError) as err:
         runner.start("ask", "질문")
     assert err.value.code == "claude_not_found"
+
+
+def test_source_marks_runs_an_automation_started(fake_claude, tmp_path):
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    assert wait(runner.start("ask", "사람이 낸 질문")).summary()["source"] is None
+    assert wait(runner.start("ask", "자동 질문", source="  3qna\n자동화 ")).summary()["source"] == "3qna 자동화"
+    for bad in ("x" * 61, "a\u0000b"):
+        with pytest.raises(RunError) as err:
+            runner.start("ask", "질문", source=bad)
+        assert err.value.code == "invalid_source"

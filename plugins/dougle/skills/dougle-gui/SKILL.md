@@ -1,0 +1,60 @@
+---
+name: dougle-gui
+description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and run ask, connect, fetch and publish from a browser page on this PC. Checks Python 3.12+, the Claude CLI and the optional GitHub CLI first and walks the user through installing what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
+---
+
+# Dougle GUI
+
+Use respectful Korean 존댓말 for all guidance and failures. Keep it short.
+
+The GUI code is in `assets/dougle_gui` and is started by the bundled `scripts/gui.sh`. Run the script by its absolute path, resolved from this installed skill, never the current project. Do not copy the code elsewhere or install it with pip.
+
+## Actions
+
+- **Start (default when no action is given):** first run `scripts/gui.sh check` (see Dependencies). Start only when nothing required is missing: run `scripts/gui.sh start`. It starts the GUI in the background, opens the browser and prints `status=started url=...`. When it is already running it prints `status=running url=...`; give that address and do not start another one. Pass GUI options after `start` only when the user asks for them (for example `--allow-tool mcp__claude_ai_Atlassian`, `--token`, `--port 8766`). Relay any `note=` line it prints after the address.
+- **Status:** run `scripts/gui.sh status` and report running or stopped with the address.
+- **Stop:** run `scripts/gui.sh stop`. Say that a skill run going on in the GUI stops with it.
+
+Report the address as a link. If 8765 is taken, the GUI picks another port and the printed address shows it.
+
+## Dependencies
+
+`scripts/gui.sh check` prints one line per dependency: `ok=<name> <detail>`, `missing=<name>` or `not_logged_in=<name>`, and exits 1 when a required one is missing.
+
+| name | needed for | required |
+|---|---|---|
+| `python` | running the GUI (3.12 or newer) | yes |
+| `claude` | every ask, connect, fetch and publish run | yes |
+| `gh` | fetch and publish, private GitHub sources, the new-version check | no — the GUI starts without it |
+| `brew` (macOS) | only as the installer for the others | no |
+
+When anything is missing, do not start the GUI. Show the user the full list first (what is ok, what is missing, what each missing one disables), then go through the missing ones **one at a time** in the order `brew` (only when another missing one would be installed with it) → `python` → `claude` → `gh`:
+
+1. Say in one line what it is for and what will not work without it.
+2. Show the install command for this OS from the table below and ask whether to run it now. Run it only after the user agrees; otherwise tell them they can run it themselves by typing `! <command>`. Commands that open a browser or ask for a password or login (Homebrew's installer, `claude` login, `gh auth login`) are run by the user with `!`, because they need an interactive terminal.
+3. Run `scripts/gui.sh check` again. Move to the next one only when this one shows `ok`; if it still fails, show the command's last error lines and stop there.
+
+For the optional `gh`, ask whether to set it up now or skip it; when skipped, start the GUI and say that fetch, publish and the new-version check will not work until it is set up.
+
+| name | macOS | Linux |
+|---|---|---|
+| `brew` | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` (user runs it; see https://brew.sh) | — |
+| `python` | `brew install python@3.13` | the distribution package (`python3.12` or newer), or https://www.python.org/downloads/ |
+| `claude` | follow https://code.claude.com/docs/en/setup, then sign in by running `claude` once | same |
+| `gh` (missing) | `brew install gh` | https://github.com/cli/cli#installation |
+| `gh` (not_logged_in) | `gh auth login` (user runs it) | same |
+
+A `claude` found outside PATH (for example `~/.claude/local/claude`) counts as ok; `start` passes it to the GUI. Never change shell profiles, PATH or aliases to fix a dependency.
+
+## Failures
+
+- `error=python_missing` or `error=claude_missing` from `start`: run `scripts/gui.sh check` and follow Dependencies.
+- `error=start_failed` or `error=start_timeout`: show the last log lines the script printed and the log path (`~/.dougle-gui/gui.log`). Do not dump the whole log.
+
+## Updates
+
+The GUI runs from the plugin's install folder. Its sidebar checks the marketplace for a newer plugin version every minute. Updating there updates the plugin (all Dougle skills) and restarts the GUI on the new folder; skills use the new version from their next run. After a `claude plugin update` in a terminal, the sidebar offers a GUI restart instead.
+
+## Boundaries
+
+The GUI listens on `127.0.0.1` only. Each button starts the matching Dougle skill through the local Claude CLI, so that skill's rules (read-only sources, evidence records, merge and sensitive-data checks) apply unchanged. Knowledge stays in `~/.dougle/`; GUI settings and run history stay in `~/.dougle-gui/`.

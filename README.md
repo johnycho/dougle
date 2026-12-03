@@ -87,6 +87,14 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 처음에는 설치와 채널 설정을 안내합니다. 이후 `@dougle 질문`에 답하고, 개발자 확인이 필요한 문의는 내부 DM으로 이어갑니다. 봇은 **실행 중인 PC의 지식**을 사용합니다. [봇 시작하기](dougle-bot/README.md)
 
+## 브라우저 화면에서도 씁니다
+
+```text
+/dougle:dougle-gui
+```
+
+내 PC에서만 열리는 화면(`127.0.0.1`)에서 지식을 둘러보고 질문·연결·가져오기·공유를 실행합니다. 버튼을 누르면 같은 더글 스킬이 실행되므로 규칙은 그대로입니다. 플러그인에 들어 있어 따로 설치하지 않으며 Python 3.12 이상만 있으면 됩니다. 사이드바에서 새 버전을 1분마다 확인하고, 업데이트하면 스킬과 화면이 함께 새 버전으로 바뀝니다. [GUI 사용법](dougle-gui/README.md)
+
 ## 현재 도메인 모델
 
 아래 그림은 현재 로컬 더글이 다루는 개념의 관계입니다.
@@ -101,8 +109,10 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 업무 지식은 `~/.dougle/`의 Markdown에, 봇 문의와 전송 상태는 `~/.dougle-bot/`의 SQLite에 저장합니다. 그림은 개념 관계를 설명하며 실제 테이블의 모든 열을 나열하지 않습니다. [그림 원본](docs/diagrams/archify/domain.json) · [확대해서 보기](docs/diagrams/archify/domain.html) · [구현 근거](docs/design-reference.md)
 
-[업데이트하기](docs/skills/install.md#새-버전으로-업데이트하기) · [0.8.30 배포](https://github.com/thisisnew/dougle/releases/tag/v0.8.30-skills-preview.1) · [원격 파일명 탐색](docs/dougle-bot/remote-file-discovery-cases.md) · [개발·검증](docs/skills/development.md)
+[업데이트하기](docs/skills/install.md#새-버전으로-업데이트하기) · [배포 목록](https://github.com/thisisnew/dougle/releases) · [원격 파일명 탐색](docs/dougle-bot/remote-file-discovery-cases.md) · [개발·검증](docs/skills/development.md)
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
+
+0.8.31 브라우저 GUI 스킬: GUI를 `dougle-gui` 스킬로 플러그인에 넣어 별도 설치 없이 실행하고, 플러그인 업데이트로 함께 갱신합니다.
 
 [0.8.30 업무 건수 자동 답변](docs/dougle-bot/business-count-query-plans.md): 검토된 업무 조회 정의에 따라 반복 0건 안내와 실제 건수 변경을 반영하며, 기존 기대 실패 두 건을 정상 테스트로 전환했습니다.

@@ -104,6 +104,11 @@ if "FAIL" in prompt:
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
      "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.0123, "num_turns": 3,
      "permission_denials": [{{"tool_name": "Bash", "tool_input": {{"command": "aws s3 ls"}}}}]}})
+if "LINGER" in prompt:
+    time.sleep(1.5)
+    out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "백그라운드 결과"}}]}}}})
+    out({{"type": "result", "subtype": "success", "is_error": False, "result": "다음 턴",
+         "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.02, "num_turns": 1}})
 """
 
 

@@ -12,10 +12,17 @@ MANIFEST = """\
 # receiving 지식 패키지
 Format: dougle-knowledge/v1
 Project-ID: receiving
+Origin: https://github.com/org/receiving (develop)
 Exported: 2026-01-02
+Observed: 2026-01-01~02 (원래 관찰 시각)
 
 ## 포함 범위
-입고 서비스 코드와 문서에서 정리한 개념.
+입고 서비스 코드(API, 배치), Confluence 문서(기획, 운영)·Slack 채널 2개
+에서 정리한 개념.
+
+## 제외
+- 비공개 채널
+- 자격증명 값
 
 ## Topics
 - [a](topics/a.md) — A
@@ -64,8 +71,12 @@ def test_summarize_manifest():
         "format": "dougle-knowledge/v1",
         "project": "receiving",
         "exported": "2026-01-02",
+        "origin": "https://github.com/org/receiving (develop)",
+        "observed": "2026-01-01~02 (원래 관찰 시각)",
         "title": "receiving 지식 패키지",
-        "scope": "입고 서비스 코드와 문서에서 정리한 개념.",
+        "scope": "입고 서비스 코드(API, 배치), Confluence 문서(기획, 운영)·Slack 채널 2개 에서 정리한 개념.",
+        "scope_items": ["입고 서비스 코드(API, 배치)", "Confluence 문서(기획, 운영)·Slack 채널 2개 에서 정리한 개념."],
+        "excluded": ["비공개 채널", "자격증명 값"],
         "topics": 2,
     }
 
@@ -92,6 +103,34 @@ def test_lists_packages_on_default_and_sharing_branch(tmp_path):
     ]
     assert "evil" not in log.read_text()
     assert all(line.startswith("api ") for line in log.read_text().splitlines())
+
+
+def commit(sha, message="update receiving"):
+    return [{"sha": sha, "commit": {"message": message + "\n\nbody", "committer": {"date": "2026-01-03T00:00:00Z"}}}]
+
+
+@pytest.mark.parametrize("merged, compare, changed", [
+    ("a" * 40, None, False),                      # the latest package commit is the one merged
+    ("b" * 40, {"status": "ahead"}, True),         # the package changed after the merged head
+    ("b" * 40, {"status": "behind"}, False),       # the merged head already contains the latest package commit
+    ("b" * 40, None, None),                        # GitHub did not answer the comparison
+    (None, None, None),                            # never fetched on this PC
+])
+def test_fetched_package_tells_whether_it_changed_since(tmp_path, merged, compare, changed):
+    responses = {
+        "repos/org/kb": {"default_branch": "main"},
+        "repos/org/kb/contents/knowledge?ref=main": [{"name": "receiving", "type": "dir"}],
+        "repos/org/kb/contents/knowledge/receiving/manifest.md?ref=main": manifest_entry(MANIFEST),
+        "repos/org/kb/commits?sha=main&path=knowledge/receiving&per_page=1": commit("a" * 40),
+    }
+    if compare:
+        responses[f"repos/org/kb/compare/{'b' * 40}...{'a' * 40}"] = compare
+    remote, _ = make_gh(tmp_path, responses)
+    bindings = [{"repository": "github.com/org/kb", "branch": "main", "project": "receiving", "merged": merged},
+                {"repository": "github.com/other/kb", "branch": "main", "project": "receiving", "merged": "c" * 40}]
+    package = remote.packages("https://github.com/org/kb", bindings)["packages"][0]
+    assert package["changed"] is changed
+    assert package["latest"] == "a" * 40 and package["latest_message"] == "update receiving"
 
 
 def test_repository_without_packages(tmp_path):

@@ -24,11 +24,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .approval_mcp import PROMPT_TOOL, SERVER_NAME
+from .runstore import FIELDS, RunStore
 
 KINDS = ("ask", "connect", "fetch", "publish")
 MAX_INPUT = 4000
+MAX_SOURCE = 60
 MAX_EVENTS = 5000
+# Runs kept in memory only, and runs kept on disk; the oldest finished ones go first, their files too.
 KEEP_RUNS = 30
+KEEP_STORED_RUNS = 200
 APPROVAL_TIMEOUT = 600
 APPROVAL_DECISIONS = ("allow", "allow_always", "deny")
 
@@ -38,6 +42,22 @@ _READ_COMMANDS = (
     "cd", "pwd", "ls", "find", "grep", "head", "tail", "wc", "cat", "diff", "cmp",
     "sort", "uniq", "cut", "tr", "jq", "base64", "stat", "file", "du", "basename",
     "dirname", "shasum", "date", "echo", "test",
+)
+# Read-only infrastructure lookups (caller identity, describe/list calls, cluster
+# reads) that answer questions about real state without changing it. Calls that
+# reveal secret values (`get-secret-value`, `kubectl get secret`) are not here.
+READ_ONLY_INFRA = (
+    "Bash(aws sts get-caller-identity:*)",
+    "Bash(aws configure list:*)",
+    "Bash(aws * describe-*)",
+    "Bash(aws * list-*)",
+    "Bash(kubectl config current-context:*)",
+    "Bash(kubectl config get-contexts:*)",
+    "Bash(kubectl get pods:*)",
+    "Bash(kubectl get deploy:*)",
+    "Bash(kubectl get cronjob:*)",
+    "Bash(kubectl get rollout:*)",
+    "Bash(kubectl describe pod:*)",
 )
 DEFAULT_ALLOWED_TOOLS = (
     "Skill",
@@ -52,6 +72,7 @@ DEFAULT_ALLOWED_TOOLS = (
     "Bash(git:*)",
     "Bash(gh:*)",
     *(f"Bash({name}:*)" for name in _READ_COMMANDS),
+    *READ_ONLY_INFRA,
 )
 
 # Remote writes are blocked while a publish is only being prepared. Read-only
@@ -112,6 +133,10 @@ class Run:
     denials: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
     parent: str | None = None
+    # First run of the job: a publish confirmation belongs to its preparation.
+    root: str = ""
+    # Who started the run when it was not a person in the GUI (an automation that posts questions); None otherwise.
+    source: str | None = None
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -119,12 +144,16 @@ class Run:
     secret: str = ""
     approvals: dict[str, dict] = field(default_factory=dict)
     stderr_thread: threading.Thread | None = None
+    # Outcome of the latest turn. The process can keep running after a result (a background task
+    # starts new turns), so the run status is settled only when it exits.
+    outcome: str | None = None
     process: subprocess.Popen | None = None
     cond: threading.Condition = field(default_factory=threading.Condition)
 
     def emit(self, event: dict) -> None:
         with self.cond:
             self.last_activity = time.time()
+            event.setdefault("at", round(self.last_activity, 3))
             if len(self.events) < MAX_EVENTS or event["kind"] == "exit":
                 self.events.append(event)
             if event["kind"] == "exit":
@@ -147,6 +176,8 @@ class Run:
             "finished": self.finished,
             "last_activity": self.last_activity or self.created,
             "parent": self.parent,
+            "root": self.root or self.id,
+            "source": self.source,
             "events": len(self.events),
             "pending_approvals": sum(a["status"] == "pending" for a in self.approvals.values()),
         }
@@ -165,7 +196,7 @@ def _tool_summary(name: str, data: dict) -> str:
         value = data.get(key)
         if isinstance(value, str) and value:
             text = " ".join(value.split())
-            return text[:160] + ("…" if len(text) > 160 else "")
+            return text[:3000] + ("…" if len(text) > 3000 else "")
     return ""
 
 
@@ -220,6 +251,29 @@ def translate(line: str) -> list[dict]:
     return events
 
 
+def restore(data: dict) -> Run:
+    """A run read back from its record. Its process is gone: a run that was going is `interrupted`, and an
+    approval card it was waiting on is closed as denied, so nothing on the page waits for an answer."""
+    run = Run(id=data["id"], kind=str(data.get("kind", "")), title=str(data.get("title", "")),
+              phase=str(data.get("phase") or "run"), argv=[], created=float(data.get("created") or 0))
+    for name in FIELDS:
+        if name in data and name not in ("id", "kind", "title", "phase", "created"):
+            setattr(run, name, data[name])
+    run.events = [e for e in run.events if isinstance(e, dict)] if isinstance(run.events, list) else []
+    run.denials = run.denials if isinstance(run.denials, list) else []
+    run.root = run.root or run.parent or run.id
+    decided = {e.get("id") for e in run.events if e.get("kind") == "approval_done"}
+    for event in [e for e in run.events if e.get("kind") == "approval" and e.get("id") not in decided]:
+        run.events.append({"kind": "approval_done", "id": event.get("id"), "decision": "deny", "reason": "run_ended"})
+    if run.status == "running":
+        run.status = "interrupted"
+        run.finished = run.finished or run.last_activity or run.created
+    if not any(e.get("kind") == "exit" for e in run.events):
+        run.events.append({"kind": "exit", "code": None, "status": run.status, "finished": run.finished})
+    run.closed = True
+    return run
+
+
 class Runner:
     def __init__(
         self,
@@ -228,8 +282,12 @@ class Runner:
         allowed_tools: tuple[str, ...] = DEFAULT_ALLOWED_TOOLS,
         extra_args: tuple[str, ...] = (),
         approval_timeout: float = APPROVAL_TIMEOUT,
+        auto_approve: bool = False,
+        store: RunStore | None = None,
     ):
         self.claude_bin = claude_bin
+        # When on, every prompt is allowed without a card; tools blocked outright still never run.
+        self.auto_approve = auto_approve
         # Set by the server once it knows its port; None means prompts are denied automatically.
         self.approval_url: str | None = None
         self.approval_timeout = approval_timeout
@@ -239,6 +297,9 @@ class Runner:
         self.extra_args = tuple(extra_args)
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
+        self.store = store or RunStore(None)
+        for data in self.store.load():
+            self.runs[data["id"]] = restore(data)
 
     def claude_path(self) -> str | None:
         if "/" in self.claude_bin:
@@ -279,6 +340,8 @@ class Runner:
                         "command": sys.executable,
                         "args": ["-m", "dougle_gui.approval_mcp"],
                         "env": {
+                            # The GUI is not pip-installed; the server finds its package next to this one.
+                            "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
                             "DOUGLE_GUI_APPROVAL_URL": self.approval_url,
                             "DOUGLE_GUI_RUN": run_id,
                             "DOUGLE_GUI_SECRET": secret,
@@ -306,9 +369,13 @@ class Runner:
                 return run
         return None
 
-    def start(self, kind: str, text: str, session: str | None = None) -> Run:
+    def start(self, kind: str, text: str, session: str | None = None, source: str | None = None) -> Run:
         if kind not in KINDS:
             raise RunError("invalid_kind")
+        if source is not None:
+            source = " ".join(source.split()) or None
+            if source and (len(source) > MAX_SOURCE or not source.isprintable()):
+                raise RunError("invalid_source")
         text = (text or "").strip()
         if not text:
             raise RunError("empty_input")
@@ -325,7 +392,14 @@ class Runner:
             blocked = PUBLISH_PREPARE_BLOCKED
             ask = PUBLISH_PREPARE_ASK
             phase = "prepare"
-        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask)
+        # A follow-up question continues the conversation of the last question in that session, so both are one job.
+        parent = None
+        if session is not None:
+            with self.lock:
+                asked = [run for run in self.runs.values() if run.kind == "ask" and run.session == session]
+            parent = max(asked, key=lambda run: run.created, default=None)
+        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask, parent=parent,
+                            source=source)
 
     def confirm_publish(self, run_id: str) -> Run:
         parent = self.runs.get(run_id)
@@ -337,13 +411,13 @@ class Runner:
             raise RunError("preparation_not_finished", 409)
         if any(run.parent == parent.id for run in self.runs.values()):
             raise RunError("already_confirmed", 409)
-        run = self._launch(
-            "publish", parent.title, "confirm", PUBLISH_CONFIRM_TEXT, session=parent.session, blocked=()
+        return self._launch(
+            "publish", parent.title, "confirm", PUBLISH_CONFIRM_TEXT, session=parent.session, blocked=(),
+            parent=parent,
         )
-        run.parent = parent.id
-        return run
 
-    def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=()) -> Run:
+    def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
+                source: str | None = None) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
@@ -357,6 +431,9 @@ class Runner:
                 argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret),
                 created=time.time(),
                 secret=secret,
+                parent=parent.id if parent else None,
+                root=(parent.root or parent.id) if parent else run_id,
+                source=source,
             )
             # The approval tool call waits for a person; keep Claude from timing it out first.
             env = {**os.environ, "MCP_TOOL_TIMEOUT": str(int((self.approval_timeout + 60) * 1000))}
@@ -376,15 +453,18 @@ class Runner:
                 raise RunError("claude_start_failed", 503) from exc
             self.runs[run.id] = run
             self._trim()
+            self.store.save(run)
         run.stderr_thread = threading.Thread(target=self._pump_stderr, args=(run,), daemon=True)
         run.stderr_thread.start()
         threading.Thread(target=self._pump, args=(run,), daemon=True).start()
         return run
 
     def _trim(self) -> None:
+        keep = KEEP_STORED_RUNS if self.store.root is not None else KEEP_RUNS
         finished = [run for run in self.runs.values() if run.status != "running"]
-        for run in sorted(finished, key=lambda r: r.created)[: max(0, len(self.runs) - KEEP_RUNS)]:
+        for run in sorted(finished, key=lambda r: r.created)[: max(0, len(self.runs) - keep)]:
             self.runs.pop(run.id, None)
+            self.store.delete(run.id)
 
     def _pump_stderr(self, run: Run) -> None:
         assert run.process and run.process.stderr
@@ -404,17 +484,22 @@ class Runner:
                     run.turns = event.get("turns")
                     run.denials = event.get("denials") or []
                     run.session = event.get("session") or run.session
-                    run.status = "done" if event["ok"] else "failed"
+                    run.outcome = "done" if event["ok"] else "failed"
                 run.emit(event)
+                # The session makes the run resumable and a result is a finished turn; other events wait for these.
+                if event["kind"] in ("session", "result"):
+                    self.store.save(run)
         code = run.process.wait()
         if run.stderr_thread is not None:
             run.stderr_thread.join(timeout=5)
         if run.status == "running":
-            run.status = "cancelled" if run.cancel_requested else "failed"
-        elif run.status == "done" and code != 0:
-            run.status = "failed"
+            if run.cancel_requested:
+                run.status = "cancelled"
+            else:
+                run.status = "done" if run.outcome == "done" and code == 0 else "failed"
         run.finished = time.time()
         run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
+        self.store.save(run)
 
     def cancel(self, run_id: str) -> Run:
         run = self.runs.get(run_id)
@@ -424,7 +509,8 @@ class Runner:
             run.cancel_requested = True
             try:
                 os.killpg(run.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            # macOS answers EPERM instead of ESRCH for a group whose processes already exited.
+            except (ProcessLookupError, PermissionError):
                 pass
         return run
 
@@ -438,8 +524,9 @@ class Runner:
         key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = _approval_detail(tool_input)
-        if key in self.always_allowed:
-            run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail})
+        if self.auto_approve or key in self.always_allowed:
+            reason = "auto" if self.auto_approve else "always"
+            run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
             return {"behavior": "allow"}
         approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
         with run.cond:
@@ -482,6 +569,19 @@ class Runner:
                 self.always_allowed.add(approval["key"])
         run.emit({"kind": "approval_done", "id": approval_id, "decision": decision})
         return {"id": approval_id, "status": decision}
+
+    def set_auto_approve(self, on: bool) -> dict:
+        """Switch automatic approval; turning it on also allows the cards already waiting."""
+        self.auto_approve = on
+        if on:
+            for run in list(self.runs.values()):
+                with run.cond:
+                    pending = [a for a in run.approvals.values() if a["status"] == "pending"]
+                    for approval in pending:
+                        approval["status"] = "allow"
+                for approval in pending:
+                    run.emit({"kind": "approval_done", "id": approval["id"], "decision": "allow", "reason": "auto"})
+        return {"auto_approve": self.auto_approve}
 
     def shutdown(self) -> None:
         for run in list(self.runs.values()):

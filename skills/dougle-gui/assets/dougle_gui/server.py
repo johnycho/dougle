@@ -13,22 +13,27 @@ from __future__ import annotations
 import hmac
 import json
 import re
+import subprocess
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__
+from . import __version__, account
+from .account import AccountError
 from .bot import bot_status
+from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
 from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner
+from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
 SSE_IDLE_SECONDS = 15
 MAX_BODY = 64_000
@@ -45,6 +50,8 @@ class App:
         token: str | None = None,
         remote: Remote | None = None,
         approvals: bool = True,
+        plugin: Plugin | None = None,
+        gui: GuiUpdates | None = None,
     ):
         self.store = store
         self.runner = runner
@@ -52,7 +59,25 @@ class App:
         self.token = token
         self.remote = remote or Remote()
         self.approvals = approvals
+        self.plugin = plugin or Plugin(runner.claude_bin)
+        self.gui = gui or GuiUpdates(self.plugin)
         self.port = 0
+        self._claude_version: tuple[str | None, str | None] | None = None
+
+    def claude(self) -> dict:
+        """Path and `claude --version` of the CLI that runs skills; the version is read once per path."""
+        path = self.runner.claude_path()
+        if self._claude_version is None or self._claude_version[0] != path:
+            version = None
+            if path:
+                try:
+                    done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                          text=True, timeout=15)
+                    version = done.stdout.strip().split()[0] if done.returncode == 0 and done.stdout.strip() else None
+                except (OSError, subprocess.TimeoutExpired):
+                    version = None
+            self._claude_version = (path, version)
+        return {"path": path, "version": self._claude_version[1]}
 
 
 def _topic_json(topic, full: bool) -> dict:
@@ -152,7 +177,7 @@ def make_handler(app: App):
                 self._get(url.path, query)
             except StoreError as exc:
                 self._error(HTTPStatus.NOT_FOUND if str(exc) == "not_found" else HTTPStatus.BAD_REQUEST, str(exc))
-            except (RunError, RemoteError) as exc:
+            except (RunError, RemoteError, AccountError, PluginError) as exc:
                 self._error(exc.status, exc.code)
 
         def _get(self, path: str, query: dict):
@@ -164,7 +189,16 @@ def make_handler(app: App):
                     "claude": app.runner.claude_path(),
                     "allowed_tools": list(app.runner.allowed_tools),
                     "default_tools": app.runner.allowed_tools == DEFAULT_ALLOWED_TOOLS,
+                    "approvals": app.approvals,
+                    "auto_approve": app.runner.auto_approve,
                 })
+            if path == "/api/whoami":
+                return self._json(200, account.whoami() | {"claude": app.claude()})
+            if path == "/api/aws/login":
+                return self._json(200, account.login_state)
+            if path == "/api/plugin":
+                return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1")
+                                  | app.gui.state())
             if path == "/api/overview":
                 return self._json(200, store.overview())
             if path == "/api/index":
@@ -181,7 +215,7 @@ def make_handler(app: App):
             if path == "/api/search":
                 return self._json(200, store.search((query.get("q") or [""])[0][:200]))
             if path == "/api/remote/packages":
-                return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300]))
+                return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300], app.store.bindings()))
             if path == "/api/bot":
                 return self._json(200, {"bot": bot_status(app.bot_bin), "schedules": store.schedules()})
             if path == "/api/runs":
@@ -256,15 +290,46 @@ def make_handler(app: App):
                     session = data.get("session")
                     if session is not None and not (isinstance(session, str) and re.fullmatch(r"[0-9a-f-]{8,64}", session)):
                         raise RunError("invalid_session")
-                    run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session)
+                    source = data.get("source")
+                    if source is not None and not isinstance(source, str):
+                        raise RunError("invalid_source")
+                    run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session, source)
                     return self._json(201, run.summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/cancel", url.path):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
                     return self._json(201, app.runner.confirm_publish(match.group(1)).summary())
+                if url.path == "/api/approvals/auto":
+                    return self._json(200, app.runner.set_auto_approve(data.get("on") is True))
+                if url.path == "/api/gh/switch":
+                    # A running skill keeps the account it started with; switching under it would mix two.
+                    if app.runner.active() is not None:
+                        raise RunError("gh_switch_runs_active", 409)
+                    account.switch_gh(str(data.get("login", "")))
+                    return self._json(200, account.whoami() | {"claude": app.claude()})
+                if url.path == "/api/aws/login":
+                    return self._json(200, {"command": account.open_aws_login()})
+                if url.path == "/api/plugin/update":
+                    if app.runner.active() is not None:
+                        raise RunError("plugin_update_runs_active", 409)
+                    output = app.plugin.update()
+                    state = app.plugin.state(fresh=True) | app.gui.state() | {"output": output}
+                    # The GUI runs from the install folder, so it restarts onto the new one right away.
+                    if state["restart_needed"]:
+                        app.gui.schedule_restart(app.port)
+                        state["restarting"] = True
+                    return self._json(200, state)
+                if url.path == "/api/gui/restart":
+                    # The restart would cut a running skill off and lose its progress stream.
+                    if app.runner.active() is not None:
+                        raise GuiUpdateError("gui_update_runs_active")
+                    app.gui.schedule_restart(app.port)
+                    return self._json(200, {"restarting": True})
                 raise RunError("not_found", 404)
-            except RunError as exc:
+            except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)
+            except (PluginError, GuiUpdateError) as exc:
+                self._json(exc.status, {"error": exc.code, "detail": exc.detail})
 
     return Handler
 

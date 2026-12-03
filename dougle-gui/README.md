@@ -19,52 +19,37 @@ Claude Code 대화창 대신 브라우저 화면에서 더글 지식을 둘러�
 
 GUI 자체의 의존성은 Python 표준 라이브러리뿐입니다. 웹 화면도 외부 CDN 없이 패키지 안의 파일만 씁니다.
 
-## 2. 설치
+## 2. 실행
 
-macOS의 Homebrew Python은 시스템 전체에 `pip install`하는 것을 막습니다(PEP 668). 아래 두 방법 중 하나를 쓰세요.
+더글 플러그인에 `dougle-gui` 스킬로 들어 있어 따로 설치하지 않습니다. Claude Code에서 실행합니다.
 
-### 방법 A. 가상환경 (추가 도구 없이)
-
-```sh
-git clone https://github.com/thisisnew/dougle.git
-cd dougle
-python3 -m venv ~/.dougle-gui-venv
-~/.dougle-gui-venv/bin/pip install ./dougle-gui
+```text
+/dougle:dougle-gui
 ```
 
-실행 명령을 짧게 쓰려면 PATH에 연결합니다.
+| 요청 | 동작 |
+|---|---|
+| 그냥 실행, "시작" | 필요한 프로그램을 먼저 점검하고, GUI를 백그라운드로 띄워 브라우저를 엽니다. 이미 떠 있으면 그 주소를 알려 줍니다 |
+| "상태" | 실행 여부와 주소 |
+| "중지" | GUI를 끕니다. GUI에서 실행 중이던 작업도 함께 멈춥니다 |
 
-```sh
-mkdir -p ~/.local/bin
-ln -sf ~/.dougle-gui-venv/bin/dougle-gui ~/.local/bin/dougle-gui
-# ~/.local/bin 이 PATH 에 없다면 ~/.zshrc 에 추가: export PATH="$HOME/.local/bin:$PATH"
-```
-
-### 방법 B. pipx
-
-```sh
-brew install pipx
-pipx install "git+https://github.com/thisisnew/dougle.git#subdirectory=dougle-gui"
-```
-
-### 업데이트와 삭제
-
-| 작업 | 방법 A | 방법 B |
-|---|---|---|
-| 업데이트 | 저장소에서 `git pull` 후 `~/.dougle-gui-venv/bin/pip install ./dougle-gui` | `pipx upgrade dougle-gui` |
-| 삭제 | `rm -rf ~/.dougle-gui-venv ~/.local/bin/dougle-gui` | `pipx uninstall dougle-gui` |
-
-삭제해도 지식(`~/.dougle/`)은 그대로 남습니다.
-
-## 3. 실행
-
-```sh
-dougle-gui
-```
-
-- 브라우저에서 `http://127.0.0.1:8765/`가 열립니다. 포트가 고정이라 즐겨찾기해 두고 계속 쓸 수 있습니다.
-- 터미널 창은 열어 두세요. 종료는 그 창에서 `Ctrl+C`입니다.
+- 시작하기 전에 1절의 준비물(Python 3.12 이상, Claude CLI, 선택으로 `gh`)을 점검합니다. 없는 것이 있으면 GUI를 띄우지 않고, 하나씩 용도와 설치 명령을 안내한 뒤 동의하면 설치하고 다시 점검합니다. 로그인처럼 직접 입력이 필요한 명령은 `! <명령>`으로 직접 실행하도록 안내합니다. `gh`는 건너뛸 수 있고, 이때는 가져오기·공유·새 버전 확인만 동작하지 않습니다.
+- 브라우저에서 `http://127.0.0.1:8765/`가 열립니다. 포트가 고정이라 즐겨찾기해 두고 계속 쓸 수 있습니다. 8765를 다른 프로그램이 쓰고 있으면 빈 포트로 열고 그 주소를 알려 줍니다.
+- 5절의 옵션이 필요하면 함께 말하세요. 예: "Atlassian 도구를 허용해서 GUI 시작해 줘" → `--allow-tool mcp__claude_ai_Atlassian`.
+- 실행 상태와 로그는 `~/.dougle-gui/gui.pid`, `~/.dougle-gui/gui.log`에 남습니다. 터미널에서 직접 다루려면 플러그인 폴더의 `skills/dougle-gui/scripts/gui.sh check|start|status|stop`을 씁니다.
 - 지식이 아직 없으면 첫 화면에서 "연결하기"나 "가져오기"로 안내합니다.
+- 화면 테마는 메뉴 위쪽의 테마 버튼으로 라이트 → 다크 → 시스템 설정 순서로 바꿉니다. 기본은 라이트이고, 고른 테마는 브라우저에 기억합니다.
+- 휴대폰처럼 좁은 화면에서는 왼쪽 메뉴가 상단 바의 메뉴 버튼으로 여는 서랍으로 바뀝니다. 계정·상태 카드도 그 안에 있어 넓은 화면과 같은 기능을 씁니다. 넓은 표는 옆으로 밀어서 봅니다.
+
+## 3. 업데이트
+
+GUI는 플러그인 설치 폴더에서 실행되므로 플러그인과 함께 업데이트됩니다. 사이드바의 "버전" 줄이 플러그인 버전입니다.
+
+- 마켓플레이스의 새 버전을 1분마다 확인합니다(`gh` 로그인 필요). 새 버전이 있으면 "<버전> 업데이트" 버튼이 강조됩니다.
+- 버튼을 누르면 플러그인을 업데이트하고 GUI를 새 버전 폴더에서 같은 포트와 옵션으로 재시작합니다. 열려 있던 화면은 새 GUI가 뜨면 자동으로 새로고침됩니다. 스킬은 다음 작업부터 새 버전을 씁니다.
+- 터미널에서 `claude plugin update`로 업데이트했다면 버튼이 "GUI 재시작"으로 바뀝니다. 누르면 GUI만 새 버전으로 재시작합니다.
+- 실행 중인 작업이 있으면 업데이트하거나 재시작하지 않습니다. 끝난 뒤 다시 눌러 주세요.
+- 새 버전은 플러그인 버전(`plugin.json`의 `version`)이 올라가야 잡힙니다. 버전을 올리지 않은 커밋은 Claude Code가 설치하지 않습니다.
 
 ## 4. 화면별 사용법
 
@@ -77,7 +62,7 @@ dougle-gui
 | 가져오기 | 팀 지식 저장소에 어떤 지식 패키지가 있는지 먼저 보여주고, 고른 패키지를 내 지식에 합칩니다 | `dougle-fetch` |
 | 공유하기 | 내 지식 중 일부를 팀 저장소에 올립니다. 아래 "공유는 두 단계" 참고 | `dougle-publish` |
 | Slack | 봇과 문의 채널 모니터링 상태만 보여줍니다. 시작, 중지, 답변 승인은 Claude Code 대화에서 합니다 | 없음 |
-| 작업 기록 | 이 GUI를 켠 뒤 실행한 작업 목록. GUI를 끄면 목록은 사라지지만 지식 저장 결과는 남습니다 | - |
+| 작업 기록 | GUI에서 실행한 작업 목록(날짜와 시각, 종류, 내용, 상태). 공유하기의 준비와 게시는 한 줄로 묶이고, 게시까지 끝나야 "완료"로 표시됩니다. 자동화가 보낸 질문에는 "🤖 자동화" 표시가 붙습니다. 기록은 `~/.dougle-gui/runs/`에 작업마다 파일 하나로 남아 GUI를 다시 띄워도 유지되고, 최근 200건까지 보관합니다 | - |
 
 연결하기, 가져오기, 공유하기 화면 위쪽에는 지식이 오가는 흐름(원본 자료 → 연결하기 → 내 지식 → 공유하기 → 팀 지식 저장소, 그리고 가져오기)이 표시됩니다. **연결한 지식은 내 PC에만 저장되며, 공유하기를 실행해야 팀 저장소에 올라갑니다.** 지식과 소스에는 "내 PC에서 연결"과 "팀 지식에서 가져옴" 중 어느 쪽인지 표시됩니다.
 
@@ -88,15 +73,20 @@ dougle-gui
 지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving). 저장소 하나에 여러 패키지가 있을 수 있습니다.
 
 1. 팀 지식 저장소 주소(GitHub)를 입력하고 "가져올 수 있는 지식 패키지 보기"를 누릅니다. 이전에 가져온 저장소가 있으면 자동으로 채워지고 목록이 바로 보입니다.
-2. 저장소의 기본 브랜치와 `dougle-knowledge` 브랜치에서 `knowledge/<패키지 이름>/manifest.md`를 찾아 지식 패키지별로 보여줍니다. 토픽 수, 공유일, 이전에 가져온 적이 있는지도 함께 표시합니다.
-3. 원하는 지식 패키지의 "가져오기"(또는 "다시 가져오기")를 누르면 fetch 스킬이 실행됩니다.
+2. 저장소의 기본 브랜치와 `dougle-knowledge` 브랜치에서 `knowledge/<패키지 이름>/manifest.md`를 찾아 지식 패키지별로 보여줍니다. 토픽 수, 공유일, 이전에 가져온 적이 있는지와 함께 원본·관찰 기간·포함 범위·제외 항목을 표로 보여 줍니다. 긴 목록은 앞부분만 보이고 나머지는 펼쳐서 봅니다.
+3. 원하는 지식 패키지의 버튼을 누르면 fetch 스킬이 실행됩니다.
+   - 처음 가져오는 패키지는 "가져오기"입니다.
+   - 이미 가져온 패키지는 마지막으로 가져온 뒤 팀 저장소에서 그 패키지 폴더가 바뀌었을 때만 "새 변경 있음"과 "업데이트" 버튼이 보입니다. 바뀌지 않았으면 "최신"으로 표시하고 버튼을 숨깁니다.
+   - 바뀌었는지 확인하지 못하면(GitHub 응답 없음) "다시 가져오기" 버튼을 보여 줍니다.
 
 목록 조회는 내 PC의 `gh` 로그인으로 저장소를 읽기만 하고, 내 지식에는 아무것도 쓰지 않습니다. 다시 가져오면 내 PC에서 바뀐 내용과 정정은 유지하고 팀 저장소에서 바뀐 부분만 합칩니다.
 
 ### 공유는 두 단계
 
 1. **게시 준비**: 대상 저장소와 공유할 지식 패키지 이름을 적고 실행합니다. 새 이름이면 새 패키지로, 기존 이름이면 그 패키지에 합쳐 올라갑니다. 일부 토픽만 올리려면 "공유할 토픽"에서 고릅니다. 이 목록에는 내 PC에서 직접 연결한 토픽이 나옵니다. 이 단계는 원격 쓰기 명령(`git push`, `gh repo create`, `gh pr` 등)을 막은 상태로 실행되며(저장소 조회용 `gh repo view`, `git ls-remote`는 허용), 읽기와 쓰기 모두 가능한 `gh api`는 실행 전에 승인 카드로 명령을 보여주고 묻습니다. 올라갈 내용, 제외된 자료, 민감정보 검사 결과만 보고합니다.
-2. **이 내용으로 게시**: 보고를 확인한 뒤 버튼을 눌러야 같은 세션에서 실제로 올립니다.
+2. **이 내용으로 게시**: 보고를 확인한 뒤 버튼을 눌러야 같은 세션에서 실제로 올립니다. 작업 기록에서 준비를 끝낸 작업을 열어도 같은 버튼이 있습니다.
+
+준비만 끝난 작업은 작업 상단과 작업 기록에 "게시 전"으로 표시되고, 준비 단계 박스에는 "이 단계 완료"가 표시됩니다. 게시까지 끝나야 작업 전체가 "완료"가 됩니다.
 
 저장소에 같은 지식 패키지가 이미 있으면 덮어쓰지 않고 합칩니다. 팀원이 추가한 내용은 유지하고, 같은 항목을 양쪽에서 다르게 바꿨으면 둘 다 남겨 충돌로 표시합니다. 바뀐 내용이 없으면 아무것도 올리지 않습니다.
 
@@ -104,9 +94,11 @@ dougle-gui
 
 - 한 번에 하나의 작업만 실행됩니다. 여러 작업이 같은 지식 파일을 동시에 고치지 않게 하기 위해서입니다.
 - 질문, 연결 등은 Claude 사용량을 씁니다. 작업이 끝나면 턴 수와 대략적인 비용이 표시됩니다.
-- 작업 박스 위쪽에 진행 상태가 표시됩니다. 진행 중이면 경과 시간과 마지막 활동 시각, 승인 대기 중이면 그 안내, 끝나면 완료/실패/취소와 걸린 시간을 보여줍니다. 다른 탭을 보는 동안 끝나면 브라우저 탭 제목에 "(완료)"가 붙습니다.
+- 작업 박스 위쪽에 진행 상태가 표시됩니다. 진행 중이면 경과 시간과 마지막 활동 시각, 승인 대기 중이면 그 안내, 끝나면 완료/실패/취소와 걸린 시간을 보여줍니다. 다른 탭을 보는 동안 끝나면 브라우저 탭 제목 앞에 상태 이모지(예: "✅ Dougle")가 붙습니다.
+- 상태는 이모지와 문구로 표시합니다: ⏳ 실행 중, ✋ 승인 대기, ✅ 완료, ❌ 실패, ⏹️ 취소됨, ⚠️ 중단됨(GUI 재시작), 📝 게시 전(공유 준비만 끝남), ☑️ 이 단계 완료(공유 준비 단계).
 - 작업 결과가 길면 박스 안에서 스크롤됩니다. 결정한 승인 카드는 사라지고 진행 과정에 한 줄로 남습니다.
 - 실행 중인 작업은 "취소" 버튼으로 멈출 수 있습니다.
+- 작업 도중 GUI를 끄거나 다시 띄우면(업데이트 포함) 그 작업은 "중단됨(GUI 재시작)"으로 남습니다. 공유 준비까지 끝난 작업은 다시 띄운 뒤에도 "이 내용으로 게시"로 이어 갈 수 있습니다.
 
 ## 5. 옵션
 
@@ -119,9 +111,9 @@ dougle-gui
 | `--allow-tool` | 스킬 실행에 추가로 허용할 Claude 도구 규칙. 여러 번 지정 가능 |
 | `--token` | 접속 토큰을 요구합니다. 토큰은 `~/.dougle-gui/token`에 저장해 재사용합니다 |
 | `--new-token` | 접속 토큰을 새로 만들어 이전 주소를 무효화합니다 (`--token` 포함) |
-| `--home` | GUI 설정 위치. 기본 `~/.dougle-gui` (토큰 저장용) |
+| `--home` | GUI 설정 위치. 기본 `~/.dougle-gui` (접속 토큰, `runs/` 아래 작업 기록) |
 | `--no-approval` | 허용 목록 밖 도구를 화면에서 묻지 않고 바로 거부합니다 |
-| `--no-browser` | 브라우저를 자동으로 열지 않습니다 |
+| `--no-browser` | 시작할 때 브라우저를 열지 않습니다 |
 
 ## 6. 도구 권한
 
@@ -131,7 +123,7 @@ GUI가 실행하는 스킬은 아래 도구만 기본 허용합니다.
 - 지식 저장: `~/.dougle/` 아래의 `Write`, `Edit`
 - 명령: `git`, `gh`와 읽기 전용 명령(`cd`, `ls`, `cat`, `diff`, `grep`, `find`, `head`, `tail`, `sort`, `jq` 등). `rm`, `sed`, `curl`처럼 파일을 바꾸거나 외부로 보내는 명령은 허용하지 않습니다
 
-허용 목록에 없는 도구를 쓰려 하면 작업이 멈추고 화면에 **승인 카드**가 뜹니다. 사이드바에 "승인 대기", 브라우저 탭 제목에 "(승인 대기)"가 표시됩니다.
+허용 목록에 없는 도구를 쓰려 하면 작업이 멈추고 화면에 **승인 카드**가 뜹니다. 사이드바에 "✋ 승인 대기", 브라우저 탭 제목에 "✋ Dougle"이 표시됩니다.
 
 | 버튼 | 동작 |
 |---|---|
@@ -146,8 +138,10 @@ GUI가 실행하는 스킬은 아래 도구만 기본 허용합니다.
 자주 쓰는 도구는 미리 허용해 두면 묻지 않습니다. Confluence, Slack, BigQuery처럼 Claude에 연결된 서비스를 원본으로 읽는다면 해당 도구를 추가해 실행하세요.
 
 ```sh
-dougle-gui --allow-tool mcp__claude_ai_Atlassian --allow-tool mcp__claude_ai_Slack
+skills/dougle-gui/scripts/gui.sh start --allow-tool mcp__claude_ai_Atlassian --allow-tool mcp__claude_ai_Slack
 ```
+
+이미 떠 있으면 먼저 중지한 뒤 옵션을 붙여 다시 시작하세요.
 
 도구 이름은 거부 목록에 표시된 이름이나 Claude Code의 `/mcp`에서 확인할 수 있습니다.
 
@@ -155,9 +149,9 @@ dougle-gui --allow-tool mcp__claude_ai_Atlassian --allow-tool mcp__claude_ai_Sla
 
 | 증상 | 원인과 해결 |
 |---|---|
-| `externally-managed-environment` 오류로 설치 실패 | Homebrew Python의 보호 기능입니다. 2절의 가상환경이나 pipx로 설치하세요 |
+| "Python 3.12 이상이 필요합니다" | `python3 --version`을 확인하세요. 다른 Python을 쓰려면 `DOUGLE_GUI_PYTHON=<경로>`로 지정합니다 |
 | "Claude CLI 를 찾지 못했습니다" | 터미널 PATH에 `claude`가 없습니다. `which claude`로 경로를 확인해 `--claude-bin <경로>`로 지정하세요 |
-| "8765 포트를 이미 사용 중" 경고 | 다른 dougle-gui나 프로그램이 포트를 쓰고 있습니다. 기존 창을 종료하거나 `--port`로 다른 포트를 지정하세요 |
+| 8765가 아닌 포트로 열림 | 다른 GUI나 프로그램이 8765를 쓰고 있습니다. 예전에 pip으로 설치한 `dougle-gui`가 떠 있다면 그 창을 종료한 뒤 GUI를 중지하고 다시 시작하세요 |
 | "다른 작업이 실행 중입니다" | 한 번에 하나만 실행됩니다. 작업 기록에서 진행 중인 작업이 끝나기를 기다리거나 취소하세요 |
 | 작업이 진행되지 않고 멈춰 있음 | 승인 카드가 떠 있는지 확인하세요. 사이드바에 "승인 대기"가 보이면 해당 작업 화면에서 허용이나 거부를 눌러야 진행됩니다 |
 | 결과에 "권한이 없어 실행하지 못한 도구" | 승인 카드에서 거부했거나 `--no-approval`로 실행한 경우입니다. 자주 쓰는 도구라면 6절처럼 `--allow-tool`로 미리 허용하세요 |
@@ -179,20 +173,24 @@ dougle-gui --allow-tool mcp__claude_ai_Atlassian --allow-tool mcp__claude_ai_Sla
 
 테스트는 임시 저장소와 가짜 Claude CLI와 gh만 사용하며 실제 Claude, GitHub, Slack, 키체인에 접근하지 않습니다.
 
+GUI 코드는 `skills/dougle-gui/assets/dougle_gui/`에 있고, 이 폴더(`dougle-gui/`)에는 테스트와 개발 설정만 있습니다. 코드를 고친 뒤 `plugins/dougle/skills/dougle-gui/`에 같은 내용을 복사하고 `node scripts/check-skills.mjs`로 사본이 같은지 확인합니다.
+
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -e ./dougle-gui pytest ruff
-.venv/bin/ruff check dougle-gui
-.venv/bin/pytest -q dougle-gui/tests
+cd dougle-gui
+uv run --with pytest --with ruff python -m pytest -q
+uv run --with ruff ruff check . ../skills/dougle-gui/assets
 ```
 
 | 파일 | 역할 |
 |---|---|
-| `src/dougle_gui/store.py` | `~/.dougle` 토픽, claim, 소스, 공유 연결 정보 읽기와 검색 (읽기 전용) |
-| `src/dougle_gui/runs.py` | `claude -p`로 스킬 실행, 진행 이벤트 변환, 한 번에 하나 실행, 공유 2단계, 승인 대기 처리 |
-| `src/dougle_gui/approval_mcp.py` | Claude의 권한 확인 요청을 GUI로 전달하는 MCP 서버 (`--permission-prompt-tool`) |
-| `src/dougle_gui/remote.py` | 팀 지식 저장소의 가져올 수 있는 지식 패키지 목록 조회 (`gh`, 읽기 전용) |
-| `src/dougle_gui/server.py` | 로컬 HTTP 서버, API, 실시간 진행 전송(SSE), 요청 검사 |
-| `src/dougle_gui/token.py` | 선택형 접속 토큰 저장과 재사용 |
-| `src/dougle_gui/bot.py` | `dougle-bot status` 읽기 |
-| `src/dougle_gui/static/` | 화면 (HTML, CSS, JS, 외부 라이브러리 없음) |
+| `dougle_gui/store.py` | `~/.dougle` 토픽, claim, 소스, 공유 연결 정보 읽기와 검색 (읽기 전용) |
+| `dougle_gui/runs.py` | `claude -p`로 스킬 실행, 진행 이벤트 변환, 한 번에 하나 실행, 공유 2단계, 승인 대기 처리 |
+| `dougle_gui/approval_mcp.py` | Claude의 권한 확인 요청을 GUI로 전달하는 MCP 서버 (`--permission-prompt-tool`) |
+| `dougle_gui/remote.py` | 팀 지식 저장소의 가져올 수 있는 지식 패키지 목록 조회 (`gh`, 읽기 전용) |
+| `dougle_gui/server.py` | 로컬 HTTP 서버, API, 실시간 진행 전송(SSE), 요청 검사 |
+| `dougle_gui/token.py` | 선택형 접속 토큰 저장과 재사용 |
+| `dougle_gui/runstore.py` | 작업 기록을 작업마다 JSON 파일 하나로 저장하고 기동 시 읽기 |
+| `dougle_gui/selfupdate.py` | 플러그인 업데이트 뒤 새 설치 폴더에서 GUI 재시작 |
+| `dougle_gui/plugin.py` | 설치된 플러그인 버전과 마켓플레이스 최신 버전 확인, 플러그인 업데이트 |
+| `dougle_gui/bot.py` | `dougle-bot status` 읽기 |
+| `dougle_gui/static/` | 화면 (HTML, CSS, JS, 외부 라이브러리 없음) |

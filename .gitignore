@@ -15,3 +15,4 @@
 *.sqlite-wal
 **/__pycache__/
 /release/
+__pycache__/

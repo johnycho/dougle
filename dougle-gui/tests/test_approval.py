@@ -1,8 +1,10 @@
 import json
+import os
 import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -51,8 +53,9 @@ def test_mcp_server_runs_over_stdio():
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
     ]) + "\n"
-    done = subprocess.run([sys.executable, "-m", "dougle_gui.approval_mcp"], input=lines,
-                          capture_output=True, text=True, timeout=20)
+    package = Path(__import__("dougle_gui").__file__).resolve().parent
+    done = subprocess.run([sys.executable, "-m", "dougle_gui.approval_mcp"], input=lines, capture_output=True,
+                          text=True, timeout=20, env={**os.environ, "PYTHONPATH": str(package.parent)})
     replies = [json.loads(line) for line in done.stdout.splitlines()]
     assert [r["id"] for r in replies] == [1, 2]
 
