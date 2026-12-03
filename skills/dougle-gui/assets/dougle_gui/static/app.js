@@ -42,9 +42,8 @@ const ERRORS = {
   aws_login_unsupported_os: '터미널 창 자동 열기는 macOS 에서만 됩니다. 터미널에서 직접 로그인해 주세요.',
   plugin_update_runs_active: '실행 중인 작업이 끝난 뒤 업데이트해 주세요.',
   plugin_update_failed: '플러그인을 업데이트하지 못했습니다. 터미널에서 claude plugin update dougle@dougle-marketplace 를 실행해 보세요.',
-  gui_update_unavailable: '로컬 체크아웃에서 설치한 GUI 라 화면에서 업데이트하지 않습니다. 저장소에서 git pull 후 다시 설치해 주세요.',
-  gui_update_runs_active: '실행 중인 작업이 있어 GUI 를 업데이트하지 않았습니다. 작업이 끝난 뒤 다시 눌러 주세요.',
-  gui_update_failed: 'GUI 업데이트에 실패했습니다. 터미널에서 pipx upgrade dougle-gui 를 실행한 뒤 GUI 를 다시 띄워 주세요.',
+  gui_restart_unavailable: '플러그인 설치 폴더에서 실행한 GUI 가 아니라 다시 시작하지 않았습니다. 터미널에서 GUI 를 다시 띄워 주세요.',
+  gui_update_runs_active: '실행 중인 작업이 있어 GUI 를 다시 시작하지 않았습니다. 작업이 끝난 뒤 다시 눌러 주세요.',
 };
 function message(code) { return ERRORS[code] || `요청을 처리하지 못했습니다 (${code}).`; }
 
@@ -645,6 +644,44 @@ async function pageAsk(params) {
   });
 }
 
+// A package fetched before offers an update only when the team repository changed it since; when that could not
+// be checked (GitHub did not answer), it keeps the plain re-fetch.
+function pickButton(i, linked, p) {
+  if (!linked) return `<button class="primary" data-pick="${i}">가져오기</button>`;
+  if (p.changed === false) return '';
+  if (p.changed === true) return `<button class="primary" data-pick="${i}" title="팀 저장소에서 바뀐 부분만 합칩니다.">업데이트</button>`;
+  return `<button data-pick="${i}" title="바뀐 내용이 있는지 확인하지 못했습니다. 다시 가져오면 바뀐 부분만 합칩니다.">다시 가져오기</button>`;
+}
+
+// A package's manifest as a small table: where it came from, when it was observed, what it covers and leaves out.
+// Long lists show their first items and fold the rest, so a package with many sources stays short until opened.
+const PACKAGE_LIST_SHOWN = 4;
+function foldedList(items, label) {
+  const li = list => `<ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+  if (items.length <= PACKAGE_LIST_SHOWN) return li(items);
+  return li(items.slice(0, PACKAGE_LIST_SHOWN))
+    + `<details><summary>${label} ${items.length - PACKAGE_LIST_SHOWN}개 더 보기</summary>${li(items.slice(PACKAGE_LIST_SHOWN))}</details>`;
+}
+function packageInfo(p) {
+  const rows = [];
+  if (p.origin) {
+    const url = (p.origin.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+/) || [''])[0];
+    const rest = url ? p.origin.slice(url.length) : '';
+    rows.push(['원본', url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url.replace('https://github.com/', ''))}</a>${esc(rest)}` : esc(p.origin)]);
+  }
+  if (p.observed) {
+    const [period, ...note] = p.observed.split(' (');
+    rows.push(['관찰 기간', `${esc(period)}${note.length ? `<div class="hint">(${esc(note.join(' ('))}</div>` : ''}`]);
+  }
+  const scope = p.scope_items && p.scope_items.length ? p.scope_items : [p.scope || p.title].filter(Boolean);
+  if (scope.length) rows.push([`포함 범위${scope.length > 1 ? ` <span class="hint">${scope.length}</span>` : ''}`, foldedList(scope, '범위')]);
+  if (p.excluded && p.excluded.length) {
+    rows.push([`제외 <span class="hint">${p.excluded.length}</span>`,
+      `<details><summary>공유하지 않은 항목 ${p.excluded.length}개 보기</summary><ul>${p.excluded.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`]);
+  }
+  return rows.length ? `<table class="list pkg-info"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>` : '';
+}
+
 // Default repository and package from the first sharing binding, if any.
 async function sharingDefaults() {
   let bindings = [];
@@ -731,9 +768,9 @@ async function pageFetch() {
     list.innerHTML = `<div class="panel"><h2 style="margin-top:0">가져올 수 있는 지식 패키지 ${data.packages.length}개</h2><p class="hint" style="margin-top:-4px">지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving). 저장소 하나에 여러 패키지가 있을 수 있습니다.</p>${data.packages.map((p, i) => {
       const linked = bindings.find(b => sameRepo(b.repository, data.repository) && b.project === p.project);
       return `<div class="result"><div class="row" style="justify-content:space-between"><div>
-          <strong>${esc(p.project)}</strong> <span class="chip">토픽 ${p.topics}</span>${p.exported ? ` <span class="chip">공유일 ${esc(p.exported)}</span>` : ''}${p.branch !== data.default_branch ? ` <span class="chip">${esc(p.branch)} 브랜치</span>` : ''}${linked ? ` <span class="chip accent" title="이전에 가져온 적이 있습니다. 다시 가져오면 바뀐 부분만 합칩니다.">가져온 적 있음 (${esc((linked.merged || '').slice(0, 7))})</span>` : ''}${p.format && p.format !== 'dougle-knowledge/v1' ? ` <span class="chip bad">지원하지 않는 형식 ${esc(p.format)}</span>` : ''}
-        </div><button class="primary" data-pick="${i}">${linked ? '다시 가져오기' : '가져오기'}</button></div>
-        <div class="snip">${esc(p.scope || p.title)}</div></div>`;
+          <strong>${esc(p.project)}</strong> <span class="chip">토픽 ${p.topics}</span>${p.exported ? ` <span class="chip">공유일 ${esc(p.exported)}</span>` : ''}${p.branch !== data.default_branch ? ` <span class="chip">${esc(p.branch)} 브랜치</span>` : ''}${linked ? ` <span class="chip accent" title="이전에 가져온 적이 있습니다. 다시 가져오면 바뀐 부분만 합칩니다.">가져온 적 있음 (${esc((linked.merged || '').slice(0, 7))})</span>` : ''}${linked && p.changed === true ? ` <span class="chip warn" title="${esc(`${p.latest_message || ''}\n${p.latest_at ? when(p.latest_at) : ''}`.trim())}">새 변경 있음 (${esc((p.latest || '').slice(0, 7))})</span>` : ''}${linked && p.changed === false ? ' <span class="chip ok" title="가져온 뒤 팀 저장소에서 이 지식 패키지가 바뀌지 않았습니다.">최신</span>' : ''}${p.format && p.format !== 'dougle-knowledge/v1' ? ` <span class="chip bad">지원하지 않는 형식 ${esc(p.format)}</span>` : ''}
+        </div>${pickButton(i, linked, p)}</div>
+        ${packageInfo(p)}</div>`;
     }).join('')}<p class="hint">다시 가져오면 내 PC에서 바뀐 내용과 정정은 유지하고, 팀 저장소에서 바뀐 부분만 합칩니다.</p></div>`;
     list.querySelectorAll('[data-pick]').forEach(button => button.addEventListener('click', async () => {
       const p = data.packages[Number(button.dataset.pick)];
@@ -878,7 +915,7 @@ let awsExpiryTimer = null;
 const foot = { gh: null, aws: null, awsLeft: null, update: null, plugin: true, claude: true, gui: null, open: false };
 const CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function summaryRows(ghSw) {
-  return ['GitHub', 'AWS', '스킬', 'Claude', 'GUI'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v"></span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
+  return ['GitHub', 'AWS', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v"></span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
 }
 // Collapsed rows: who or which version when fine, otherwise what needs attention.
 function drawSummary() {
@@ -891,10 +928,9 @@ function drawSummary() {
   const list = [
     ['GitHub', ...(foot.gh ? ['ok', foot.gh] : ['bad', '로그인 필요'])],
     ['AWS', ...aws],
-    ['스킬', ...(!foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`] : ['ok', foot.version])],
+    ['버전', ...(!foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
+      : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', foot.version])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
-    // Only a GUI installed from GitHub can update itself; any other install hides the row.
-    ['GUI', ...(!foot.gui ? [] : foot.gui.update_available ? ['warn', `업데이트 ${foot.gui.ahead}건`] : ['ok', foot.gui.installed])],
   ];
   list.forEach(([k, c, v]) => {
     const row = rows.querySelector(`.srow[data-k="${k}"]`);
@@ -977,21 +1013,20 @@ async function whoami() {
       ${aws && aws.expires ? `<div class="kv-sub" id="aws-expiry" data-expires="${esc(aws.expires)}"></div>` : ''}
       ${who.aws_login ? `<button class="mini end" id="aws-login" title="터미널 창에서 ${esc(who.aws_login)} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.">${aws ? '재로그인' : '로그인'}</button>` : ''}
     </div>
-    <div class="foot-card" id="plugin"><div class="kv" title="dougle 플러그인 버전"><span class="k">스킬</span><span class="v">확인 중…</span></div></div>
+    <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">버전</span><span class="v">확인 중…</span></div></div>
     <div class="foot-card" id="env">
       <div class="kv" title="${esc(who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.')}"><span class="k">Claude</span><span class="v"><i class="dot ${who.claude.path ? 'ok' : 'bad'}"></i>${who.claude.path ? esc(who.claude.version ? `v${who.claude.version}` : '연결됨') : '찾지 못함'}</span></div>
       <div class="kv"><span class="k">Slack</span><span class="v" id="env-bot">확인 중…</span></div>
       <div class="kv" title="${esc(cfg.store)}"><span class="k">저장소</span><span class="v" id="env-store">${esc(cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~'))}</span></div>
     </div>
-    <div class="foot-card" id="gui-update" hidden></div>
     </div>
     <div class="status-summary" id="status-summary" role="button" tabindex="0" aria-controls="status-panel" aria-expanded="false" title="계정·스킬·환경 상태. 누르면 자세히 보고 로그인·전환·업데이트할 수 있습니다."><div class="status-items" id="status-items">${summaryRows(ghSw)}</div></div></div>`;
   Object.assign(foot, { gh: who.gh, aws, awsLeft: null, awsLabel: aws ? aws.role || aws.account : '',
     claude: who.claude.path ? (who.claude.version ? `v${who.claude.version}` : '연결됨') : null });
   bindStatusPanel();
   drawSummary();
+  pluginSeen = '';
   pluginBadge();
-  guiBadge();
   envStatus();
   const auto = document.getElementById('auto-approve');
   if (auto) {
@@ -1034,69 +1069,64 @@ async function whoami() {
 }
 
 // Plugin version with an always-present button: a click checks the marketplace again and updates when newer.
+// The badge checks again every minute, so a released version shows up without a reload. The GUI runs from the
+// plugin's install folder, so an update restarts it there; the page waits for the new server and reloads itself.
+let pluginSeen = '';
+let pluginBusy = false;
 async function pluginBadge() {
   const el = document.getElementById('plugin');
+  if (!el || pluginBusy) return;
   let st;
   try { st = await api('/api/plugin'); } catch (_) { return; }
-  Object.assign(foot, { plugin: !!st.installed, version: st.installed, update: st.update_available ? st.latest : null });
+  Object.assign(foot, { plugin: !!st.installed, version: st.installed, update: st.update_available ? st.latest : null,
+    restart: st.restart_needed });
   drawSummary();
-  el.innerHTML = `<div class="kv" title="dougle 플러그인 버전. 작업마다 Claude 를 새로 띄우므로 업데이트하면 다음 작업부터 바로 적용됩니다."><span class="k">스킬</span><span class="v">${st.installed ? esc(st.installed) : '설치 안 됨'}</span><button class="mini${st.update_available ? ' primary' : ''}" id="plugin-action" title="마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.">${st.update_available ? `${esc(st.latest)} 업데이트` : '업데이트'}</button></div>`;
+  const seen = JSON.stringify([st.installed, st.latest, st.update_available, st.restart_needed]);
+  if (seen === pluginSeen || pluginBusy) return;
+  pluginSeen = seen;
+  const label = st.update_available ? `${esc(st.latest)} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트';
+  const tip = st.restart_needed && !st.update_available
+    ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 다시 시작하면 화면에도 적용됩니다.`
+    : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
+  el.innerHTML = `<div class="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span class="k">버전</span><span class="v">${st.installed ? esc(st.installed) : '설치 안 됨'}</span><button class="mini${st.update_available || st.restart_needed ? ' primary' : ''}" id="plugin-action" title="${esc(tip)}">${label}</button></div>`;
   document.getElementById('plugin-action').addEventListener('click', async ev => {
     const button = ev.target;
+    pluginBusy = true;
     button.disabled = true;
-    button.textContent = '확인 중…';
     try {
+      if (st.restart_needed && !st.update_available) {
+        if (!confirm('GUI 를 새 버전으로 재시작할까요? 실행 중인 작업이 없을 때만 진행합니다.')) return;
+        await api('/api/gui/restart', { body: {} });
+        return awaitRestart(button, st.installed);
+      }
+      button.innerHTML = `${runningIcon()} 확인 중…`;
       const now = await api('/api/plugin?fresh=1');
       if (!now.update_available) {
         alert(now.latest ? `최신 버전(${now.installed})입니다.` : '최신 버전을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
-        return pluginBadge();
+        return;
       }
-      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 다음 작업부터 새 버전이 쓰입니다.`)) return pluginBadge();
-      button.textContent = '업데이트 중…';
+      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 스킬은 다음 작업부터 새 버전을 쓰고, GUI 는 바로 다시 시작합니다.`)) return;
+      button.innerHTML = `${runningIcon()} 업데이트 중…`;
       const after = await api('/api/plugin/update', { body: {} });
+      if (after.restarting) return awaitRestart(button, after.installed);
       alert(`dougle ${after.installed} 로 업데이트했습니다.`);
     } catch (e) { alert(message(e.message || e)); }
-    pluginBadge();
+    finally { if (!button.dataset.restarting) { pluginBusy = false; pluginSeen = ''; pluginBadge(); } }
   });
 }
-
-// The GUI's own installed commit against its GitHub branch. Updating reinstalls it and restarts the server;
-// the page waits for the new server and reloads itself.
-async function guiBadge() {
-  const el = document.getElementById('gui-update');
-  let st;
-  try { st = await api('/api/gui'); } catch (_) { return; }
-  if (!el || !st.available) return;
-  foot.gui = st;
-  drawSummary();
-  el.hidden = false;
-  const tip = st.update_available ? `${st.branch} 에 새 커밋 ${st.ahead}건:\n${st.messages.join('\n')}`
-    : `${st.repo}${st.branch ? ' ' + st.branch : ''} 의 최신 커밋을 설치해 쓰고 있습니다.`;
-  el.innerHTML = `<div class="kv" title="${esc(tip)}"><span class="k">GUI</span><span class="v"><i class="dot ${st.update_available ? 'warn' : 'ok'}"></i>${esc(st.installed)}</span>
-    <button class="mini${st.update_available ? ' primary' : ''}" id="gui-action" title="GitHub ${esc(st.branch || '')} 를 다시 확인하고, 새 커밋이 있으면 설치한 뒤 GUI 를 다시 시작합니다.">${st.update_available ? `${st.ahead}건 업데이트` : '확인'}</button></div>`;
-  document.getElementById('gui-action').addEventListener('click', async ev => {
-    const button = ev.target;
-    button.disabled = true;
-    button.textContent = '확인 중…';
-    let now;
-    try { now = await api('/api/gui?fresh=1'); } catch (e) { alert(message(e.message || e)); return guiBadge(); }
-    if (!now.update_available) {
-      alert(now.latest ? `최신 커밋(${now.installed})입니다.` : '최신 커밋을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
-      return guiBadge();
-    }
-    if (!confirm(`Dougle GUI 를 ${now.installed} → ${now.latest} 로 업데이트하고 다시 시작할까요?\n\n${now.messages.join('\n')}\n\n실행 중인 작업이 없을 때만 진행합니다.`)) return guiBadge();
-    button.textContent = '설치 중…';
-    try { await api('/api/gui/update', { body: {} }); } catch (e) { alert(message(e.message || e)); return guiBadge(); }
-    button.textContent = '다시 시작 중…';
-    // The old server answers until it execs; wait for the new one to report the new commit.
-    const started = Date.now();
-    const poll = setInterval(async () => {
-      let after;
-      try { after = await api('/api/gui'); } catch (_) { return; }
-      if (after.installed !== now.installed || Date.now() - started > 60000) { clearInterval(poll); location.reload(); }
-    }, 1500);
-  });
+// The old server answers until it execs; the new one no longer reports a restart as needed.
+function awaitRestart(button, version) {
+  button.dataset.restarting = '1';
+  button.innerHTML = `${runningIcon()} 재시작 중…`;
+  const started = Date.now();
+  const poll = setInterval(async () => {
+    let after;
+    try { after = await api('/api/plugin'); } catch (_) { return; }
+    if ((!after.restart_needed && after.installed === version) || Date.now() - started > 60000) { clearInterval(poll); location.reload(); }
+  }, 1500);
 }
+setInterval(pluginBadge, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pluginBadge(); });
 
 async function envStatus() {
   const bot = document.getElementById('env-bot');
@@ -1132,6 +1162,43 @@ async function awsLogin(before) {
     }
   }, 4000);
 }
+
+// ---- theme and narrow-screen menu ------------------------------------------
+// The theme buttons cycle light → dark → system; theme.js applied the saved one before the page painted.
+const THEME_ICON = {
+  light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  system: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+};
+const THEME_LABEL = { light: '라이트', dark: '다크', system: '시스템 설정' };
+function drawThemeButtons() {
+  const theme = window.dougleTheme ? window.dougleTheme.get() : 'light';
+  const next = { light: 'dark', dark: 'system', system: 'light' }[theme];
+  document.querySelectorAll('[data-theme-toggle]').forEach(button => {
+    button.innerHTML = THEME_ICON[theme];
+    button.title = `화면 테마: ${THEME_LABEL[theme]} (누르면 ${THEME_LABEL[next]})`;
+    button.setAttribute('aria-label', button.title);
+  });
+}
+document.querySelectorAll('[data-theme-toggle]').forEach(button => button.addEventListener('click', () => {
+  if (!window.dougleTheme) return;
+  window.dougleTheme.set({ light: 'dark', dark: 'system', system: 'light' }[window.dougleTheme.get()]);
+  drawThemeButtons();
+}));
+drawThemeButtons();
+
+// On a narrow screen the side menu is a drawer: it opens from the top bar and closes on a pick, the scrim or Escape.
+function setMenu(open) {
+  document.body.classList.toggle('menu-open', open);
+  document.getElementById('scrim').hidden = !open;
+  document.getElementById('menu-open').setAttribute('aria-expanded', String(open));
+  if (open) document.querySelector('.side a.on, .side a[data-nav]').focus({ preventScroll: true });
+}
+document.getElementById('menu-open').addEventListener('click', () => setMenu(true));
+document.getElementById('menu-close').addEventListener('click', () => setMenu(false));
+document.getElementById('scrim').addEventListener('click', () => setMenu(false));
+document.querySelectorAll('.side a[data-nav], .side .brand').forEach(a => a.addEventListener('click', () => setMenu(false)));
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && document.body.classList.contains('menu-open')) setMenu(false); });
 
 // ---- router --------------------------------------------------------------
 function route() {

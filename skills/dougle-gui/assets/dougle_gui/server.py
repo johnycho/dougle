@@ -33,6 +33,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
 }
 SSE_IDLE_SECONDS = 15
 MAX_BODY = 64_000
@@ -59,7 +60,7 @@ class App:
         self.remote = remote or Remote()
         self.approvals = approvals
         self.plugin = plugin or Plugin(runner.claude_bin)
-        self.gui = gui or GuiUpdates(None)
+        self.gui = gui or GuiUpdates(self.plugin)
         self.port = 0
         self._claude_version: tuple[str | None, str | None] | None = None
 
@@ -196,9 +197,8 @@ def make_handler(app: App):
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
             if path == "/api/plugin":
-                return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1"))
-            if path == "/api/gui":
-                return self._json(200, app.gui.state(fresh=(query.get("fresh") or [""])[0] == "1"))
+                return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1")
+                                  | app.gui.state())
             if path == "/api/overview":
                 return self._json(200, store.overview())
             if path == "/api/index":
@@ -215,7 +215,7 @@ def make_handler(app: App):
             if path == "/api/search":
                 return self._json(200, store.search((query.get("q") or [""])[0][:200]))
             if path == "/api/remote/packages":
-                return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300]))
+                return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300], app.store.bindings()))
             if path == "/api/bot":
                 return self._json(200, {"bot": bot_status(app.bot_bin), "schedules": store.schedules()})
             if path == "/api/runs":
@@ -313,14 +313,18 @@ def make_handler(app: App):
                     if app.runner.active() is not None:
                         raise RunError("plugin_update_runs_active", 409)
                     output = app.plugin.update()
-                    return self._json(200, app.plugin.state(fresh=True) | {"output": output})
-                if url.path == "/api/gui/update":
-                    if app.gui.source is None:
-                        raise GuiUpdateError("gui_update_unavailable")
+                    state = app.plugin.state(fresh=True) | app.gui.state() | {"output": output}
+                    # The GUI runs from the install folder, so it restarts onto the new one right away.
+                    if state["restart_needed"]:
+                        app.gui.schedule_restart(app.port)
+                        state["restarting"] = True
+                    return self._json(200, state)
+                if url.path == "/api/gui/restart":
                     # The restart would cut a running skill off and lose its progress stream.
                     if app.runner.active() is not None:
                         raise GuiUpdateError("gui_update_runs_active")
-                    return self._json(200, {"output": app.gui.update(), "restarting": True})
+                    app.gui.schedule_restart(app.port)
+                    return self._json(200, {"restarting": True})
                 raise RunError("not_found", 404)
             except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)

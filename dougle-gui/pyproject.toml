@@ -1,19 +1,10 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
+# Development settings for the GUI that ships in skills/dougle-gui/assets. The GUI is not a pip package:
+# the dougle-gui skill runs it straight from the plugin folder with the standard library only.
 [project]
-name = "dougle-gui"
-version = "0.1.0"
-description = "Optional local browser GUI for Dougle knowledge skills"
+name = "dougle-gui-dev"
+version = "0"
 requires-python = ">=3.12"
 dependencies = []
-
-[project.scripts]
-dougle-gui = "dougle_gui.main:cli"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/dougle_gui"]
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
@@ -21,9 +12,11 @@ dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 [tool.ruff]
 target-version = "py312"
 line-length = 120
+src = ["../skills/dougle-gui/assets", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["../skills/dougle-gui/assets"]
 addopts = "-ra"
 
 [tool.ruff.lint]

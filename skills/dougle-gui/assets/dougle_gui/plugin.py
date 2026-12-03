@@ -1,9 +1,9 @@
 """The installed Dougle plugin version and whether its marketplace has a newer one.
 
-Every run is a new `claude` process, so it loads whatever plugin version is
-installed; updating needs no GUI restart. The installed version comes from
-Claude's `installed_plugins.json`. The latest version is read with `gh` from
-the marketplace's GitHub repository (marketplace.json -> plugin.json).
+Every run is a new `claude` process, so skills pick up an update on the next run; the GUI itself runs from the
+install folder and restarts onto the new one (see `selfupdate`). The installed version and folder come from
+Claude's `installed_plugins.json`. The latest version is read with `gh` from the marketplace's GitHub repository
+(marketplace.json -> plugin.json) at most once a minute, so a released version shows up within a minute.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 PLUGIN = "dougle"
 MARKETPLACE = "dougle-marketplace"
 PLUGIN_KEY = f"{PLUGIN}@{MARKETPLACE}"
-REMOTE_SECONDS = 600
+REMOTE_SECONDS = 60
 GH_TIMEOUT = 20
 UPDATE_TIMEOUT = 300
 
@@ -46,16 +46,24 @@ class Plugin:
     def _plugins_dir(self) -> Path:
         return self.home / ".claude" / "plugins"
 
-    def installed(self) -> str | None:
-        """The user-scope install, which is what runs started from the home directory load."""
+    def _install(self) -> dict:
+        """The user-scope install record, which is what runs started from the home directory load."""
         try:
             data = json.loads((self._plugins_dir() / "installed_plugins.json").read_text(encoding="utf-8"))
             entries = (data.get("plugins") or {}).get(PLUGIN_KEY) or []
         except (OSError, ValueError, AttributeError):
-            return None
-        user = [e for e in entries if isinstance(e, dict) and e.get("scope") == "user"]
-        versions = [str(e.get("version")) for e in (user or entries) if isinstance(e, dict) and e.get("version")]
-        return max(versions, key=_version_key) if versions else None
+            return {}
+        entries = [e for e in entries if isinstance(e, dict) and e.get("version")]
+        user = [e for e in entries if e.get("scope") == "user"]
+        return max(user or entries, key=lambda e: _version_key(str(e["version"])), default={})
+
+    def installed(self) -> str | None:
+        version = self._install().get("version")
+        return str(version) if version else None
+
+    def install_path(self) -> str | None:
+        path = self._install().get("installPath")
+        return str(path) if path else None
 
     def _repo(self) -> str | None:
         try:
@@ -76,7 +84,7 @@ class Plugin:
         return done.stdout if done.returncode == 0 else None
 
     def latest(self, fresh: bool = False) -> str | None:
-        """Version on the marketplace's default branch, cached for a few minutes unless `fresh`."""
+        """Version on the marketplace's default branch, cached for a minute unless `fresh`."""
         with self.lock:
             at, version = self.remote
         if not fresh and time.time() - at < REMOTE_SECONDS:

@@ -340,6 +340,8 @@ class Runner:
                         "command": sys.executable,
                         "args": ["-m", "dougle_gui.approval_mcp"],
                         "env": {
+                            # The GUI is not pip-installed; the server finds its package next to this one.
+                            "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
                             "DOUGLE_GUI_APPROVAL_URL": self.approval_url,
                             "DOUGLE_GUI_RUN": run_id,
                             "DOUGLE_GUI_SECRET": secret,
@@ -507,7 +509,8 @@ class Runner:
             run.cancel_requested = True
             try:
                 os.killpg(run.process.pid, signal.SIGTERM)
-            except ProcessLookupError:
+            # macOS answers EPERM instead of ESRCH for a group whose processes already exited.
+            except (ProcessLookupError, PermissionError):
                 pass
         return run
 
