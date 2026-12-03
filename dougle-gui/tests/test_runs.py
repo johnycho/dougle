@@ -73,9 +73,13 @@ def test_follow_up_ask_resumes_session(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     first = wait(runner.start("ask", "첫 질문"))
-    wait(runner.start("ask", "이어서", session=first.session))
+    second = wait(runner.start("ask", "이어서", session=first.session))
     argv = calls()[1]
     assert argv[argv.index("--resume") + 1] == first.session
+    assert second.parent == first.id and second.summary()["root"] == first.id
+    third = wait(runner.start("ask", "또 이어서", session=second.session))
+    assert third.parent == second.id and third.summary()["root"] == first.id
+    assert wait(runner.start("ask", "새 대화")).parent is None
     with pytest.raises(RunError) as err:
         runner.start("connect", "~/repo", session=first.session)
     assert err.value.code == "resume_not_allowed"

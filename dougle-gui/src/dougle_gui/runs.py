@@ -390,7 +390,14 @@ class Runner:
             blocked = PUBLISH_PREPARE_BLOCKED
             ask = PUBLISH_PREPARE_ASK
             phase = "prepare"
-        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask, source=source)
+        # A follow-up question continues the conversation of the last question in that session, so both are one job.
+        parent = None
+        if session is not None:
+            with self.lock:
+                asked = [run for run in self.runs.values() if run.kind == "ask" and run.session == session]
+            parent = max(asked, key=lambda run: run.created, default=None)
+        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask, parent=parent,
+                            source=source)
 
     def confirm_publish(self, run_id: str) -> Run:
         parent = self.runs.get(run_id)

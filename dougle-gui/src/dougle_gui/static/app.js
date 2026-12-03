@@ -372,9 +372,9 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   }
   api(`/api/runs/${runId}`).then(run => {
     box.dataset.phase = run.phase;
-    // A later step of a job repeats the first step's input, so it shows only its step name.
+    // A later publish step repeats the first step's input, so it shows only its step name; a follow-up question shows itself.
     const label = `<strong>${esc(KIND_LABEL[run.kind] || run.kind)}${PHASE_LABEL[run.phase] || ''}</strong>`;
-    box.querySelector('.title').innerHTML = !showPrompt ? '' : run.parent ? label : `${label}${sourceChip(run)}: ${esc(run.title)}`;
+    box.querySelector('.title').innerHTML = !showPrompt ? '' : run.parent && run.kind !== 'ask' ? label : `${label}${sourceChip(run)}: ${esc(run.title)}`;
     timing.created = run.created;
     timing.finished = run.finished;
     timing.last = run.last_activity || run.created;
@@ -440,13 +440,13 @@ async function renderChain(container, rootId) {
   const ids = [];
   const boxes = [];
   // The top state speaks for the whole job (its last run, as in the run list); a block that a later step
-  // continued shows '이 단계 완료' rather than '완료'.
+  // continued (a publish preparation) shows '이 단계 완료' rather than '완료'.
   const drawStates = () => {
     const last = boxes[boxes.length - 1];
     boxes.forEach((box, i) => {
       box.querySelector('.state').innerHTML = i === 0
         ? jobStateHtml({ status: last.dataset.status, pending: +last.dataset.pending, phase: last.dataset.phase })
-        : runStateHtml(box.dataset.status, +box.dataset.pending, box !== last);
+        : runStateHtml(box.dataset.status, +box.dataset.pending, box !== last && box.dataset.phase === 'prepare');
     });
   };
   const add = run => {
