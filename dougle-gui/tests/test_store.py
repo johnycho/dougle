@@ -119,12 +119,12 @@ def test_removal_preview_counts_claims_that_depend_on_the_selection(store_root):
     assert {t["key"]: t["emptied"] for t in two["topic_list"]} == {"receiving": False, "rts-mail": True}
 
 
-def test_removal_preview_keeps_package_claims_that_cite_other_sources(store_root):
+def test_removal_preview_deletes_a_package_topic_whole(store_root):
     store = Store(store_root)
     package = store.removal_preview([], ["example"])
     assert package["packages"][0]["project"] == "receiving"
-    # Both imported claims also cite local source records, so deleting the package keeps them.
-    assert (package["topics"], package["claims_only"], package["claims_shared"]) == (1, 0, 2)
+    # The imported topic goes whole, even though both of its claims also cite local source records.
+    assert (package["topics"], package["claims_only"], package["claims_shared"], package["topics_emptied"]) == (1, 2, 0, 1)
     both = store.removal_preview(["S001", "S002"], ["example"])
     assert (both["claims_only"], both["claims_shared"], both["topics_emptied"]) == (3, 0, 2)
 
@@ -138,3 +138,24 @@ def test_removal_preview_rejects_unknown_targets_and_never_writes(store_root):
         store.removal_targets([], ["nope"])
     store.removal_preview(["S001", "S002"], ["example"])
     assert before == {p: p.stat().st_mtime_ns for p in store_root.rglob("*") if p.is_file()}
+
+
+def test_a_package_without_its_knowledge_is_no_longer_a_cleanup_target(store_root):
+    store = Store(store_root)
+    (store_root / "sources" / "S003.md").write_text(
+        "# S003 — Imported API\nState: read\nImported-From: github.com/example/knowledge knowledge/receiving S001\n",
+        encoding="utf-8")
+    assert {s["key"]: s["package"] for s in store.sources()} == {"S001": "", "S002": "", "S003": "example"}
+    assert "origin" not in store.source("S003")
+    assert store.bindings()[0]["holds_knowledge"] is True
+    assert store.removal_targets([], ["example"])[1][0]["id"] == "example"
+    # A binding left by an earlier version after its notes were deleted holds nothing: not a cleanup target.
+    binding = store_root / "sharing" / "example" / "binding.md"
+    binding.write_text("State: removed 2026-12-04T00:00:00Z (dougle-remove)\n" + binding.read_text(), encoding="utf-8")
+    (store_root / "sources" / "S003.md").unlink()
+    for note in (store_root / "knowledge").glob("*.md"):
+        if "Imported-From" in note.read_text(encoding="utf-8"):
+            note.unlink()
+    assert store.bindings()[0]["holds_knowledge"] is False
+    with pytest.raises(StoreError, match="package_already_removed"):
+        store.removal_targets([], ["example"])

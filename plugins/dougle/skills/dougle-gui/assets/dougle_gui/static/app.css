@@ -333,6 +333,10 @@ details summary:hover { color: var(--accent); }
 .flow .edge.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .picks { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--panel-2); }
 .pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
+.pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.pick.seg:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.dest-add { margin-top: 12px; }
+.dest-list td { vertical-align: middle; }
 .plan .picks { max-height: 320px; }
 .plan h3 { margin: 16px 0 4px; }
 .plan-item { align-items: baseline; flex-wrap: wrap; }
