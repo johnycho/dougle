@@ -856,7 +856,8 @@ async function pageSources() {
     ${legend('source')}
     <div class="panel"><table class="list"><thead><tr><th>ID</th><th>대상</th><th>상태</th><th>관찰</th></tr></thead><tbody>
     ${sources.map(s => `<tr><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${esc(s.observed).slice(0, 40)}</td></tr>`).join('')}
-    </tbody></table></div>`);
+    </tbody></table>
+    ${sources.length ? '' : '<p class="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>'}</div>`);
 }
 
 async function pageSource(key) {
