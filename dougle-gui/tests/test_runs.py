@@ -256,3 +256,60 @@ def test_removal_request_names_exact_targets_and_action():
         with pytest.raises(RunError) as err:
             build_removal(*args)
         assert err.value.code == code
+
+
+def _plan(**extra):
+    return {"format": "dougle-publish-plan/v1", "repository": "github.com/org/knowledge", "branch": "dougle-knowledge",
+            "package": "knowledge/receiving", "remote_commit": "abc123",
+            "add": [{"id": "S001/C01", "kind": "claim", "change": "new", "statement": "입고는 검수 후 확정됩니다."},
+                    {"id": "S002", "kind": "source", "change": "changed", "statement": "입고 API"}],
+            "remove": [{"id": "S003/C02", "kind": "claim", "statement": "옛 규칙", "reason": "source deleted by the publisher"}],
+            "kept": [{"id": "S004/C01", "statement": "팀원이 고친 규칙", "reason": "팀원이 그 뒤 수정함"}],
+            "remote_new": 3, **extra}
+
+
+def test_publish_preparation_writes_a_comparison_that_confirm_picks_from(fake_claude, tmp_path):
+    import json
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge 에 receiving 공유"))
+    argv = calls()[0]
+    path = tmp_path / "plans" / f"{prepare.id}.json"
+    # The prompt names this run's plan file, and only that file may be written outside the store.
+    assert str(path) in argv[argv.index("-p") + 1]
+    assert f"Write(/{path})" in argv[argv.index("--allowedTools") + 1].split(",")
+    with pytest.raises(RunError) as err:
+        runner.plan(prepare.id)
+    assert err.value.code == "plan_not_found"
+    path.write_text(json.dumps(_plan()), encoding="utf-8")
+    plan = runner.plan(prepare.id)
+    assert [i["id"] for i in plan["add"]] == ["S001/C01", "S002"] and plan["remove"][0]["id"] == "S003/C02"
+    assert plan["kept"][0]["reason"] == "팀원이 그 뒤 수정함" and plan["remote_new"] == 3
+    # Kept items and IDs outside the comparison cannot be picked; an empty pick publishes nothing.
+    for selection, code in (({"add": [], "remove": ["S004/C01"]}, "invalid_selection"),
+                            ({"add": ["S999/C01"]}, "invalid_selection"),
+                            ({"add": [], "remove": []}, "empty_selection")):
+        with pytest.raises(RunError) as err:
+            runner.confirm_publish(prepare.id, selection)
+        assert err.value.code == code
+    confirm = wait(runner.confirm_publish(prepare.id, {"add": ["S001/C01"], "remove": ["S003/C02"]}))
+    text = calls()[1][calls()[1].index("-p") + 1]
+    assert "올리거나 바꿀 항목 1개: S001/C01" in text and "원격에서 지울 항목 1개: S003/C02" in text
+    assert "S002" not in text and "abc123" in text and confirm.phase == "confirm"
+
+
+def test_a_malformed_comparison_is_refused(fake_claude, tmp_path):
+    import json
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    path = tmp_path / "plans" / f"{prepare.id}.json"
+    for body in ("not json", json.dumps({"format": "other"}), json.dumps(_plan(add=[{"statement": "id 없음"}])),
+                 json.dumps(_plan(remove=[{"id": "S001/C01"}]))):
+        path.write_text(body, encoding="utf-8")
+        with pytest.raises(RunError) as err:
+            runner.plan(prepare.id)
+        assert err.value.code == "plan_invalid"
+    # Without a plan directory nothing changes: the prompt names no file and confirm takes the whole report.
+    plain = Runner(claude_bin=str(binary), workdir=tmp_path)
+    assert "dougle-publish-plan" not in wait(plain.start("publish", "x")).argv[2]

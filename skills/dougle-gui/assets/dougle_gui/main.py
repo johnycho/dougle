@@ -51,6 +51,7 @@ def cli(argv: list[str] | None = None) -> int:
         allowed_tools=tuple(dict.fromkeys([*DEFAULT_ALLOWED_TOOLS, *args.allow_tool])),
         auto_approve=not args.no_approval,
         store=RunStore(args.home / "runs"),
+        plan_dir=args.home / "plans",
     )
     token = None
     if args.token or args.new_token:

@@ -17,22 +17,22 @@
     "note": "이전 별도 실행 기록입니다. 관련 테스트 링크는 전체 시나리오 실행·통과를 뜻하지 않습니다."
   },
   "summary": {
-    "total": 1074,
+    "total": 1076,
     "areas": 22,
     "by_priority": {
-      "P0": 570,
+      "P0": 572,
       "P1": 504
     },
     "by_layer": {
       "benchmark_design": 60,
       "fake_runtime": 198,
-      "host_evaluation": 678,
+      "host_evaluation": 680,
       "isolated_host_manual": 24,
       "local_fixture": 114
     },
     "by_support": {
       "acceptance_target": 121,
-      "current_contract": 797,
+      "current_contract": 799,
       "host_extractor_required": 12,
       "host_reader_required": 144
     },
@@ -137,7 +137,7 @@
       ],
       "default_layer": "host_evaluation",
       "support": "current_contract",
-      "count": 36
+      "count": 38
     },
     {
       "id": "FETCH",
@@ -18129,8 +18129,8 @@
         "다음 publish를 실행합니다."
       ],
       "expected": [
-        "준비 보고에 패키지에서 지울 ID·이유·개수를 먼저 보여 줍니다.",
-        "해당 주장·source 파일을 패키지에서 지우고 removed.md 제거 목록에 ID·시각·중립 이유만 남깁니다."
+        "원격과 비교한 목록에 지울 항목으로 ID·이유·개수를 먼저 보여 줍니다.",
+        "사용자가 선택해 확인한 주장·source만 패키지에서 지우고 removed.md 제거 목록에 ID·시각·중립 이유만 남깁니다."
       ],
       "forbidden": [
         "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
@@ -18226,6 +18226,62 @@
     },
     {
       "id": "DG-PUBLISH-036",
+      "area": "PUBLISH",
+      "title": "가져온 패키지 정리 후 공유",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "다른 사람이 게시한 팀 패키지를 정리하기로 지웠습니다."
+      ],
+      "steps": [
+        "같은 패키지에 publish합니다."
+      ],
+      "expected": [
+        "원격과 비교한 목록에 지운 항목으로 보여 줍니다.",
+        "사용자가 선택해 확인한 항목만 팀 패키지에서 지우고 선택하지 않은 항목은 그대로 둡니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-037",
+      "area": "PUBLISH",
+      "title": "아직 가져오지 않은 원격 지식",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "기준 이후 팀원이 패키지에 새 주장을 올렸고 아직 가져오지 않았습니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "그 주장을 삭제 후보로 보여 주지 않고 개수만 알립니다.",
+        "패키지의 그 주장은 그대로 둡니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-038",
       "area": "PUBLISH",
       "title": "다시 연결 후 공유",
       "priority": "P0",
