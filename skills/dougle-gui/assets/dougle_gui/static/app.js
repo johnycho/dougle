@@ -55,6 +55,8 @@ const ERRORS = {
   too_many_targets: '한 번에 100개까지 정리할 수 있습니다. 나눠서 실행해 주세요.',
   unknown_source: '고른 소스를 찾지 못했습니다. 이미 지워졌을 수 있으니 화면을 새로고침해 주세요.',
   unknown_package: '고른 지식 패키지를 찾지 못했습니다. 이미 정리됐을 수 있으니 화면을 새로고침해 주세요.',
+  package_already_removed: '이미 정리한 지식 패키지입니다. 화면을 새로고침해 주세요.',
+  preparation_stale: '게시 준비 뒤에 연결하기·가져오기·정리하기가 끝나 비교 결과가 달라졌을 수 있습니다. "다시 준비"로 새로 비교해 주세요.',
   body_too_large: '보낼 내용이 너무 깁니다. 줄여서 다시 시도해 주세요.',
   // Slack bot and sending
   bot_not_installed: 'dougle-bot 을 찾지 못했습니다. Claude Code 에서 /dougle:dougle-bot 으로 실행 환경을 준비해 주세요.',
@@ -631,7 +633,7 @@ const PLAN_CHANGE = { new: '새 항목', changed: '바뀜', conflict: '충돌(�
 function planPicker(plan, confirm) {
   const groups = [
     ['add', '올리거나 바꿀 지식', '내 PC에만 있거나 원격과 달라진 지식입니다.'],
-    ['remove', '원격에서 지울 지식', '정리하기로 지운 지식 중 팀 저장소에 남아 있는 것입니다.'],
+    ['remove', '원격에서 지울 지식', '정리하기로 지운 소스와 그 지식 중 팀 저장소에 남아 있는 것입니다.'],
   ];
   const row = (group, item) => `<label class="pick plan-item"><input type="checkbox" name="${group}" value="${esc(item.id)}" checked>
     <code>${esc(item.id)}</code>${item.kind === 'source' ? ' <span class="chip">소스</span>' : ''} <span class="msg">${esc(item.statement)}</span>
@@ -777,7 +779,8 @@ async function pageKnowledge() {
       <p>먼저 <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p></div>`);
   }
   const fresh = overview.freshness || {};
-  const bindings = (overview.bindings || []).map(b => `<tr>
+  // Only repositories whose fetched knowledge is here; a package deleted here or only published to is not shown.
+  const bindings = (overview.bindings || []).filter(b => b.holds_knowledge || b.pending).map(b => `<tr>
       <td><a href="https://${esc(b.repository)}" target="_blank" rel="noopener noreferrer">${esc(b.repository.replace(/^github\.com\//, ''))}</a></td>
       <td>${esc(b.project)}</td>
       <td>${commitLink(b.repository, b.merged) || '아직 없음'}</td>
@@ -1099,10 +1102,10 @@ async function pagePublish() {
 // Cleanup: pick connected sources and fetched packages, see what the choice touches (counted read-only by the
 // server), then hand the exact IDs to dougle-remove for deletion. The GUI itself never changes ~/.dougle.
 const REMOVE_NOTES = [
-  '고른 소스와 지식 패키지, 그리고 그것에만 기댄 지식을 더글에서 지웁니다.',
+  '소스는 그 소스에만 기댄 지식을 지우고, 다른 근거가 있는 지식은 남깁니다.',
+  '지식 패키지는 그 패키지에서 가져온 토픽을 내가 덧붙인 주장·정정까지 통째로 지우고 연결을 끊습니다.',
   '지우기 전에 백업을 남기므로 필요하면 되살릴 수 있습니다.',
-  '다른 근거가 있는 지식과 내가 남긴 정정은 남깁니다.',
-  '팀 저장소에는 바로 반영되지 않습니다. 다음 공유하기에서 원격과 비교하면 지운 항목으로 나오고, 골라서 반영하면 팀 저장소에서도 빠집니다.',
+  '팀 저장소는 바뀌지 않습니다. 지운 소스는 다음 공유하기에서 원격 삭제 후보로 나와, 골라서 반영하면 팀 저장소에서도 빠집니다.',
   '원본 자료(코드, 문서, DB)는 건드리지 않습니다.',
 ];
 async function pageRemove() {
@@ -1110,8 +1113,9 @@ async function pageRemove() {
   let sources, overview;
   try { [sources, overview] = await Promise.all([api('/api/sources'), api('/api/overview')]); }
   catch (e) { return setView('<h1>정리하기</h1>' + errorBox(e)); }
-  const bindings = overview.bindings || [];
-  const box = (group, value) => `<input type="checkbox" name="${group}" value="${esc(value)}" aria-label="${esc(value)} 선택">`;
+  // A package already deleted here has nothing left to remove; one whose deletion stopped midway stays to resume.
+  const bindings = (overview.bindings || []).filter(b => b.holds_knowledge || b.pending);
+  const box = (group, value, pkg = '') => `<input type="checkbox" name="${group}" value="${esc(value)}"${pkg ? ` data-package="${esc(pkg)}"` : ''} aria-label="${esc(value)} 선택">`;
   const all = group => `<input type="checkbox" data-all="${group}" aria-label="모두 선택">`;
   // The selection and the delete button sit on top and stay in view while a long source list scrolls;
   // the confirmation opens right under them. Packages come first: there are usually far fewer of them.
@@ -1123,17 +1127,26 @@ async function pageRemove() {
       <div id="confirm"></div><div id="out"></div>
       <div class="panel">
       <h2 style="margin-top:0">가져온 팀 지식 패키지 ${bindings.length}개</h2>
+      <p class="hint" style="margin-top:0">패키지를 지우면 연결이 끊깁니다. 그 패키지에서 가져온 지식과 소스가 이 PC에서 지워지고, 팀 저장소는 그대로입니다.</p>
       ${bindings.length ? `<table class="list"><thead><tr><th>${all('package')}</th><th>저장소</th><th>지식 패키지</th><th>가져온 버전</th><th>상태</th></tr></thead><tbody>
         ${bindings.map(b => `<tr><td>${box('package', b.id)}</td><td>${esc(b.repository.replace(/^github\.com\//, ''))}</td><td>${esc(b.project)}</td><td>${commitLink(b.repository, b.merged) || '아직 없음'}</td><td>${b.pending ? '<span class="chip warn">작업 미완료</span>' : '<span class="chip ok">정상</span>'}</td></tr>`).join('')}
         </tbody></table>` : '<p class="empty">가져온 팀 지식 패키지가 없습니다.</p>'}
       <h2>연결한 소스 ${sources.length}개</h2>
       ${sources.length ? `<table class="list"><thead><tr><th>${all('source')}</th><th>ID</th><th>대상</th><th>상태</th><th>출처</th></tr></thead><tbody>
-        ${sources.map(s => `<tr><td>${box('source', s.key)}</td><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${chip(s.imported ? MARKS.imported : MARKS.local)}</td></tr>`).join('')}
+        ${sources.map(s => `<tr><td>${box('source', s.key, bindings.some(b => b.id === s.package) ? s.package : '')}</td><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${chip(s.imported ? MARKS.imported : MARKS.local)}</td></tr>`).join('')}
         </tbody></table>` : '<p class="empty">연결한 소스가 없습니다.</p>'}
       </div>
     </form>`);
   const form = document.getElementById('remove');
-  const picked = group => [...form.querySelectorAll(`input[name=${group}]:checked`)].map(i => i.value);
+  // A source locked by its picked package goes with that package, so it is not sent as a target of its own.
+  const picked = group => [...form.querySelectorAll(`input[name=${group}]:checked`)].filter(i => !i.disabled).map(i => i.value);
+  const withPackage = () => form.querySelectorAll('input[name=source][data-package]:checked:disabled').length;
+  // Picking a package picks and locks the sources that came with it; unpicking it releases them.
+  const follow = pkg => form.querySelectorAll(`input[name=source][data-package="${CSS.escape(pkg.value)}"]`).forEach(b => {
+    b.checked = pkg.checked;
+    b.disabled = pkg.checked;
+    b.title = pkg.checked ? '고른 지식 패키지와 함께 지웁니다.' : '';
+  });
   // Each group's header box selects all of it, and shows a partial selection as indeterminate.
   const sync = () => {
     form.querySelectorAll('[data-all]').forEach(head => {
@@ -1144,14 +1157,20 @@ async function pageRemove() {
     });
     const s = picked('source').length;
     const p = picked('package').length;
-    document.getElementById('picked').textContent = s || p ? `지식 패키지 ${p}개, 소스 ${s}개 선택` : '정리할 대상을 아래 목록에서 고르세요.';
+    const w = withPackage();
+    document.getElementById('picked').textContent = s || p ? `지식 패키지 ${p}개${w ? `(가져온 소스 ${w}개 함께)` : ''}, 소스 ${s}개 선택` : '정리할 대상을 아래 목록에서 고르세요.';
     form.querySelectorAll('[data-action]').forEach(button => { button.disabled = !(s || p); });
   };
   form.querySelectorAll('[data-all]').forEach(head => head.addEventListener('change', () => {
-    form.querySelectorAll(`input[name=${head.dataset.all}]`).forEach(b => { b.checked = head.checked; });
+    form.querySelectorAll(`input[name=${head.dataset.all}]`).forEach(b => {
+      if (b.disabled) return;
+      b.checked = head.checked;
+      if (b.name === 'package') follow(b);
+    });
     sync();
   }));
-  form.querySelectorAll('input[name=source], input[name=package]').forEach(b => b.addEventListener('change', sync));
+  form.querySelectorAll('input[name=package]').forEach(b => b.addEventListener('change', () => { follow(b); sync(); }));
+  form.querySelectorAll('input[name=source]').forEach(b => b.addEventListener('change', sync));
   form.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => confirmRemoval(picked('source'), picked('package'))));
   sync();
 }
@@ -1169,8 +1188,8 @@ async function confirmRemoval(sources, packages) {
   ];
   const rows = [
     ['영향 받는 토픽', `${preview.topics}개`],
-    ['지울 claim (고른 대상에만 기댐)', `${preview.claims_only}개`],
-    ['남길 claim (다른 소스도 근거로 둠)', `${preview.claims_shared}개`],
+    ['지울 claim (고른 대상에만 기대거나 고른 패키지에서 온 토픽에 있음)', `${preview.claims_only}개`],
+    ['남길 claim (패키지 밖 토픽에서 다른 소스도 근거로 둠)', `${preview.claims_shared}개`],
     ['모든 claim이 고른 대상에만 기댄 토픽 (토픽째 지울 수 있음)', `${preview.topics_emptied}개`],
   ];
   if (preview.packages.length) rows.push(['함께 정리할 가져온 소스 기록', `${preview.imported_sources}개`]);
@@ -1245,10 +1264,10 @@ async function pageBot() {
   const schedules = data.schedules || [];
   setView(`<h1 id="slack-page">Slack</h1><p class="sub">더글 Slack 봇을 시작·중지하고 점검합니다. 질문하기 결과를 보낼 Slack 대상도 여기서 관리합니다. 모든 동작은 이 PC의 <code>dougle-bot</code> 명령으로 실행합니다.</p>
     <div class="panel" id="bot-panel"></div>
-    <div class="panel" id="dest-panel"></div>
     <div id="slack-connector"></div>
     <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2>
-    ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td class="nowrap">${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
+    ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td class="nowrap">${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>
+    <div class="panel" id="dest-panel"></div>`);
   drawBot(data);
   drawDestinations(dests);
   slackConnectorNotice();
@@ -1452,23 +1471,36 @@ function drawBotSetup(panel, head, note) {
 
 // ---- saved Slack destinations for ask results (stored in the GUI home) ------
 function destLabel(d) { return `${d.name} (${d.type === 'user' ? (d.self ? '내 DM' : 'DM') : '채널'} ${d.target})`; }
+// Three kinds to pick from instead of raw ID rules: my own DM, someone else's DM, or a channel.
+const DEST_KINDS = {
+  me: { label: '내 DM', type: 'user', self: true, target: '내 Slack 멤버 ID (U로 시작)', name: '' },
+  user: { label: '다른 사람 DM', type: 'user', self: false, target: '그 사람의 Slack 멤버 ID (U로 시작)', name: '이름 (예: 김담당 DM)' },
+  channel: { label: '채널', type: 'channel', self: false, target: '채널 링크 또는 채널 ID (C로 시작)', name: '이름 (예: #입고문의)' },
+};
+const destKind = d => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
 function drawDestinations(state, note = '') {
   const panel = document.getElementById('dest-panel');
   if (!panel) return;
   const list = state.destinations || [];
-  panel.innerHTML = `<h2 style="margin-top:0">질문 결과 보낼 곳</h2>
-    <p class="hint">질문하기 답변 아래 "Slack으로 보내기"에서 고를 대상입니다. 사용자 DM(U…/W…)은 봇이 그 사용자와 DM 을 열어 보내고, 채널(C…/G…)은 봇이 초대된 채널에만 보낼 수 있습니다. 목록은 이 PC 의 <code>~/.dougle-gui/slack-destinations.json</code> 에 저장합니다.</p>
-    ${list.length ? `<table class="list"><thead><tr><th>이름</th><th>종류</th><th>ID</th><th>기본</th><th></th></tr></thead><tbody>${list.map(d => `<tr data-id="${esc(d.id)}">
-      <td class="dest-name">${esc(d.name)}</td><td class="nowrap">${d.type === 'user' ? (d.self ? '내 DM' : '사용자 DM') : '채널'}</td><td><code>${esc(d.target)}</code></td>
-      <td>${state.default === d.id ? '<span class="chip ok">기본</span>' : `<button type="button" class="mini" data-dest="default">기본으로</button>`}</td>
-      <td class="nowrap"><button type="button" class="mini" data-dest="rename">이름 바꾸기</button> <button type="button" class="mini danger" data-dest="remove">삭제</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 보낼 곳이 없습니다.</p>'}
-    <form id="dest-add" class="row" style="margin-top:10px;flex-wrap:wrap">
-      <input type="text" name="name" placeholder="이름 (예: 내 DM, #문의)" maxlength="40" autocomplete="off" style="flex:1 1 140px;min-width:0">
-      <select name="type"><option value="user">사용자 DM</option><option value="channel">채널</option></select>
-      <input type="text" name="target" placeholder="U… 사용자 ID" autocomplete="off" style="flex:2 1 200px;min-width:0">
-      <label class="hint self-row" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="self"> 나에게 보내는 DM</label>
-      <label class="hint" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="default"> 기본으로</label>
-      <button>추가</button>
+  const hasMe = list.some(d => d.self);
+  const first = hasMe ? 'channel' : 'me';
+  panel.innerHTML = `<h2 style="margin-top:0">Slack으로 보낼 곳</h2>
+    <p class="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 보내기"를 누르면 여기서 고른 곳으로 더글 봇이 보냅니다.</p>
+    ${list.length ? `<table class="list dest-list"><tbody>${list.map(d => `<tr data-id="${esc(d.id)}">
+      <td class="dest-name">${esc(d.name)}${state.default === d.id ? ' <span class="chip ok" title="보내기 창에서 처음 골라져 있는 곳입니다.">기본</span>' : ''}</td>
+      <td class="nowrap"><span class="chip">${destKind(d)}</span> <code class="hint">${esc(d.target)}</code></td>
+      <td class="nowrap" style="text-align:right">${state.default === d.id ? '' : '<button type="button" class="mini" data-dest="default">기본으로</button> '}<button type="button" class="mini" data-dest="rename">이름 바꾸기</button> <button type="button" class="mini danger" data-dest="remove">삭제</button></td></tr>`).join('')}</tbody></table>` : ''}
+    <form id="dest-add" class="dest-add">
+      <div class="row" style="margin:0;gap:6px;flex-wrap:wrap" aria-label="추가할 보낼 곳 종류">
+        <span class="hint" style="margin-right:4px">${list.length ? '추가하기 (여러 개 고를 수 있음)' : '보낼 곳을 추가해 주세요 (여러 개 고를 수 있음)'}</span>
+        ${Object.entries(DEST_KINDS).map(([k, v]) => `<label class="pick seg"><input type="checkbox" name="kind" value="${k}"${k === first ? ' checked' : ''}> ${v.label}</label>`).join('')}
+      </div>
+      ${Object.entries(DEST_KINDS).map(([k, v]) => `<div class="dest-kind" data-kind="${k}" hidden>
+        <div class="row" style="margin:8px 0 0;flex-wrap:wrap"><span class="chip">${v.label}</span>
+          ${v.name ? `<input type="text" name="name-${k}" placeholder="${esc(v.name)}" maxlength="40" autocomplete="off" style="flex:1 1 160px;min-width:0">` : ''}
+          <input type="text" name="target-${k}" placeholder="${esc(v.target)}" autocomplete="off" style="flex:2 1 240px;min-width:0"></div>
+        <p class="hint" style="margin:4px 0 0">${v.type === 'channel' ? '채널에서 /invite @dougle 로 봇을 먼저 초대해야 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>`).join('')}
+      <div class="row" style="justify-content:flex-end;margin:10px 0 0"><button class="primary">추가</button></div>
     </form>
     <div id="dest-note">${note}</div>`;
   const change = async body => {
@@ -1489,17 +1521,33 @@ function drawDestinations(state, note = '') {
     f.addEventListener('submit', ev => { ev.preventDefault(); change({ action: 'rename', id, name: f.name.value }); });
   }));
   const form = panel.querySelector('#dest-add');
-  const syncType = () => {
-    const user = form.type.value === 'user';
-    form.target.placeholder = user ? 'U… 또는 W… 사용자 ID' : 'C… / G… 채널 ID 또는 채널 URL';
-    form.querySelector('.self-row').hidden = !user;
+  const checked = () => [...form.querySelectorAll('input[name=kind]:checked')].map(i => i.value);
+  // Each picked kind opens its own row, so several destinations go in with one 추가.
+  const syncKinds = () => {
+    const on = checked();
+    form.querySelectorAll('.dest-kind').forEach(row => { row.hidden = !on.includes(row.dataset.kind); });
+    form.querySelector('button.primary').disabled = !on.length;
   };
-  form.type.addEventListener('change', syncType);
-  syncType();
-  form.addEventListener('submit', ev => {
+  form.querySelectorAll('input[name=kind]').forEach(box => box.addEventListener('change', syncKinds));
+  syncKinds();
+  form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    change({ action: 'add', name: form.name.value, type: form.type.value, target: form.target.value.trim(),
-      self: form.type.value === 'user' && form.self.checked, default: form.default.checked });
+    const entries = checked().map(k => {
+      const v = DEST_KINDS[k];
+      const target = form[`target-${k}`].value.trim();
+      const typed = v.name ? form[`name-${k}`].value.trim() : '내 DM';
+      return { k, target, body: { action: 'add', type: v.type, self: v.self, target,
+        name: typed || (v.type === 'channel' ? `채널 ${target.split('/').pop()}` : `DM ${target}`) } };
+    });
+    const empty = entries.filter(e => !e.target).map(e => DEST_KINDS[e.k].label);
+    if (empty.length) return drawDestinations(state, errorBox(new Error(`${empty.join(', ')}의 ID를 넣어 주세요.`)));
+    // Added one by one; a failure stops there, and what went in before it stays in the list.
+    let latest = state;
+    for (const entry of entries) {
+      try { latest = await api('/api/slack/destinations', { body: entry.body }); }
+      catch (e) { return drawDestinations(latest, errorBox(e)); }
+    }
+    drawDestinations(latest, `<div class="notice ok">보낼 곳 ${entries.length}개를 추가했습니다.</div>`);
   });
 }
 
@@ -1551,7 +1599,7 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
   try { state = await api('/api/slack/destinations'); } catch (e) { box.innerHTML = errorBox(e); onClose(); return; }
   const list = state.destinations || [];
   if (!list.length) {
-    box.innerHTML = '<div class="notice warn">보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a>의 "질문 결과 보낼 곳"에서 DM 이나 채널을 먼저 추가해 주세요.</div>';
+    box.innerHTML = '<div class="notice warn">보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a> 맨 아래 "Slack으로 보낼 곳"에서 DM 이나 채널을 먼저 추가해 주세요.</div>';
     onClose();
     return;
   }
@@ -1694,7 +1742,7 @@ const CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="tr
 // which Slack account it signed in with, so the row shows the connection state.
 const SLACK_STATE = { ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
 function summaryRows(ghSw, placeholder = '') {
-  return ['GitHub', 'AWS', 'Slack', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v">${placeholder}</span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
+  return ['GitHub', 'AWS', 'Slack', 'Dougle', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v">${placeholder}</span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
 }
 // Collapsed rows: who or which version when fine, otherwise what needs attention.
 function drawSummary() {
@@ -1708,8 +1756,8 @@ function drawSummary() {
     ['GitHub', ...(foot.gh ? ['ok', foot.gh] : ['bad', '로그인 필요'])],
     ['AWS', ...aws],
     ['Slack', ...(SLACK_STATE[foot.slack] || ['', ''])],
-    ['버전', ...(foot.plugin && !foot.version ? ['checking', ''] : !foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
-      : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', foot.version])],
+    ['Dougle', ...(foot.plugin && !foot.version ? ['checking', ''] : !foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `v${foot.update} 업데이트 있음`]
+      : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', `v${foot.version}`])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
   ];
   list.forEach(([k, c, v]) => {
@@ -1811,9 +1859,9 @@ async function whoami() {
     </div>
     ${who.slack && who.slack !== 'unknown' ? `<div class="foot-card">
       <div class="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span class="k">Slack</span><span class="v"><i class="dot ${SLACK_STATE[who.slack][0]}"></i>${SLACK_STATE[who.slack][1]}</span></div>
-      <button class="mini end" id="slack-connect" title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인).">${who.slack === 'ok' ? '다시 연결·계정 바꾸기' : '연결'}</button>
+      <button class="mini end" id="slack-connect" title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인). 계정을 바꿀 때도 재연결을 누릅니다.">${who.slack === 'ok' ? '재연결' : '연결'}</button>
     </div>` : ''}
-    <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">버전</span><span class="v">${checkingText()}</span></div></div>
+    <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">Dougle</span><span class="v">${checkingText()}</span></div></div>
     <div class="foot-card" id="env">
       <div class="kv" title="${esc(who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.')}"><span class="k">Claude</span><span class="v"><i class="dot ${who.claude.path ? 'ok' : 'bad'}"></i>${who.claude.path ? esc(who.claude.version ? `v${who.claude.version}` : '연결됨') : '찾지 못함'}</span></div>
       <div class="kv"><span class="k">Slack 봇</span><span class="v" id="env-bot">${checkingText()}</span></div>
@@ -1886,11 +1934,11 @@ async function pluginBadge() {
   const seen = JSON.stringify([st.installed, st.latest, st.update_available, st.restart_needed]);
   if (seen === pluginSeen || pluginBusy) return;
   pluginSeen = seen;
-  const label = st.update_available ? `${esc(st.latest)} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트';
+  const label = st.update_available ? `v${esc(st.latest)} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트';
   const tip = st.restart_needed && !st.update_available
     ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 다시 시작하면 화면에도 적용됩니다.`
     : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
-  el.innerHTML = `<div class="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span class="k">버전</span><span class="v">${st.installed ? esc(st.installed) : '설치 안 됨'}</span><button class="mini${st.update_available || st.restart_needed ? ' primary' : ''}" id="plugin-action" title="${esc(tip)}">${label}</button></div>`;
+  el.innerHTML = `<div class="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span class="k">Dougle</span><span class="v">${st.installed ? `v${esc(st.installed)}` : '설치 안 됨'}</span><button class="mini${st.update_available || st.restart_needed ? ' primary' : ''}" id="plugin-action" title="${esc(tip)}">${label}</button></div>`;
   document.getElementById('plugin-action').addEventListener('click', async ev => {
     const button = ev.target;
     pluginBusy = true;

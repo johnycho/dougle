@@ -175,6 +175,7 @@ def _source_summary(key: str, text: str) -> dict:
         "location": _field_value(lines, "Location") or "",
         "observed": _field_value(lines, "Observed") or "",
         "imported": _field_value(lines, "Imported-From") is not None,
+        "origin": _field_value(lines, "Imported-From") or "",
     }
 
 
@@ -260,12 +261,16 @@ class Store:
 
     def sources(self) -> list[dict]:
         result = []
+        bindings = self.bindings()
         for key, collection, path in self._notes("source"):
             try:
                 summary = _source_summary(key, self._read(path))
             except StoreError:
                 continue
             summary["collection"] = collection
+            # The fetched package an imported source came with, so cleanup can pick it together with that package.
+            origin = summary.pop("origin")
+            summary["package"] = next((b["id"] for b in bindings if origin and _from_package(origin, b)), "")
             result.append(summary)
         return result
 
@@ -273,6 +278,7 @@ class Store:
         collection, path = self._resolve("source", key)
         text = self._read(path)
         summary = _source_summary(key, text)
+        summary.pop("origin")
         summary.update(collection=collection, text=text)
         return summary
 
@@ -280,11 +286,22 @@ class Store:
         path = self.root / "index.md"
         return self._read(path) if path.is_file() else ""
 
+    def _imported_origins(self) -> list[str]:
+        """The Imported-From values of every topic and source note, to tell which packages still have knowledge here."""
+        origins = [_field_value(t.header.splitlines(), "Imported-From") or "" for t in self.topics() if t.imported]
+        for _key, _collection, path in self._notes("source"):
+            try:
+                origins.append(_field_value(self._read(path).splitlines(), "Imported-From") or "")
+            except StoreError:
+                continue
+        return [o for o in origins if o]
+
     def bindings(self) -> list[dict]:
         sharing = self.root / "sharing"
         result = []
         if not sharing.is_dir():
             return result
+        origins = self._imported_origins()
         for path in sorted(sharing.iterdir()):
             binding = path / "binding.md"
             if not path.is_dir() or path.is_symlink() or not binding.is_file():
@@ -317,6 +334,10 @@ class Store:
                     "operation_kind": kind,
                 }
             )
+        # Knowledge fetched from the package is still here: only cleanup (delete) applies. A binding without it
+        # (deleted here, or one this PC only published to) can only be forgotten.
+        for binding in result:
+            binding["holds_knowledge"] = any(_from_package(origin, binding) for origin in origins)
         return result
 
     def schedules(self) -> list[dict]:
@@ -377,7 +398,9 @@ class Store:
         }
 
     def removal_targets(self, sources: list[str], packages: list[str]) -> tuple[list[dict], list[dict]]:
-        """The selected sources and fetched packages as records, each named by an ID that exists in the store."""
+        """The selected sources and fetched packages as records, each named by an ID that exists in the store.
+
+        A package qualifies while its fetched knowledge is here, or while a cleanup of it was left unfinished."""
         known = {s["key"]: s for s in self.sources()}
         bindings = {b["id"]: b for b in self.bindings()}
         picked_sources, picked_packages = [], []
@@ -388,6 +411,9 @@ class Store:
         for key in dict.fromkeys(packages):
             if key not in bindings:
                 raise StoreError("unknown_package")
+            binding = bindings[key]
+            if not binding["holds_knowledge"] and not binding["pending"]:
+                raise StoreError("package_already_removed")
             picked_packages.append(bindings[key])
         return picked_sources, picked_packages
 
@@ -395,8 +421,9 @@ class Store:
         """What disconnecting or deleting the selected targets would touch, counted from the notes as written.
 
         A claim depends on the selection when it cites a selected source (its own evidence, or the topic's source
-        list when the claim names none) or sits in a topic imported from a selected package. It is shared, and kept
-        on delete, when it also cites a source outside the selection. Counts come from the text, so they are an
+        list when the claim names none) or sits in a topic imported from a selected package. A topic imported from a
+        selected package is deleted whole; elsewhere a claim is shared, and kept on delete, when it also cites a
+        source outside the selection. Counts come from the text, so they are an
         estimate: the skill rereads the evidence before changing anything. Nothing here writes."""
         picked_sources, picked_packages = self.removal_targets(sources, packages)
         stems: dict[str, set[str]] = {}
@@ -432,7 +459,8 @@ class Store:
                 refs = _mentions(headings.get(claim.id, claim.title) + "\n" + claim.body, known) or topic_refs
                 if not from_package and not refs & gone:
                     continue
-                if refs - gone:
+                # A topic that came with a picked package goes whole, the user's own additions included.
+                if refs - gone and not from_package:
                     shared += 1
                 else:
                     only += 1

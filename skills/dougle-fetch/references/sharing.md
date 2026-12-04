@@ -63,9 +63,9 @@ Apply exactly one row to each claim that cites a removed or disconnected source 
 
 The preparation summary shown before the write lists what will be removed from the package (claim and source IDs with short statements and reasons, and the count) and the excluded claims with reasons, as the comparison below. These are part of the concrete scope the user sees; nothing is removed from the package without being listed. Removals pass through the same semantic review, sensitive-data scan and structural gate as the rest of the package.
 
-Removing an imported package, whoever published it, writes removal notes to that package's own binding for every claim and source removed with it, so the next publish to that package offers them as deletions. They also go to the user's other publish bindings that previously published the deleted material. A removal note never deletes anything by itself: an item leaves a package only when the user keeps it selected in the publish comparison below and confirms.
+Deleting an imported package ends its connection: its binding moves into the backup and gets no removal notes, so nothing from it is offered for deletion and the team package is unaffected. Deleting a source imported from a package that stays connected writes notes to that package's binding, and the user's other publish bindings that previously published deleted material get notes too. A removal note never deletes anything by itself: an item leaves a package only when the user keeps it selected in the publish comparison below and confirms.
 
-Removal notes are local-only records written by dougle-remove under `~/.dougle/sharing/<binding-id>/removals.md`, one file per binding that previously published deleted material or that a deleted package came from. They survive deletion of the claim body and are never exported. Each entry:
+Removal notes are local-only records written by dougle-remove under `~/.dougle/sharing/<binding-id>/removals.md`, one file per binding that previously published deleted material or whose imported source was deleted. They survive deletion of the claim body and are never exported. Each entry:
 
 ```text
 ## R-<removal-operation-id>-<n>
@@ -96,7 +96,21 @@ Only the selected items are published. An unselected addition stays local and is
 
 When the request names a plan file path, write the comparison there before stopping, as one JSON object: `{"format":"dougle-publish-plan/v1","repository":"<owner/repo>","branch":"<branch>","package":"<package path>","remote_commit":"<pinned R commit>","add":[{"id":"<portable ID>","kind":"claim|source","change":"new|changed|conflict","statement":"<short statement>"}],"remove":[{"id":"<portable ID>","kind":"claim|source","statement":"<short statement>","reason":"<short neutral reason>"}],"kept":[{"id":"<portable ID>","statement":"<short statement>","reason":"<why it cannot be removed>"}],"remote_new":<count>}`. Statements are short summaries that already passed the semantic sensitive-data review; no personal paths, credentials or raw rows. Without a plan path, show the same groups in the report and ask which items to apply.
 
-The confirmation names the selected IDs. Publish exactly those. If an ID is not in the prepared comparison, or the remote head moved since the pinned commit, do not write: prepare the comparison again and report why.
+The confirmation names the selected IDs. Publish exactly those. If an ID is not in the prepared comparison, the remote head moved since the pinned commit, or the local inputs of the comparison changed since it was made (a connect, fetch or cleanup ran in between), do not write: prepare the comparison again and report why.
+
+## Binding lifecycle across connect, fetch, publish and cleanup
+
+A binding is **holding** while topics or sources imported from its package are present, or **publish-only** when this PC only published to the package. A binding with a pending operation is resumed before any other operation on it starts; fetch, publish and cleanup stop and report the pending operation instead of running past it. A binding left `State: removed` by an earlier version holds nothing and is used by no operation until the user cleans it up.
+
+| Sequence | Result |
+|---|---|
+| Fetch, then delete the package (연결 끊기) | Topics imported from the package go whole (the user's additions with them, kept in the backup); imported sources go; the binding folder moves into the backup with no removal notes. Notes still go to the user's other bindings that had published the deleted material. |
+| Deleted package, then fetch it again | A first fetch with a new binding. |
+| Deleted package, then publish to it | A first publish to an existing package: no base, so nothing is offered for deletion; remote knowledge not in the export is counted as not fetched yet and kept; local items are added. |
+| An imported source deleted on its own (package kept) | The source and claims supported only by it go; the binding stays holding; a note is written for this binding, so the next publish offers it for deletion from the team package. A later fetch keeps it deleted (only local changed since base) unless the team changes it again. Fetching it back cancels the note. |
+| A source connected here and also imported from a package, then delete the package | Only the imported source record goes; the connected source record and the claims it supports stay. |
+| A connected source deleted after being published | A note for each binding that published it; the next publish offers it for deletion. Connecting it again before that publish cancels the note. |
+| Publish prepared, then connect, fetch or cleanup before confirming | The confirmation stops; prepare again. |
 
 ## Fetch is conservative claim merge, not replacement
 

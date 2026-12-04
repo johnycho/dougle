@@ -582,6 +582,10 @@ class Runner:
             raise RunError("preparation_not_finished", 409)
         if any(run.parent == parent.id for run in self.runs.values()):
             raise RunError("already_confirmed", 409)
+        # A connect, fetch or cleanup that finished after the preparation changed what it compared; prepare again.
+        if any(run.kind in ("connect", "fetch", "remove") and run.status == "done" and (run.finished or 0) > (parent.finished or 0)
+               for run in self.runs.values()):
+            raise RunError("preparation_stale", 409)
         text = PUBLISH_CONFIRM_TEXT if selection is None else self._selection_text(run_id, selection)
         return self._launch("publish", parent.title, "confirm", text, session=parent.session, blocked=(), parent=parent)
 

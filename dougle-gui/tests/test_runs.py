@@ -313,3 +313,19 @@ def test_a_malformed_comparison_is_refused(fake_claude, tmp_path):
     # Without a plan directory nothing changes: the prompt names no file and confirm takes the whole report.
     plain = Runner(claude_bin=str(binary), workdir=tmp_path)
     assert "dougle-publish-plan" not in wait(plain.start("publish", "x")).argv[2]
+
+
+def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_claude, tmp_path):
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    wait(runner.start("ask", "질문은 비교 대상을 바꾸지 않음"))
+    wait(runner.start("remove", "가져온 패키지 삭제"))
+    with pytest.raises(RunError) as err:
+        runner.confirm_publish(prepare.id)
+    assert err.value.code == "preparation_stale"
+    # Preparing again after the cleanup can be confirmed.
+    redo = wait(runner.start("publish", "다시 준비", prepare.session))
+    assert wait(runner.confirm_publish(redo.id)).phase == "confirm"
+
+

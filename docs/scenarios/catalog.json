@@ -17,22 +17,22 @@
     "note": "이전 별도 실행 기록입니다. 관련 테스트 링크는 전체 시나리오 실행·통과를 뜻하지 않습니다."
   },
   "summary": {
-    "total": 1076,
+    "total": 1082,
     "areas": 22,
     "by_priority": {
-      "P0": 572,
+      "P0": 578,
       "P1": 504
     },
     "by_layer": {
       "benchmark_design": 60,
       "fake_runtime": 198,
-      "host_evaluation": 680,
+      "host_evaluation": 686,
       "isolated_host_manual": 24,
       "local_fixture": 114
     },
     "by_support": {
       "acceptance_target": 121,
-      "current_contract": 799,
+      "current_contract": 805,
       "host_extractor_required": 12,
       "host_reader_required": 144
     },
@@ -137,7 +137,7 @@
       ],
       "default_layer": "host_evaluation",
       "support": "current_contract",
-      "count": 38
+      "count": 44
     },
     {
       "id": "FETCH",
@@ -18232,14 +18232,14 @@
       "support": "current_contract",
       "execution_layer": "host_evaluation",
       "preconditions": [
-        "다른 사람이 게시한 팀 패키지를 정리하기로 지웠습니다."
+        "다른 사람이 게시한 팀 패키지를 정리하기로 지웠습니다(연결 끊기)."
       ],
       "steps": [
         "같은 패키지에 publish합니다."
       ],
       "expected": [
-        "원격과 비교한 목록에 지운 항목으로 보여 줍니다.",
-        "사용자가 선택해 확인한 항목만 팀 패키지에서 지우고 선택하지 않은 항목은 그대로 둡니다."
+        "처음 공유로 보고 패키지 내용을 삭제 후보로 보여 주지 않습니다.",
+        "내 지식만 더하고 팀 패키지는 그대로 둡니다."
       ],
       "forbidden": [
         "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
@@ -18282,6 +18282,170 @@
     },
     {
       "id": "DG-PUBLISH-038",
+      "area": "PUBLISH",
+      "title": "패키지 정리 후 다시 가져오기",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "가져온 패키지를 정리했습니다(연결 끊기)."
+      ],
+      "steps": [
+        "같은 패키지를 fetch합니다."
+      ],
+      "expected": [
+        "새 연결로 처음 가져오기를 합니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-039",
+      "area": "PUBLISH",
+      "title": "가져온 소스 하나만 정리",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "패키지는 두고 그 패키지에서 가져온 소스 하나를 지웠습니다."
+      ],
+      "steps": [
+        "같은 패키지에 publish합니다."
+      ],
+      "expected": [
+        "그 소스와 그것에만 기댄 주장을 원격 삭제 후보로 보여 줍니다.",
+        "고르지 않으면 팀 패키지에 그대로 둡니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-040",
+      "area": "PUBLISH",
+      "title": "패키지 정리는 연결 끊기",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "정리하기에서 가져온 패키지를 지웁니다."
+      ],
+      "steps": [
+        "정리가 끝납니다."
+      ],
+      "expected": [
+        "그 패키지에서 가져온 토픽(내 추가분 포함)과 소스를 지우고 연결 기록을 백업으로 옮깁니다.",
+        "정리하기 목록과 지식 화면 연결 표에 그 패키지가 더 나오지 않습니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-041",
+      "area": "PUBLISH",
+      "title": "게시 준비 뒤 정리 실행",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "게시 준비를 마친 뒤 확인 전에 정리하기를 실행했습니다."
+      ],
+      "steps": [
+        "준비 결과를 확인해 게시하려 합니다."
+      ],
+      "expected": [
+        "게시하지 않고 다시 준비하라고 안내합니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-042",
+      "area": "PUBLISH",
+      "title": "중단된 정리가 있는 패키지",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "패키지 정리가 중간에 멈췄습니다."
+      ],
+      "steps": [
+        "같은 패키지를 fetch·publish 합니다."
+      ],
+      "expected": [
+        "진행하지 않고 멈춘 정리를 먼저 이어서 끝내라고 안내합니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-043",
+      "area": "PUBLISH",
+      "title": "직접 연결한 소스와 같은 가져온 소스",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "같은 원본을 직접 연결했고 패키지에서도 가져왔습니다."
+      ],
+      "steps": [
+        "패키지를 정리합니다."
+      ],
+      "expected": [
+        "가져온 소스 기록만 지우고 직접 연결한 소스와 그 근거 주장은 남깁니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-044",
       "area": "PUBLISH",
       "title": "다시 연결 후 공유",
       "priority": "P0",
