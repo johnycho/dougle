@@ -1,0 +1,106 @@
+import { useEffect, useRef, useState } from 'react';
+import { Chain } from '../components/Chain';
+import { AskingChip, ErrorBox, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
+import { api, type Err } from '../lib/api';
+import { shortWhen } from '../lib/format';
+import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
+import { followBottom, onRuns } from '../lib/runs';
+import { rootOf, type Run } from '../lib/types';
+import { focusView } from '../lib/view';
+
+export const runsSignature = (runs: Run[]) => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}:${r.pending_questions || 0}`).join(',');
+
+// The run list's kind filter and page; kept while the page redraws on new runs, reset when the GUI reloads.
+export const RUNS_PAGE_SIZE = 20;
+export const runsView = { kind: 'all', page: 0 };
+
+// One row per job: a publish confirmation and follow-up instructions go with the run they continue, and the row
+// shows the job's latest state. A confirmation whose preparation was already dropped from the list is a row of its
+// own. The kind filter and the page are applied here; a filter that no longer matches any job falls back to all,
+// and a page past the end (after a filter change) goes to the last.
+export function runsTable(runs: Run[], view: { kind: string; page: number }) {
+  const ids = new Set(runs.map(r => r.id));
+  const jobOf = (r: Run) => ids.has(rootOf(r)) ? rootOf(r) : r.id;
+  const roots = runs.filter(r => jobOf(r) === r.id);
+  const chainOf = (r: Run) => runs.filter(x => jobOf(x) === r.id).sort((a, b) => b.created - a.created);
+  // Tools that could not run (denied card, blocked during preparation, outside the allow list) need a look.
+  const denied = roots.map(r => chainOf(r).reduce((n, x) => n + (x.denials || []).length, 0));
+  const kinds = Object.keys(KIND_LABEL).filter(k => roots.some(r => r.kind === k));
+  if (view.kind !== 'all' && !kinds.includes(view.kind)) view.kind = 'all';
+  const shown = roots.map((r, i) => [r, i] as const).filter(([r]) => view.kind === 'all' || r.kind === view.kind);
+  const pages = Math.max(1, Math.ceil(shown.length / RUNS_PAGE_SIZE));
+  view.page = Math.min(view.page, pages - 1);
+  const rows = shown.slice(view.page * RUNS_PAGE_SIZE, (view.page + 1) * RUNS_PAGE_SIZE)
+    .map(([r, i]) => ({ run: r, last: chainOf(r)[0], denied: denied[i] }));
+  const filters = [['all', '전체', roots.length] as const, ...kinds.map(k => [k, KIND_LABEL[k], roots.filter(r => r.kind === k).length] as const)];
+  return { roots, rows, pages, page: view.page, filters, noted: denied.some(Boolean) };
+}
+
+export function PageRuns() {
+  const [runs, setRuns] = useState<Run[] | null>(null);
+  const [error, setError] = useState<Err | null>(null);
+  const seen = useRef('');
+  const load = async () => {
+    try {
+      const list = await api<Run[]>('/api/runs');
+      seen.current = runsSignature(list);
+      setRuns(list);
+      setError(null);
+    } catch (e) { setError(e as Err); }
+    focusView();
+  };
+  useEffect(() => {
+    load();
+    return onRuns(list => { if (seen.current && runsSignature(list) !== seen.current) load(); });
+  }, []);
+  if (error) return <><h1>작업 기록</h1><ErrorBox err={error} /></>;
+  if (!runs) return <><h1>작업 기록</h1><Loading /></>;
+  const t = runsTable(runs, runsView);
+  const redraw = () => load();
+  return (
+    <>
+      <h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p>
+      <div className="panel">
+        {t.roots.length ? <div className="row runs-filter" style={{ margin: '0 0 12px', gap: 6, flexWrap: 'wrap' }} role="radiogroup" aria-label="종류">
+          {t.filters.map(([k, label, n]) => (
+            <label key={k} className="pick seg"><input type="radio" name="runs-kind" value={k} checked={runsView.kind === k} onChange={() => { runsView.kind = k; runsView.page = 0; redraw(); }} />{` ${label} `}<span className="hint">{n}</span></label>
+          ))}</div> : null}
+        {t.roots.length ? <>
+          <div className="table-scroll"><table className="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ run: r, last, denied }) => {
+            const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
+            const state = last.phase === 'prepare' && last.status === 'done'
+              ? <UnpublishedChip />
+              : <>{statusText(last.status)}{last.pending_approvals ? <WaitingChip /> : null}{last.pending_questions ? <AskingChip /> : null}</>;
+            return (
+              <tr key={r.id}><td className="nowrap">{shortWhen(r.created)}</td><td className="nowrap">{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
+                {t.noted ? <td>{denied ? <span className="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td className="nowrap">{state}</td></tr>
+            );
+          })}</tbody></table></div>
+          {t.pages > 1 ? <div className="row pager" style={{ justifyContent: 'center', gap: 6, marginTop: 12 }}>
+            <button type="button" className="mini" data-page={t.page - 1} disabled={t.page === 0} onClick={() => { runsView.page = t.page - 1; redraw(); window.scrollTo(0, 0); }}>이전</button>
+            {Array.from({ length: t.pages }, (_, n) => (
+              <button key={n} type="button" className={`mini${n === t.page ? ' primary' : ''}`} data-page={n} aria-current={n === t.page ? 'page' : undefined} onClick={() => { runsView.page = n; redraw(); window.scrollTo(0, 0); }}>{n + 1}</button>
+            ))}
+            <button type="button" className="mini" data-page={t.page + 1} disabled={t.page === t.pages - 1} onClick={() => { runsView.page = t.page + 1; redraw(); window.scrollTo(0, 0); }}>다음</button></div> : null}
+        </> : <p className="empty">아직 실행한 작업이 없습니다.</p>}
+      </div>
+    </>
+  );
+}
+
+export function PageRun({ runId }: { runId: string }) {
+  const [root, setRoot] = useState<string | null>(null);
+  const out = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    focusView();
+    if (out.current) followBottom(out.current);
+    let live = true;
+    api<Run>(`/api/runs/${runId}`).then(run => rootOf(run), () => runId /* rendered as not found */).then(r => { if (live) setRoot(r); });
+    return () => { live = false; };
+  }, []);
+  return (
+    <>
+      <p className="sub"><a href="#/runs">← 작업 기록</a></p><div id="out" ref={out}>{root ? <Chain rootId={root} /> : null}</div>
+    </>
+  );
+}

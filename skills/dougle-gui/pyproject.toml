@@ -1,4 +1,4 @@
-# Development settings for the GUI that ships in skills/dougle-gui/assets. The GUI is not a pip package:
+# Development settings for the GUI in this skill folder (assets/dougle_gui). The GUI is not a pip package:
 # the dougle-gui skill runs it straight from the plugin folder with the standard library only.
 [project]
 name = "dougle-gui-dev"
@@ -12,11 +12,11 @@ dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-src = ["../skills/dougle-gui/assets", "tests"]
+src = ["assets", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["../skills/dougle-gui/assets"]
+pythonpath = ["assets"]
 addopts = "-ra"
 
 [tool.ruff.lint]

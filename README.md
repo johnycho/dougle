@@ -95,7 +95,7 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 /dougle:dougle-gui
 ```
 
-내 PC에서만 열리는 화면(`127.0.0.1`)에서 지식을 둘러보고 질문·연결·가져오기·공유를 실행합니다. 버튼을 누르면 같은 더글 스킬이 실행되므로 규칙은 그대로입니다. 플러그인에 들어 있어 따로 설치하지 않으며 Python 3.12 이상만 있으면 됩니다. 사이드바에서 새 버전을 1분마다 확인하고, 업데이트하면 스킬과 화면이 함께 새 버전으로 바뀝니다. [GUI 사용법](dougle-gui/README.md)
+내 PC에서만 열리는 화면(`127.0.0.1`)에서 지식을 둘러보고 질문·연결·가져오기·공유를 실행합니다. 버튼을 누르면 같은 더글 스킬이 실행되므로 규칙은 그대로입니다. 플러그인에 들어 있어 따로 설치하지 않으며 Python 3.12 이상만 있으면 됩니다. 사이드바에서 새 버전을 1분마다 확인하고, 업데이트하면 스킬과 화면이 함께 새 버전으로 바뀝니다. [GUI 사용법](skills/dougle-gui/README.md)
 
 ## 현재 도메인 모델
 
@@ -114,6 +114,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 [업데이트하기](docs/skills/install.md#새-버전으로-업데이트하기) · [배포 목록](https://github.com/thisisnew/dougle/releases) · [원격 파일명 탐색](docs/dougle-bot/remote-file-discovery-cases.md) · [개발·검증](docs/skills/development.md)
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
+
+0.8.45 GUI를 React로 전환: 동작·화면 변경 없음. 화면 코드를 손으로 쓴 JavaScript 파일 하나에서 React + TypeScript(Vite)로 옮겼고, 빌드 결과(`app.js`, `app.css`)를 플러그인에 함께 넣어 사용자는 지금처럼 Python만 있으면 됩니다. GUI의 소스·테스트·개발 설정을 `skills/dougle-gui/` 한 폴더로 모았습니다. 질문자용 답변 정리 결과가 Slack 표기(`*굵게*`, `•`)로 와도 표준 Markdown으로 맞춰 미리보기·복사·보내기가 같게 보입니다.
 
 0.8.44 Slack 보내기를 내 Slack 연결로: 질문 결과 "Slack으로 보내기"가 봇 대신 내 Slack 연결(claude.ai Slack 커넥터)로, 같은 대화에서 고른 곳 모두를 한 번에 보냅니다(봇 실행 환경 불필요). DM 안 스레드 링크도 받습니다. 메시지는 표준 Markdown(서명 **✦ dougle**)입니다. 보내기 패널에 Slack 모양 미리보기 탭과 "Slack에 붙여 넣기용 복사"(서식 유지) 버튼을 추가했습니다.
 

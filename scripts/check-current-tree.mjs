@@ -12,6 +12,8 @@ assert.deepEqual(workflows,['verify-skills-and-bot.yml'])
 async function markdown(dir) {
  const result=[]
  for(const entry of await readdir(dir,{withFileTypes:true})) {
+  // Installed packages and caches (git-ignored local files) carry their own documents, which are not ours.
+  if(['node_modules','__pycache__','.venv','.pytest_cache','.ruff_cache'].includes(entry.name))continue
   const path=resolve(dir,entry.name)
   if(entry.isDirectory())result.push(...await markdown(path))
   else if(path.endsWith('.md'))result.push(path)

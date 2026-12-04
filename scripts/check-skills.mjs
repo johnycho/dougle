@@ -11,11 +11,15 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.44', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.45', `${host} manifest`)
 }
+// Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
+// never part of a skill, in skills/ or in the plugin copy.
+const LOCAL_ONLY=new Set(['node_modules','__pycache__','.venv','.pytest_cache','.ruff_cache','uv.lock','.DS_Store'])
 async function files(dir) {
  const out=[]
  for (const item of await readdir(dir,{withFileTypes:true})) {
+  if(LOCAL_ONLY.has(item.name)) continue
   const p=resolve(dir,item.name)
   check(!item.isSymbolicLink(),`no link ${p}`)
   if(item.isDirectory()) out.push(...await files(p)); else out.push(p)
@@ -25,23 +29,23 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?21:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
+ check(all.length===(name==='dougle-gui'?76:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
  for(const p of all) {
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
   const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.28-py3-none-any.whl'].includes(p.slice(dir.length+1))
-  const isGuiResource = name==='dougle-gui' && (p.slice(dir.length+1)==='scripts/gui.sh' || /^assets\/dougle_gui\/(\w+\.py|static\/(app\.js|app\.css|index\.html|theme\.js|favicon\.png))$/.test(p.slice(dir.length+1)))
+  // The GUI keeps its runtime (assets), its built page (static: app.js and app.css are the build output of web/),
+  // the React source with its lock file and tests (web/), and the Python tests and settings in the skill folder.
+  const isGuiResource = name==='dougle-gui' && /^(scripts\/gui\.sh|pyproject\.toml|assets\/dougle_gui\/(\w+\.py|static\/(app\.js|app\.css|index\.html|theme\.js|favicon\.png))|tests\/\w+\.py|web\/(package\.json|package-lock\.json|tsconfig\.json|vite\.config\.ts|src\/([\w-]+\/)?[\w.-]+\.(tsx?|css)))$/.test(p.slice(dir.length+1))
   check(p.endsWith('.md') || isPublishScanner || isBotResource || isGuiResource,'only declared skill resources and optional bot and GUI runtimes')
-  if(p.endsWith('.whl') || p.endsWith('.png')) {
-    const relative=p.slice(resolve(root,'skills').length+1)
-    check((await readFile(p)).equals(await readFile(resolve(root,'plugins/dougle/skills',relative))),'binary bytes identical')
-    continue
-  }
-  const text=await readFile(p,'utf8')
+  // Every file, text or binary (wheel, icon, built GUI bundle), is compared byte for byte with the plugin copy.
   const relative=p.slice(resolve(root,'skills').length+1)
-  check(text===await readFile(resolve(root,'plugins/dougle/skills',relative),'utf8'),'plugin copy current')
+  const bytes=await readFile(p)
+  check(bytes.equals(await readFile(resolve(root,'plugins/dougle/skills',relative))),'plugin copy current (bytes identical)')
+  if(p.endsWith('.whl') || p.endsWith('.png')) continue
+  const text=bytes.toString('utf8')
   for(const match of (p.endsWith('.md') ? text : '').matchAll(/\]\(([^)]+)\)/g)) {
-   if(match[1].includes('://')) continue
-   check((await stat(resolve(dirname(p),match[1]))).isFile(),'reference resolves')
+   if(match[1].includes('://') || match[1].startsWith('#')) continue
+   check((await stat(resolve(dirname(p),decodeURIComponent(match[1].split('#')[0])))).isFile(),'reference resolves')
   }
  }
  const skill=await readFile(resolve(dir,'SKILL.md'),'utf8')

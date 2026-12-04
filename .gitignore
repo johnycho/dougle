@@ -16,3 +16,16 @@
 **/__pycache__/
 /release/
 __pycache__/
+# GUI development files inside the skill folder (and its plugin copy): local tools only, never shipped.
+skills/dougle-gui/web/node_modules/
+skills/dougle-gui/web/.vite/
+skills/dougle-gui/.venv/
+skills/dougle-gui/.pytest_cache/
+skills/dougle-gui/.ruff_cache/
+skills/dougle-gui/uv.lock
+plugins/dougle/skills/dougle-gui/web/node_modules/
+plugins/dougle/skills/dougle-gui/web/.vite/
+plugins/dougle/skills/dougle-gui/.venv/
+plugins/dougle/skills/dougle-gui/.pytest_cache/
+plugins/dougle/skills/dougle-gui/.ruff_cache/
+plugins/dougle/skills/dougle-gui/uv.lock

@@ -7,7 +7,7 @@
 | `skills/` | 정본 스킬과 참조 규칙 |
 | `plugins/dougle/` | Claude·Codex 플러그인 배포 사본 |
 | `dougle-bot/` | 선택형 Slack 봇과 테스트 |
-| `dougle-gui/` | 선택형 로컬 브라우저 GUI의 테스트와 개발 설정. GUI 코드는 `skills/dougle-gui/assets/`에 있고 `/dougle:dougle-gui`로 실행합니다 ([안내](../dougle-gui/README.md)) |
+| `skills/dougle-gui/` | 선택형 로컬 브라우저 GUI를 한 폴더에서 관리합니다. 실행 코드(`assets/`), 화면 React 소스(`web/`), Python 테스트(`tests/`)와 개발 설정(`pyproject.toml`)이 함께 있고 `/dougle:dougle-gui`로 실행합니다 ([안내](../skills/dougle-gui/README.md)) |
 | `scripts/` | 스킬·병합·문서·민감정보 검사 |
 | `docs/` | 사용법·설계·검증 근거 |
 

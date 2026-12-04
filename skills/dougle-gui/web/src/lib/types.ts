@@ -1,0 +1,46 @@
+// The server's JSON shapes as far as the page reads them.
+export interface Destination { id: string; name: string; type: string; target: string; self?: boolean }
+export interface SendRecord {
+  kind: 'slack_send' | 'slack_send_uncertain' | string;
+  destination?: Partial<Destination>;
+  at?: number;
+  delivery_id?: string;
+  permalink?: string;
+  resend?: boolean;
+  sources?: boolean;
+}
+export interface Run {
+  id: string;
+  kind: string;
+  phase: string;
+  title: string;
+  status: string;
+  created: number;
+  finished?: number | null;
+  last_activity?: number | null;
+  root?: string;
+  parent?: string | null;
+  session?: string | null;
+  source?: string | null;
+  result?: string | null;
+  pending_approvals?: number;
+  pending_questions?: number;
+  denials?: { tool: string; detail: string }[];
+  sends?: SendRecord[];
+}
+export interface Binding {
+  id: string;
+  repository: string;
+  project: string;
+  package?: string;
+  merged?: string;
+  published?: string;
+  pending?: boolean;
+  holds_knowledge?: boolean;
+  operation_kind?: string;
+  operation_at?: string;
+}
+export interface DestinationsState { default?: string | null; destinations?: Destination[] }
+
+// The first run of a run's job; a server from before jobs had roots answers without one.
+export const rootOf = (r: Pick<Run, 'id' | 'root'>) => r.root || r.id;

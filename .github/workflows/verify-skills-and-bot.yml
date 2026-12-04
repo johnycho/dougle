@@ -1,9 +1,9 @@
 name: Verify skills and optional bot
 on:
   push:
-    paths: ['README.md', 'AGENTS.md', 'HANDOFF.md', 'docs/**', 'skills/**', 'plugins/dougle/**', 'dougle-bot/**', 'dougle-gui/**', 'scripts/check-skills.mjs', 'scripts/build-scenarios.mjs', 'scripts/check-sharing-merge.mjs', 'scripts/check-current-tree.mjs', 'scripts/check-large-package.mjs', 'scripts/test-publish-sensitive.mjs', 'scripts/test-publication.mjs', 'scripts/scenarios/**', 'scripts/benchmark-publish-sensitive.py', 'scripts/stress-publish-sensitive.py', '.github/workflows/verify-skills-and-bot.yml']
+    paths: ['README.md', 'AGENTS.md', 'HANDOFF.md', 'docs/**', 'skills/**', 'plugins/dougle/**', 'dougle-bot/**', 'scripts/check-skills.mjs', 'scripts/build-scenarios.mjs', 'scripts/check-sharing-merge.mjs', 'scripts/check-current-tree.mjs', 'scripts/check-gui-build.mjs', 'scripts/check-large-package.mjs', 'scripts/test-publish-sensitive.mjs', 'scripts/test-publication.mjs', 'scripts/scenarios/**', 'scripts/benchmark-publish-sensitive.py', 'scripts/stress-publish-sensitive.py', '.github/workflows/verify-skills-and-bot.yml']
   pull_request:
-    paths: ['README.md', 'AGENTS.md', 'HANDOFF.md', 'docs/**', 'skills/**', 'plugins/dougle/**', 'dougle-bot/**', 'dougle-gui/**', 'scripts/check-skills.mjs', 'scripts/build-scenarios.mjs', 'scripts/check-sharing-merge.mjs', 'scripts/check-current-tree.mjs', 'scripts/check-large-package.mjs', 'scripts/test-publish-sensitive.mjs', 'scripts/test-publication.mjs', 'scripts/scenarios/**', 'scripts/benchmark-publish-sensitive.py', 'scripts/stress-publish-sensitive.py', '.github/workflows/verify-skills-and-bot.yml']
+    paths: ['README.md', 'AGENTS.md', 'HANDOFF.md', 'docs/**', 'skills/**', 'plugins/dougle/**', 'dougle-bot/**', 'scripts/check-skills.mjs', 'scripts/build-scenarios.mjs', 'scripts/check-sharing-merge.mjs', 'scripts/check-current-tree.mjs', 'scripts/check-gui-build.mjs', 'scripts/check-large-package.mjs', 'scripts/test-publish-sensitive.mjs', 'scripts/test-publication.mjs', 'scripts/scenarios/**', 'scripts/benchmark-publish-sensitive.py', 'scripts/stress-publish-sensitive.py', '.github/workflows/verify-skills-and-bot.yml']
 permissions:
   contents: read
 jobs:
@@ -34,5 +34,7 @@ jobs:
       - run: python scripts/benchmark-publish-sensitive.py --counts 3 --output /tmp/dougle-scanner-smoke.json
       - run: python scripts/stress-publish-sensitive.py --files 3 --output /tmp/dougle-stress-smoke.json
       - run: pytest -q dougle-bot/tests
-      - run: cd dougle-gui && ruff check . ../skills/dougle-gui/assets
-      - run: pytest -q dougle-gui/tests
+      - run: cd skills/dougle-gui && ruff check .
+      - run: cd skills/dougle-gui && pytest -q
+      - run: cd skills/dougle-gui/web && npm ci && npm test
+      - run: node scripts/check-gui-build.mjs

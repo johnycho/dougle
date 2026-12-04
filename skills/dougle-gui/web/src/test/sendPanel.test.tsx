@@ -1,0 +1,68 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { hasTarget, SendPanel } from '../components/SlackSend';
+import { stubFetch } from './fetchStub';
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const RUN = 'aaaaaaaaaaaa';
+const COMPOSED = '*기존과 달라진 점*\n• *저장 방식:* 한 번에\n\n*✦ dougle*';
+const panel = async (destinations: object) => {
+  const calls = stubFetch({
+    '/api/slack/destinations': destinations,
+    [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done', result: COMPOSED },
+  });
+  await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText={'답변 [1]\n\n**출처**\n1. a'} onClose={() => {}} onFail={() => {}} />); });
+  return calls;
+};
+const send = () => document.querySelector('[data-send]') as HTMLButtonElement;
+const q = <T extends Element>(sel: string) => document.querySelector(sel) as unknown as T;
+
+describe('Slack send panel targets', () => {
+  it('needs a destination or a thread link', () => {
+    expect(hasTarget(0, '')).toBe(false);
+    expect(hasTarget(0, 'https://x.slack.com/archives/C1/p1')).toBe(true);
+    expect(hasTarget(2, '')).toBe(true);
+  });
+
+  it('keeps sending disabled with no destination and no thread, and opens the thread link on its checkbox', async () => {
+    await panel({ default: null, destinations: [] });
+    expect(screen.getByText(/저장한 보낼 곳이 없습니다/)).toBeTruthy();
+    expect(send().disabled).toBe(true);
+    expect(q('[data-target-hint]').textContent).toBe('보낼 곳을 고르거나 스레드 링크를 넣어 주세요.');
+    expect(q<HTMLDivElement>('[data-thread-box]').hidden).toBe(true);
+    fireEvent.click(q('input[name=use-thread]'));
+    expect(q<HTMLDivElement>('[data-thread-box]').hidden).toBe(false);
+    fireEvent.change(q('input[name=thread]'), { target: { value: 'https://x.slack.com/archives/C1/p1700000000000000' } });
+    expect(q('[data-target-hint]').textContent).toBe('');
+    // A thread is someone else's place: the internal-material check comes first.
+    expect(send().disabled).toBe(true);
+    fireEvent.click(q('input[name=ack]'));
+    expect(send().disabled).toBe(false);
+    fireEvent.click(q('input[name=use-thread]'));
+    expect(send().disabled).toBe(true);
+  });
+
+  it('starts with the default destination, needs no check for my own DM, and fills the editor in standard Markdown', async () => {
+    const calls = await panel({ default: 'd1', destinations: [
+      { id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }, { id: 'd2', name: '#문의', type: 'channel', target: 'C1' }] });
+    expect(calls.some(c => c.url.endsWith('/slack-compose'))).toBe(true);
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('**기존과 달라진 점**\n- **저장 방식:** 한 번에\n\n**✦ dougle**');
+    expect(q<HTMLInputElement>('input[name=dest][value=d1]').checked).toBe(true);
+    expect(q('input[name=ack]')).toBeNull();
+    expect(send().disabled).toBe(false);
+    fireEvent.click(q('input[name=dest][value=d2]'));
+    expect(send().disabled).toBe(true);
+    expect(screen.getByText(/#문의에 보내도 되는 내용입니다/)).toBeTruthy();
+    fireEvent.click(q('input[name=dest][value=d1]'));
+    fireEvent.click(q('input[name=dest][value=d2]'));
+    expect(send().disabled).toBe(true);
+    expect(q('[data-target-hint]').textContent).toBe('보낼 곳을 고르거나 스레드 링크를 넣어 주세요.');
+  });
+
+  it('sends the answer as it is without its sources in raw mode', async () => {
+    await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
+    await act(async () => { fireEvent.click(q('input[name=mode][value=raw]')); });
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('답변');
+    expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(false);
+  });
+});

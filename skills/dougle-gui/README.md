@@ -13,7 +13,7 @@ Claude Code 대화창 대신 브라우저 화면에서 더글 지식을 둘러�
 | macOS 또는 Linux | 개발과 검증 환경 | - |
 | Python 3.12 이상 | GUI 실행. 추가 Python 패키지는 필요 없습니다 | `python3 --version` |
 | Claude Code CLI, 로그인 완료 | 질문, 연결, 가져오기, 공유를 실제로 실행 | `claude --version` |
-| 더글 플러그인 | GUI가 호출하는 스킬 | Claude Code에서 `/dougle:`을 입력했을 때 목록이 보이면 설치된 것입니다. 설치는 [저장소 README](../README.md#연결하고-질문하세요) |
+| 더글 플러그인 | GUI가 호출하는 스킬 | Claude Code에서 `/dougle:`을 입력했을 때 목록이 보이면 설치된 것입니다. 설치는 [저장소 README](../../README.md#연결하고-질문하세요) |
 | GitHub CLI `gh`, 로그인 완료 (선택) | 가져오기 화면의 저장소 목록 조회, 비공개 GitHub 원본 확인, 팀 지식 가져오기와 공유 | `gh auth status` |
 | Slack 봇 `dougle-bot` 0.1.28 이상 (Slack 기능에 필수) | Slack 화면의 봇 상태·시작·중지·점검과 질문 결과 Slack 보내기. GUI는 같은 플러그인의 봇 실행기(`dougle-bot/scripts/bot.sh`)를 자동으로 찾습니다. 준비는 `/dougle:dougle-bot` | `gui.sh check`의 `slack_bot` 줄 |
 | Claude CLI의 Slack 연결(claude.ai Slack 커넥터) (Slack 기능에 필수) | 문의 채널 모니터링(dougle-schedule)과, 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 연결은 Claude Code에서 `/mcp` | `gui.sh check`의 `slack_mcp` 줄 |
@@ -157,7 +157,7 @@ Slack 화면 맨 아래 "Slack으로 보낼 곳"에서 질문하기 답변을 �
 1. 보낼 곳을 고릅니다. 저장한 보낼 곳을 여러 개 고를 수 있고, 기본 대상이 미리 골라져 있습니다.
 2. 기존 스레드에 답하려면 "스레드에 답글 달기"를 켜고 Slack 메시지 링크를 넣습니다. 채널·DM 안의 스레드 모두 되고, 스레드의 답글 링크여도 그 스레드로 갑니다. 스레드 답글은 맨 앞의 원문 링크 줄을 뺍니다. 보낼 곳을 하나도 고르지 않고 스레드도 지정하지 않으면 "보내기"가 눌리지 않습니다.
 3. 보낼 내용은 둘 중 하나를 고릅니다.
-   - **질문자용 답변으로 정리**(기본): 같은 대화에서 Dougle이 `dougle:plain-language` 규칙으로 질문한 사람에게 답할 메시지를 다시 씁니다. 채널 문의 DM 답변과 같은 방식입니다(존댓말, 내부 근거·출처 제외, 질문에 Slack 원문 링크가 있었으면 첫 줄, 마지막 줄 `**✦ dougle**`). 정리 단계는 작업 기록에 "질문 Slack 답변 정리"로 남고, 한 번 정리한 결과는 다시 열어도 그대로 씁니다(같은 답변에 다시 정리하지 않음). Slack 쓰기 도구는 막고 실행합니다.
+   - **질문자용 답변으로 정리**(기본): 같은 대화에서 Dougle이 `dougle:plain-language` 규칙으로 질문한 사람에게 답할 메시지를 다시 씁니다. 채널 문의 DM 답변과 같은 방식입니다(존댓말, 내부 근거·출처 제외, 질문에 Slack 원문 링크가 있었으면 첫 줄, 마지막 줄 `**✦ dougle**`). 정리 결과가 Slack 표기(`*굵게*`, `•`)로 와도 표준 Markdown으로 맞춰 미리보기·복사·보내기가 같게 보입니다. 정리 단계는 작업 기록에 "질문 Slack 답변 정리"로 남고, 한 번 정리한 결과는 다시 열어도 그대로 씁니다(같은 답변에 다시 정리하지 않음). Slack 쓰기 도구는 막고 실행합니다.
    - **답변 그대로**: 질문하기 답변을 그대로 보냅니다. 이때만 "출처 목록 포함"을 고를 수 있습니다.
 4. 미리보기 칸에는 실제로 게시할 글(표준 Markdown)이 보이고 고칠 수 있습니다. 5,000자가 넘으면 Slack 이 거절할 수 있다고 알립니다. 내용 종류를 바꾸면 편집한 내용을 버릴지 먼저 묻습니다.
    - **Slack 미리보기**: "편집"·"Slack 미리보기" 탭으로 Slack 에서 보일 모양(보내는 사람 줄, 굵게·목록·링크·인용·코드, 끝의 "다음을 사용하여 보냄 Claude")을 미리 봅니다. 스레드 답글을 켰으면 첫 줄 원문 링크를 빼고 보낸다는 안내도 함께 나옵니다. Slack 렌더링을 흉내 낸 것이라 줄 간격·글꼴 등은 실제와 조금 다를 수 있습니다.
@@ -265,13 +265,27 @@ skills/dougle-gui/scripts/gui.sh start --allow-tool mcp__claude_ai_Atlassian --a
 
 테스트는 임시 저장소와 가짜 Claude CLI, gh, dougle-bot만 사용하며 실제 Claude, GitHub, Slack, 키체인에 접근하지 않습니다.
 
-GUI 코드는 `skills/dougle-gui/assets/dougle_gui/`에 있고, 이 폴더(`dougle-gui/`)에는 테스트와 개발 설정만 있습니다. 코드를 고친 뒤 `plugins/dougle/skills/dougle-gui/`에 같은 내용을 복사하고 `node scripts/check-skills.mjs`로 사본이 같은지 확인합니다.
+GUI는 이 스킬 폴더(`skills/dougle-gui/`) 한 곳에서 관리합니다. 실행 코드는 `assets/dougle_gui/`, 화면의 React 소스는 `web/`, Python 테스트는 `tests/`, 개발 설정은 `pyproject.toml`에 있습니다. 고친 뒤 플러그인 사본을 맞추고(`rsync -a --delete skills/ plugins/dougle/skills/ --exclude node_modules --exclude __pycache__ --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude uv.lock`) `node scripts/check-skills.mjs`로 사본이 같은지 확인합니다.
+
+서버와 Python 검사:
 
 ```sh
-cd dougle-gui
+cd skills/dougle-gui
 uv run --with pytest --with ruff python -m pytest -q
-uv run --with ruff ruff check . ../skills/dougle-gui/assets
+uv run --with ruff ruff check .
 ```
+
+화면은 React + TypeScript(Vite)로 만들고, 빌드 결과(`assets/dougle_gui/static/app.js`, `app.css`)를 저장소에 함께 올립니다. 사용자는 빌드하지 않으며 Python만 있으면 됩니다. 화면을 고칠 때만 Node.js가 필요합니다.
+
+```sh
+cd skills/dougle-gui/web
+npm ci            # package-lock.json 그대로 설치
+npm test          # Vitest (Markdown, 오류 메시지, 라우터, 작업 기록, 정리하기, Slack 보내기 등)
+npm run build     # 타입 검사 후 ../assets/dougle_gui/static/app.js, app.css 생성
+node ../../../scripts/check-gui-build.mjs   # 올린 app.js·app.css가 소스 빌드 결과와 같은지 확인
+```
+
+`static/index.html`, `theme.js`, `favicon.png`는 빌드가 만들지 않는 일반 파일입니다. `app.js`, `app.css`는 생성 파일이므로 직접 고치지 말고 `web/src`를 고친 뒤 다시 빌드합니다.
 
 | 파일 | 역할 |
 |---|---|
@@ -286,4 +300,7 @@ uv run --with ruff ruff check . ../skills/dougle-gui/assets
 | `dougle_gui/plugin.py` | 설치된 플러그인 버전과 마켓플레이스 최신 버전 확인, 플러그인 업데이트 |
 | `dougle_gui/bot.py` | `dougle-bot` 명령 실행(상태, 시작, 중지, 점검, 채널 추가, 설정, 답변 방식, 토큰 안내, 보내기)과 응답·오류 정제 |
 | `dougle_gui/destinations.py` | Slack 보낼 곳 목록(`~/.dougle-gui/slack-destinations.json`) 검사와 저장 |
-| `dougle_gui/static/` | 화면 (HTML, CSS, JS, 탭 아이콘 `favicon.png`, 외부 라이브러리 없음) |
+| `dougle_gui/static/` | 서버가 내보내는 화면 파일. `app.js`, `app.css`는 `web/` 빌드 결과(생성 파일, 저장소에 포함), `index.html`, `theme.js`(첫 화면 전에 테마 적용), 탭 아이콘 `favicon.png`는 일반 파일. 외부 CDN 없음 |
+| `web/src/` | 화면 React + TypeScript 소스. `App.tsx`(메뉴·테마·라우터), `pages/`(화면별), `components/`(실행 상자, 작업 체인, Slack 보내기, 사이드바 상태), `lib/`(API·오류 메시지, Markdown, 라우터), `test/`(Vitest), `app.css`(화면 스타일 원본) |
+| `web/package.json`, `package-lock.json` | 화면 빌드·테스트 도구의 고정 버전 |
+| `tests/`, `pyproject.toml` | 서버 테스트(pytest, 가짜 서비스만 사용)와 개발 설정 |
