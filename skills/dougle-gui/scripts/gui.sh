@@ -56,6 +56,42 @@ claude_bin() {
   return 1
 }
 
+# The Slack bot runner of the same plugin: it finds the installed bot runtime and its home, so the GUI's Slack screen
+# and "Slack 으로 보내기" use the bot without a --bot-bin path.
+bot_runner() {
+  local runner="$here/../dougle-bot/scripts/bot.sh"
+  [[ -x "$runner" ]] || return 1
+  echo "$(cd "$(dirname "$runner")" && pwd)/bot.sh"
+}
+
+# ok=slack_bot | not_configured=slack_bot | missing=slack_bot, from the bot's own status JSON (no Slack call).
+slack_bot_state() {
+  local runner python
+  runner="$(bot_runner)" && python="$(python_bin)" || { echo "missing=slack_bot"; return 0; }
+  "$runner" status 2>/dev/null | "$python" -c '
+import json, sys
+try:
+    s = json.load(sys.stdin)
+except ValueError:
+    s = {}
+if not s or s.get("runtime_installed") is False:
+    print("missing=slack_bot")
+elif s.get("configured") is False:
+    print("not_configured=slack_bot")
+else:
+    print("ok=slack_bot")' || echo "missing=slack_bot"
+}
+
+# ok=slack_mcp | not_logged_in=slack_mcp | missing=slack_mcp: the Slack connector of the Claude CLI the GUI runs.
+slack_mcp_state() {
+  local claude out
+  claude="$(claude_bin "$@")" || { echo "missing=slack_mcp"; return 0; }
+  out="$("$claude" mcp get "claude.ai Slack" 2>/dev/null || true)"
+  if grep -q "Connected" <<<"$out"; then echo "ok=slack_mcp"
+  elif grep -q "Status:" <<<"$out"; then echo "not_logged_in=slack_mcp"
+  else echo "missing=slack_mcp"; fi
+}
+
 # Optional tools: the GUI starts without them, and each missing one is reported with what it disables.
 optional_notes() {
   if ! command -v gh >/dev/null 2>&1; then
@@ -82,6 +118,8 @@ check() {
   if ! command -v gh >/dev/null 2>&1; then echo "missing=gh"
   elif ! gh auth status >/dev/null 2>&1; then echo "not_logged_in=gh"
   else echo "ok=gh $(command -v gh)"; fi
+  slack_bot_state
+  slack_mcp_state "$@"
   return "$failed"
 }
 
@@ -106,13 +144,15 @@ start() {
     echo "error=claude_missing: Claude CLI 를 찾지 못했습니다. GUI 의 질문·연결·가져오기·공유는 Claude CLI 로 실행됩니다. 설치·로그인 후 다시 시작하거나 --claude-bin <경로> 로 지정해 주세요." >&2
     return 1
   fi
-  local open_browser=1 args=() given=0
+  local open_browser=1 args=() given=0 bot_given=0 runner
   for arg in "$@"; do
     [[ "$arg" == "--no-browser" ]] && open_browser=0
     [[ "$arg" == --claude-bin* ]] && given=1
+    [[ "$arg" == --bot-bin* ]] && bot_given=1
     args+=("$arg")
   done
   [[ "$given" == 1 ]] || args+=(--claude-bin "$claude")
+  if [[ "$bot_given" == 0 ]] && runner="$(bot_runner)"; then args+=(--bot-bin "$runner"); fi
   local before
   before="$(grep -ac "✦ dougle GUI: " "$log" 2>/dev/null || true)"
   # The GUI opens no browser itself; this script opens it once the address is known.

@@ -111,6 +111,7 @@ Keep facts, reported corrections and inference distinct. Do not save hidden reas
 - For a user correction, record their actual statement as reported, identify which previous claim it changes, and mark the replaced claim superseded. Do not erase independently observed contradictions. Explain an unresolved conflict when relevant to the answer.
 - Merge duplicate topics cautiously; retain claim IDs/evidence and update source/topic index links. Avoid silently rewriting unrelated notes.
 - Disconnect requests mark the source disconnected and prevent its dependent claims being used as current facts. Delete only Dougle records if the user explicitly requests forgetting/deletion; never delete business originals.
+- Deletion through dougle-remove removes Dougle records after a backup inside the store. When deleted claims or sources were previously published to one of the user's own sharing bindings, it first writes a local removal note under `sharing/<binding-id>/removals.md` (sharing.md) so a later publish removes them from that package. Knowledge removed because a fetched package's removal list named it leaves active memory the same way. Backups and removal notes are not evidence.
 - Save task handoff context under an explicitly scoped context ID only if useful: user goal, established findings with claim/source links, unresolved questions and next read. No full session transcript. Do not assume a new AI has prior chat context.
 
 

@@ -43,7 +43,7 @@ doctor는 AI를 실행하거나 채널에 메시지를 쓰지 않습니다. Slac
 
 1. `scripts/bot.sh status`에서 새 실행 환경 준비가 필요하면 `scripts/bot.sh prepare`를 실행합니다. 기존 설정·키체인·지식은 재등록하지 않습니다.
 2. 실행 중이면 업데이트 적용을 위해 중지하고 다시 시작할 것을 안내합니다. 사용자가 업데이트 적용을 요청했다면 `scripts/bot.sh stop` 후 실제 중지를 확인합니다.
-3. `scripts/bot.sh start` 후 `status`에서 `healthy=true`, `update_required=false`, 실행 버전 `0.1.27`를 확인합니다. 멈추는 중이면 시작하지 않습니다.
+3. `scripts/bot.sh start` 후 `status`에서 `healthy=true`, `update_required=false`, 실행 버전 `0.1.28`를 확인합니다. 멈추는 중이면 시작하지 않습니다.
 
 0.1.27의 기본 문의 동시 처리 수는 4입니다. `[engine]`에 `parallelism_version`이 없고 정수 `max_parallel = 1`인 이전 설정은 읽을 때 **메모리에서만 4로 적용**합니다. 이 읽기만으로 기존 config.toml을 다시 쓰지 않습니다. 한 문의씩 처리하려면 다음 두 값을 함께 명시합니다. 표식이 있는 새 설정의 1은 그대로 존중하며, 정상 설정 저장 시 표식도 저장합니다.
 
@@ -93,3 +93,14 @@ Claude 점검은 설정한 `claude_bin`과 `workdir`에서 새 세션으로 한 
 ## 업무 용어로 건수 자동 조회
 
 [업무 건수 조회 정의](query-plans.md)를 따릅니다. 회사 원본·스키마와 질문·테이블·필터·기간·채널의 대응을 검토하고 보호된 registries/query-plans.json을 준비한 뒤 `query-plans-check`로 검사합니다. 원래 두 기대 실패 테스트는 이 정의와 완료된 현재 조회를 사용하는 정상 통과 테스트로 바뀌었습니다. 정의가 없거나 다른 문맥의 질문을 추측해 자동 게시하지 않습니다.
+
+## 답변 방식 변경과 단건 보내기 (0.1.28)
+
+GUI의 Slack 화면과 명시적 요청에서만 쓰는 명령입니다. 시작·상태·중지·채널 추가 메뉴는 그대로입니다.
+
+- `scripts/bot.sh reply-mode automatic` 또는 `review`: config.toml의 `[slack] require_approval` 한 줄만 바꾸고 나머지 줄·주석은 그대로 둡니다. 바꾼 결과가 원래 설정과 그 값 하나만 다른지 확인한 뒤 원자적으로 교체합니다. 실행 중이면 `stop_before_config_change`로 거부하므로 중지 후 실행합니다. 다음 시작부터 적용되며 기존 승인 대기 답변을 자동 게시하지 않습니다. 형식이 예상과 다르면 `config_edit_unsupported`로 멈추고 파일을 바꾸지 않습니다.
+- `scripts/bot.sh send --channel 채널ID또는URL` 또는 `--user U사용자ID` (`--delivery-id ID` 선택): 표준 입력의 글을 봇 계정으로 한 번 게시합니다. 실행 중인 봇이 필요 없고 키체인의 봇 토큰만 씁니다. DM은 `conversations.open`(`im:write`)으로 엽니다. `parse=none`, 링크 미리보기 없음이며 `<`, `>`, `&`는 글자 그대로 보내므로 `@channel` 같은 호출이 생기지 않습니다. 결과 JSON에 channel·ts·permalink·parts·duplicate가 있습니다.
+  - 같은 delivery ID는 한 번만 게시합니다(봇 폴더 `sends.json`에 대상·본문 해시만 기록, 본문은 저장하지 않음). 다시 보내려면 새 delivery ID를 씁니다. 같은 ID에 다른 본문은 `delivery_id_conflict`입니다.
+  - 전송 여부가 불확실하면 `delivery_uncertain`으로 잠그고 자동 재전송하지 않습니다. Slack에서 확인한 뒤 새 ID로 보냅니다.
+  - 약 3,500자씩 나눠 첫 메시지의 스레드에 이어 보내며 최대 8개(약 28,000자)입니다. 넘으면 `message_too_long`으로 보내지 않습니다. 중간에 실패하면 같은 ID로 다시 실행할 때 남은 부분만 보냅니다.
+  - `not_in_channel`·`channel_not_found`: 그 채널에서 `/invite @dougle`을 실행합니다. `missing_scope`는 필요한 권한 이름(`needed`)을 함께 알려 줍니다. 현재 manifest의 `chat:write`·`im:write`로 충분하며 기존 앱에 새 권한·재설치는 필요하지 않습니다.

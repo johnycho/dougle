@@ -114,13 +114,24 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .brand { font-size: 19px; font-weight: 750; letter-spacing: -.01em; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
 .brand:hover { text-decoration: none; }
 .brand-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font-size: 14px; color: #fff; background: linear-gradient(135deg, #7b6cff, #5b4ce0 55%, #3fa9f5); box-shadow: 0 2px 8px rgba(91, 76, 224, .35); }
-.side > a { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 8px 10px; border-radius: var(--radius-sm); font-weight: 500; transition: background .15s, color .15s; }
-.side > a:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
-.side > a.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
-/* Sub-items of 지식 stay open under it, indented along a guide line, so each is still one click away. */
-.side > a.nav-sub { position: relative; margin-left: 19px; padding-top: 6px; padding-bottom: 6px; font-size: 14px; }
-.side > a.nav-sub::before { content: ''; position: absolute; left: -9px; top: 0; bottom: 0; border-left: 1px solid var(--line); }
-.side > a.nav-sub svg { width: 16px; height: 16px; }
+.side a[data-nav] { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 8px 10px; border-radius: var(--radius-sm); font-weight: 500; transition: background .15s, color .15s; }
+.side a[data-nav]:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
+.side a[data-nav].on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+/* A menu with sub-items: its toggle folds the group; the sub-items sit indented along a guide line. */
+.nav-head { position: relative; }
+.nav-head > a { padding-right: 40px; }
+.nav-toggle { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--muted); box-shadow: none; }
+.nav-toggle:hover { background: var(--panel-2); border-color: var(--line); }
+/* A chevron drawn with two borders: points right when folded, down when open. */
+.caret { display: inline-block; width: 6px; height: 6px; border-right: 2px solid var(--accent, var(--text)); border-bottom: 2px solid var(--accent, var(--text)); transform: rotate(-45deg); transition: transform .15s; }
+.nav-toggle[aria-expanded="true"] .caret { transform: rotate(45deg); margin-bottom: 3px; }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-group[hidden] { display: none; }
+.side a.nav-sub { position: relative; margin-left: 19px; padding-top: 6px; padding-bottom: 6px; font-size: 14px; }
+.side a.nav-sub::before { content: ''; position: absolute; left: -9px; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.side a.nav-sub svg { width: 16px; height: 16px; }
+/* 정리하기: the selection and its actions stay in view above a long list. */
+.remove-bar { position: sticky; top: 0; z-index: 5; padding-top: 12px; padding-bottom: 12px; }
 .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--muted); box-shadow: none; }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 #menu-close { display: none; }
@@ -213,6 +224,16 @@ input[type=text], textarea { width: 100%; font: inherit; color: var(--text); bac
 input[type=text]::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 input[type=text]:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 textarea { min-height: 84px; resize: vertical; }
+select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 9px 11px; max-width: 100%; }
+select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+/* Slack: what was sent under an ask answer, the send panel, the bot panel's inline forms */
+.slack-send:empty { display: none; }
+.slack-send { margin-top: 10px; }
+.slack-send .sent-line { font-size: .92em; margin: 4px 0; overflow-wrap: anywhere; }
+.slack-panel textarea { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.slack-panel select { width: 100%; }
+#channel-add input[type=text], #dest-add input[type=text] { width: auto; }
+#bot-panel pre, .slack-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 button { font: inherit; font-weight: 550; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); border-radius: var(--radius-sm); padding: 8px 15px; cursor: pointer; white-space: nowrap; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
 button:hover { border-color: var(--accent); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
@@ -347,6 +368,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .side-foot .status-panel { width: 100%; }
   .side-foot .switch-menu { left: 0; right: 0; top: auto; bottom: calc(100% + 6px); transform: none; width: auto; }
   main { padding: 20px 16px 48px; }
+  .remove-bar { top: calc(51px + env(safe-area-inset-top)); }
   h1 { font-size: 21px; }
   .panel { padding: 15px 16px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

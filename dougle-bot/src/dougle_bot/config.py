@@ -1,3 +1,4 @@
+import copy
 import json
 import math
 import os
@@ -260,3 +261,71 @@ def save(config: Config, path: Path):
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+_SECTION = re.compile(r"\[\s*([A-Za-z0-9_.-]+)\s*\]\s*(?:#.*)?")
+_APPROVAL_LINE = re.compile(r"require_approval\s*=")
+
+
+def set_require_approval(path: Path, value: bool) -> Config:
+    """Change only [slack] require_approval, keeping every other line of config.toml.
+
+    The edited text must parse to exactly the original values plus the new setting, and
+    pass the normal validation, before it atomically replaces the file.
+    """
+    if type(value) is not bool:
+        raise BotError("invalid_approval_setting")
+    path = Path(path)
+    if path.is_symlink():
+        raise BotError("unsafe_config_path")
+    load(path)
+    try:
+        text = path.read_text()
+        original = tomllib.loads(text)
+    except FileNotFoundError:
+        raise BotError("setup_required") from None
+    except (OSError, ValueError):
+        raise BotError("invalid_config") from None
+    if not isinstance(original.get("slack"), dict):
+        raise BotError("config_edit_unsupported")
+    line = f"require_approval = {'true' if value else 'false'}\n"
+    lines = text.splitlines(keepends=True)
+    section = None
+    header = None
+    replaced = 0
+    for index, raw in enumerate(lines):
+        stripped = raw.strip()
+        match = _SECTION.fullmatch(stripped)
+        if match:
+            section = match[1]
+            if section == "slack" and header is None:
+                header = index
+            continue
+        if section == "slack" and _APPROVAL_LINE.match(stripped):
+            lines[index] = line
+            replaced += 1
+    if replaced > 1 or header is None:
+        raise BotError("config_edit_unsupported")
+    if not replaced:
+        lines.insert(header + 1, line)
+    edited = "".join(lines)
+    expected = copy.deepcopy(original)
+    expected["slack"]["require_approval"] = value
+    try:
+        if tomllib.loads(edited) != expected:
+            raise BotError("config_edit_unsupported")
+    except ValueError:
+        raise BotError("config_edit_unsupported") from None
+    mode = path.stat().st_mode & 0o777
+    fd, name = tempfile.mkstemp(prefix=".config-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(edited)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(name, mode & 0o600 or 0o600)
+        config = load(Path(name))
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    return config

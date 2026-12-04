@@ -246,13 +246,12 @@ def test_removal_request_names_exact_targets_and_action():
     packages = [{"id": "example", "repository": "github.com/example/knowledge", "branch": "main",
                  "package": "knowledge/receiving/", "project": "receiving"}]
     text, title = build_removal("delete", sources, packages)
-    assert "삭제(더글 기록에서 지우기)" in text and "S001 (S001 — Receiving service); old~S002 (Slack)" in text
+    assert "삭제를 확인했습니다. 작업: 삭제." in text and "S001 (S001 — Receiving service); old~S002 (Slack)" in text
     assert "example = github.com/example/knowledge main 브랜치 knowledge/receiving/ (프로젝트 receiving)" in text
     assert "원격 저장소는 바꾸지 마세요" in text
     assert title == "삭제: 소스 S001, old~S002 · 패키지 receiving"
-    assert build_removal("disconnect", sources[:1], [])[1] == "연결 해제: 소스 S001"
-    assert build_prompt("remove", text).startswith("/dougle:dougle-remove 사용자가 Dougle GUI의 정리 화면에서")
-    for args, code in ((("forget", sources, []), "invalid_action"), (("delete", [], []), "empty_selection"),
+    assert build_prompt("remove", text).startswith("/dougle:dougle-remove 사용자가 Dougle GUI의 정리하기 화면에서")
+    for args, code in ((("forget", sources, []), "invalid_action"), (("disconnect", sources, []), "invalid_action"), (("delete", [], []), "empty_selection"),
                        (("delete", sources * 51, []), "too_many_targets")):
         with pytest.raises(RunError) as err:
             build_removal(*args)

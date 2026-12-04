@@ -13,6 +13,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -30,7 +31,9 @@ from .runstore import FIELDS, RunStore
 KINDS = ("ask", "connect", "fetch", "publish", "remove")
 # Kinds whose finished run can be continued in its session; every kind can, a publish only as another preparation.
 FOLLOW_UP_KINDS = KINDS
-REMOVE_ACTIONS = ("disconnect", "delete")
+REMOVE_ACTIONS = ("delete",)
+# Events a Slack send leaves on its ask run: a confirmed post, or one whose outcome Slack left unknown.
+SEND_EVENTS = ("slack_send", "slack_send_uncertain")
 MAX_REMOVE_TARGETS = 100
 MAX_INPUT = 4000
 MAX_QUESTION = 2000
@@ -117,7 +120,6 @@ GUI_NOTE_NO_ASK = (
     "사용자의 결정이 필요하면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 선택지와 함께 보고한 뒤 멈추세요. "
     "사용자는 작업이 끝난 뒤 이어서 지시할 수 있습니다."
 )
-REMOVE_ACTION_LABEL = {"disconnect": "연결 해제(기록 보관)", "delete": "삭제(더글 기록에서 지우기)"}
 
 
 class RunError(Exception):
@@ -153,7 +155,7 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
     if len(sources) + len(packages) > MAX_REMOVE_TARGETS:
         raise RunError("too_many_targets")
     parts = [
-        f"사용자가 Dougle GUI의 정리 화면에서 아래 대상과 작업을 직접 고르고 확인했습니다. 작업: {REMOVE_ACTION_LABEL[action]}.",
+        "사용자가 Dougle GUI의 정리하기 화면에서 아래 대상을 직접 고르고 삭제를 확인했습니다. 작업: 삭제.",
     ]
     if sources:
         parts.append("연결한 소스(소스 기록 ID): " + "; ".join(f"{s['key']} ({s['title']})" for s in sources) + ".")
@@ -162,7 +164,7 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
             f"{p['id']} = {p['repository']} {p['branch'] or '-'} 브랜치 {p['package']} (프로젝트 {p['project']})"
             for p in packages) + ".")
     parts.append("이 목록 밖의 소스·패키지는 건드리지 마세요. 원본 자료와 원격 저장소는 바꾸지 마세요.")
-    label = "연결 해제" if action == "disconnect" else "삭제"
+    label = "삭제"
     names = [f"소스 {', '.join(s['key'] for s in sources)}"] if sources else []
     names += [f"패키지 {', '.join(p['project'] or p['id'] for p in packages)}"] if packages else []
     return " ".join(parts), f"{label}: {' · '.join(names)}"
@@ -233,6 +235,7 @@ class Run:
             "events": len(self.events),
             "pending_approvals": sum(a["status"] == "pending" for a in self.approvals.values()),
             "pending_questions": sum(q["status"] == "pending" for q in self.questions.values()),
+            "sends": [e for e in self.events if e.get("kind") in SEND_EVENTS],
         }
 
 
@@ -253,6 +256,39 @@ def _tool_summary(name: str, data: dict) -> str:
     return ""
 
 
+# A connector the run needs but the Claude CLI could not use: the run view asks to connect it with /mcp.
+SLACK_CONNECTOR = "claude.ai Slack"
+_SLACK_LINK = re.compile(r"https://[a-z0-9.-]+\.slack\.com/", re.I)
+_UNAVAILABLE = re.compile(r"no such tool available|needs authentication|not connected|authentication required", re.I)
+
+
+def _tool_prefix(server: str) -> str:
+    return "mcp__" + re.sub(r"[^A-Za-z0-9]", "_", server) + "__"
+
+
+def connectors_for_input(text: str, down: dict[str, str]) -> list[str]:
+    """Connectors the request itself points at (a Slack link) that are not connected."""
+    return [SLACK_CONNECTOR] if SLACK_CONNECTOR in down and _SLACK_LINK.search(text or "") else []
+
+
+def connectors_used(event: dict, down: dict[str, str]) -> list[str]:
+    """Connectors a tool call or tool error shows the run reached for while they were not usable."""
+    if event["kind"] == "tool":
+        name = str(event.get("name", ""))
+        return [server for server in down if name.startswith(_tool_prefix(server))]
+    text = str(event.get("text", ""))
+    if not _UNAVAILABLE.search(text):
+        return []
+    hits = [server for server in down if _tool_prefix(server) in text or server in text]
+    if not hits and "slack" in text.lower():
+        hits = [SLACK_CONNECTOR]
+    return hits
+
+
+def connector_needed(name: str, status: str) -> dict:
+    return {"kind": "connector_needed", "name": name, "status": status}
+
+
 def translate(line: str) -> list[dict]:
     """Convert one stream-json line from the Claude CLI into GUI events."""
     try:
@@ -265,6 +301,10 @@ def translate(line: str) -> list[dict]:
     events: list[dict] = []
     if kind == "system" and data.get("subtype") == "init":
         events.append({"kind": "session", "session": data.get("session_id")})
+        down = {str(s.get("name")): str(s.get("status")) for s in data.get("mcp_servers") or []
+                if isinstance(s, dict) and s.get("name") and s.get("status") not in ("connected", None)}
+        if down:
+            events.append({"kind": "connectors", "down": down})
     elif kind == "assistant":
         for part in (data.get("message") or {}).get("content") or []:
             if part.get("type") == "text" and part.get("text"):
@@ -541,8 +581,23 @@ class Runner:
 
     def _pump(self, run: Run) -> None:
         assert run.process and run.process.stdout
+        down: dict[str, str] = {}
+        noticed: set[str] = set()
+
+        def need(names: list[str]) -> None:
+            for name in names:
+                if name not in noticed:
+                    noticed.add(name)
+                    run.emit(connector_needed(name, down.get(name, "failed")))
+
         for line in run.process.stdout:
             for event in translate(line):
+                if event["kind"] == "connectors":
+                    down = event["down"]
+                    need(connectors_for_input(run.title, down))
+                    continue
+                if event["kind"] in ("tool", "tool_error"):
+                    need(connectors_used(event, down))
                 if event["kind"] == "session" and event.get("session"):
                     run.session = event["session"]
                 if event["kind"] == "result":
@@ -700,6 +755,14 @@ class Runner:
                 for approval in pending:
                     run.emit({"kind": "approval_done", "id": approval["id"], "decision": "allow", "reason": "auto"})
         return {"auto_approve": self.auto_approve}
+
+    def record(self, run_id: str, event: dict) -> None:
+        """Add an event to a run (finished ones included) and keep it in the run's record."""
+        run = self.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        run.emit(event)
+        self.store.save(run)
 
     def shutdown(self) -> None:
         for run in list(self.runs.values()):

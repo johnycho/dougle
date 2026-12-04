@@ -23,7 +23,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"포트 (기본 {DEFAULT_PORT}, 0 이면 빈 포트 자동 선택)")
     p.add_argument("--token", action="store_true", help="접속 토큰 요구 (같은 PC의 다른 프로그램 차단, 토큰은 저장해 재사용)")
     p.add_argument("--new-token", action="store_true", help="접속 토큰을 새로 만들어 이전 주소를 무효화 (--token 포함)")
-    p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록을 작업마다 파일 하나로 보관)")
+    p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록, Slack 보낼 곳 목록 slack-destinations.json)")
     p.add_argument("--store", type=Path, default=Path.home() / ".dougle", help="지식 저장소 위치")
     p.add_argument("--claude-bin", default="claude", help="Claude CLI 이름 또는 경로")
     p.add_argument("--bot-bin", default="dougle-bot", help="dougle-bot 이름 또는 경로")
@@ -59,7 +59,8 @@ def cli(argv: list[str] | None = None) -> int:
         except (OSError, TokenError) as exc:
             print(f"접속 토큰을 준비하지 못했습니다: {exc}", file=sys.stderr)
             return 1
-    app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval)
+    app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval,
+              home=args.home)
     try:
         httpd = serve(app, args.port)
     except OSError as exc:

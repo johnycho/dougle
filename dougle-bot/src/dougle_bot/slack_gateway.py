@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import uuid
 from decimal import Decimal
 from typing import Protocol
@@ -9,9 +10,13 @@ from .safety import BotError
 
 
 class SlackFailure(BotError):
-    def __init__(self, code="slack_failed", *, uncertain=False):
+    def __init__(self, code="slack_failed", *, uncertain=False, needed=None):
         super().__init__(code)
         self.uncertain = uncertain
+        # Only Slack's scope names (e.g. "im:write,chat:write") pass; anything else is dropped.
+        self.needed = (
+            needed if isinstance(needed, str) and re.fullmatch(r"[a-z.:_,]{1,120}", needed) else None
+        )
 
 
 class SlackGateway(Protocol):
@@ -91,7 +96,9 @@ class BoltSlackGateway:
                 "invalid_name",
             }
             raise SlackFailure(
-                code if code in known else "slack_failed", uncertain=code not in known
+                code if code in known else "slack_failed",
+                uncertain=code not in known,
+                needed=exc.response.get("needed") if code == "missing_scope" else None,
             ) from None
         except SlackFailure:
             raise

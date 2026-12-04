@@ -34,7 +34,7 @@
 
 [개발 안내](skills/development.md) · [저장소 구성](repository.md) · [설계 참고](design-reference.md) · [봇 실행 계약](../dougle-bot/SPEC.md)
 
-[검증 범위](skills/verification.md) · [사용 시나리오 1,066개](scenarios/README.md) · [회사 PC 체크리스트](dougle-bot/company-acceptance.md)
+[검증 범위](skills/verification.md) · [사용 시나리오 1,074개](scenarios/README.md) · [회사 PC 체크리스트](dougle-bot/company-acceptance.md)
 
 시나리오 목록, 가짜 서비스 테스트, 실제 모델 평가, 회사 연동 확인은 서로 다른 검증입니다. 결과와 한계는 각 기록에 남깁니다.
 

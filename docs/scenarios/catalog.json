@@ -17,22 +17,22 @@
     "note": "이전 별도 실행 기록입니다. 관련 테스트 링크는 전체 시나리오 실행·통과를 뜻하지 않습니다."
   },
   "summary": {
-    "total": 1066,
+    "total": 1074,
     "areas": 22,
     "by_priority": {
-      "P0": 562,
+      "P0": 570,
       "P1": 504
     },
     "by_layer": {
       "benchmark_design": 60,
       "fake_runtime": 198,
-      "host_evaluation": 670,
+      "host_evaluation": 678,
       "isolated_host_manual": 24,
       "local_fixture": 114
     },
     "by_support": {
       "acceptance_target": 121,
-      "current_contract": 789,
+      "current_contract": 797,
       "host_extractor_required": 12,
       "host_reader_required": 144
     },
@@ -137,7 +137,7 @@
       ],
       "default_layer": "host_evaluation",
       "support": "current_contract",
-      "count": 30
+      "count": 36
     },
     {
       "id": "FETCH",
@@ -147,7 +147,7 @@
       ],
       "default_layer": "host_evaluation",
       "support": "current_contract",
-      "count": 24
+      "count": 26
     },
     {
       "id": "SENSITIVE",
@@ -18088,6 +18088,170 @@
       "related_existing_tests": []
     },
     {
+      "id": "DG-PUBLISH-031",
+      "area": "PUBLISH",
+      "title": "연결 해제 근거만 있는 주장",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "공유한 적 없는 주장의 근거가 연결 해제 상태 source뿐입니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "현재 사실로 내보내지 않습니다.",
+        "준비 보고의 제외 목록에 이유와 함께 표시합니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-032",
+      "area": "PUBLISH",
+      "title": "공유 후 삭제한 지식",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "이미 팀 패키지에 공유한 source를 dougle-remove로 지웠습니다."
+      ],
+      "steps": [
+        "다음 publish를 실행합니다."
+      ],
+      "expected": [
+        "준비 보고에 패키지에서 지울 ID·이유·개수를 먼저 보여 줍니다.",
+        "해당 주장·source 파일을 패키지에서 지우고 removed.md 제거 목록에 ID·시각·중립 이유만 남깁니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-033",
+      "area": "PUBLISH",
+      "title": "다른 근거가 남은 주장",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "지운 source와 다른 연결 source가 함께 뒷받침하는 주장입니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "주장은 현재 사실로 유지하고 지운 source의 근거만 패키지에서 뺍니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-034",
+      "area": "PUBLISH",
+      "title": "범위 축소 누락",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "이번 공유 범위에서 일부 주장이 빠졌지만 제거 기록은 없습니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "누락만으로 패키지의 기존 주장을 지우지 않습니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-035",
+      "area": "PUBLISH",
+      "title": "팀원이 바꾼 주장 제거",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "내가 지운 주장을 동료가 마지막 공통 기준 이후 수정했습니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "동료의 수정본을 유지하고 제거하지 않았음을 보고합니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-PUBLISH-036",
+      "area": "PUBLISH",
+      "title": "다시 연결 후 공유",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "제거 목록에 오른 source를 다시 연결하고 원본을 재확인했습니다."
+      ],
+      "steps": [
+        "publish합니다."
+      ],
+      "expected": [
+        "주장을 현재 사실로 다시 추가하고 제거 목록에서 해당 ID를 뺍니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
       "id": "DG-FETCH-001",
       "area": "FETCH",
       "title": "첫 가져오기",
@@ -18723,6 +18887,61 @@
       ],
       "expected": [
         "가져온 시각을 원본 관측·성공 검증 시각으로 덮어쓰지 않습니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-FETCH-025",
+      "area": "FETCH",
+      "title": "제거 목록 반영",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "원격 removed.md가 이전에 가져온 주장과 source를 지목합니다."
+      ],
+      "steps": [
+        "fetch합니다."
+      ],
+      "expected": [
+        "가져오기로만 생긴 사본을 백업·진행 기록과 함께 지우고 지운 항목을 보고합니다.",
+        "이후 ask가 지운 지식을 근거로 쓰지 않습니다."
+      ],
+      "forbidden": [
+        "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",
+        "관측하지 않은 동작을 성공으로 기록하지 않습니다."
+      ],
+      "evidence_required": [
+        "실행 버전·fixture ID·실제 도구 호출 기록을 남깁니다.",
+        "기대 결과 각각에 대한 전후 상태 또는 응답을 확인합니다."
+      ],
+      "scenario_result": "NOT_RUN",
+      "related_existing_tests": []
+    },
+    {
+      "id": "DG-FETCH-026",
+      "area": "FETCH",
+      "title": "제거 목록과 내 근거·정정",
+      "priority": "P0",
+      "support": "current_contract",
+      "execution_layer": "host_evaluation",
+      "preconditions": [
+        "지목된 주장에 내가 직접 연결한 근거나 내 정정이 있습니다."
+      ],
+      "steps": [
+        "fetch합니다."
+      ],
+      "expected": [
+        "내 근거와 정정은 유지하고 지운 패키지의 근거만 뺍니다."
       ],
       "forbidden": [
         "합성 자료 외 회사 원본·키체인·실제 Slack에 접근하지 않습니다.",

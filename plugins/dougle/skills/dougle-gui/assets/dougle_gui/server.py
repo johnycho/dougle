@@ -13,16 +13,20 @@ from __future__ import annotations
 import hmac
 import json
 import re
+import secrets
 import subprocess
+import threading
+import time
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, account
+from . import __version__, account, bot
 from .account import AccountError
-from .bot import bot_status
+from .bot import BotError, bot_status
+from .destinations import Destinations
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
 from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal
@@ -61,6 +65,7 @@ class App:
         approvals: bool = True,
         plugin: Plugin | None = None,
         gui: GuiUpdates | None = None,
+        home=None,
     ):
         self.store = store
         self.runner = runner
@@ -72,6 +77,112 @@ class App:
         self.gui = gui or GuiUpdates(self.plugin)
         self.port = 0
         self._claude_version: tuple[str | None, str | None] | None = None
+        self.destinations = Destinations(home)
+        # One bot action at a time (a double-clicked start must not start twice), one send per run.
+        self.bot_lock = threading.Lock()
+        self.send_lock = threading.Lock()
+        self.sending: set[str] = set()
+        self.last_doctor: dict | None = None
+
+    # ---- Slack bot actions, each one `dougle-bot` subcommand -------------------
+    def bot_call(self, args: list[str], timeout: float, stdin: str | None = None) -> dict:
+        return bot.run(self.bot_bin, args, timeout=timeout, stdin=stdin)
+
+    def bot_action(self, name: str, data: dict) -> dict:
+        if not self.bot_lock.acquire(blocking=False):
+            raise BotError("bot_busy", 409)
+        try:
+            return self._bot_action(name, data)
+        finally:
+            self.bot_lock.release()
+
+    def _running(self) -> bool:
+        return bool(self.bot_call(["status"], bot.STATUS_TIMEOUT).get("running"))
+
+    def _stop(self) -> dict:
+        result = self.bot_call(["stop"], bot.TIMEOUTS["stop"])
+        if result.get("state") != "stopped":
+            raise BotError("bot_still_stopping", 409)
+        return result
+
+    def _bot_action(self, name: str, data: dict) -> dict:
+        if name == "start":
+            args = ["start"] + (["--allow-unverified-readers"] if data.get("allow_unverified") is True else [])
+            return {"result": self.bot_call(args, bot.TIMEOUTS["start"])}
+        if name == "stop":
+            return {"result": self._stop()}
+        if name == "doctor":
+            online = data.get("online") is True
+            checks = bot.doctor_checks(self.bot_call(["doctor"] + (["--online"] if online else []),
+                                                     bot.TIMEOUTS["doctor_online" if online else "doctor"]))
+            self.last_doctor = {"checks": checks, "online": online, "at": time.time()}
+            return self.last_doctor
+        if name == "setup":
+            return {"result": self.bot_call(bot.setup_args(data.get("approver"), data.get("channels"),
+                                                           data.get("claude")), bot.TIMEOUTS["setup"])}
+        if name in ("channel", "reply-mode"):
+            if name == "channel":
+                args = ["channel-add", bot.channel_id(data.get("channel"))]
+            else:
+                if data.get("mode") not in ("automatic", "review"):
+                    raise BotError("invalid_reply_mode")
+                args = ["reply-mode", data["mode"]]
+            stopped = False
+            if self._running():
+                # The bot reads its channels and reply mode when it starts; the person decides whether to stop it.
+                if data.get("stop_first") is not True:
+                    raise BotError("stop_before_channel_change" if name == "channel" else "stop_before_config_change",
+                                   409)
+                self._stop()
+                stopped = True
+            result = self.bot_call(args, bot.TIMEOUTS["channel-add" if name == "channel" else "reply-mode"])
+            return {"result": result, "stopped": stopped}
+        raise BotError("not_found", 404)
+
+    def send_to_slack(self, run_id: str, data: dict) -> dict:
+        """Send reviewed text from an ask run to a saved destination through `dougle-bot send`, once."""
+        run = self.runner.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        if run.kind != "ask" or run.status == "running" or not run.result:
+            raise BotError("send_not_available", 409)
+        destination = self.destinations.get(data.get("destination"))
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise BotError("empty_message")
+        resend = data.get("resend") is True
+        with self.send_lock:
+            if run_id in self.sending:
+                raise BotError("send_in_progress", 409)
+            earlier = [e for e in run.events if e.get("kind") in ("slack_send", "slack_send_uncertain")
+                       and (e.get("destination") or {}).get("id") == destination["id"]]
+            if earlier and not resend:
+                last = earlier[-1]
+                raise BotError("already_sent" if last["kind"] == "slack_send" else "delivery_uncertain", 409)
+            self.sending.add(run_id)
+        # The same click sent twice keeps one delivery ID, so the bot posts once; a resend is a new one.
+        delivery = f"gui-{run_id}-{destination['id']}" + (f"-{secrets.token_hex(4)}" if resend else "")
+        flag = "--channel" if destination["type"] == "channel" else "--user"
+        record = {"destination": {k: destination[k] for k in ("id", "name", "type", "target")},
+                  "sources": data.get("sources") is True, "resend": resend, "delivery_id": delivery}
+        try:
+            result = self.bot_call(["send", flag, destination["target"], "--delivery-id", delivery],
+                                   bot.TIMEOUTS["send"], stdin=text)
+        except BotError as exc:
+            if exc.code in ("delivery_uncertain", "bot_timeout"):
+                self.runner.record(run_id, {"kind": "slack_send_uncertain", **record, "error": exc.code})
+            raise
+        finally:
+            with self.send_lock:
+                self.sending.discard(run_id)
+        event = {"kind": "slack_send", **record,
+                 "channel": str(result.get("channel", ""))[:40], "ts": str(result.get("ts", ""))[:40],
+                 "parts": result.get("parts") if isinstance(result.get("parts"), int) else 1,
+                 "permalink": result.get("permalink") if isinstance(result.get("permalink"), str)
+                 and result["permalink"].startswith("https://") else None,
+                 "duplicate": result.get("duplicate") is True}
+        self.runner.record(run_id, event)
+        return event
 
     def claude(self) -> dict:
         """Path and `claude --version` of the CLI that runs skills; the version is read once per path."""
@@ -188,6 +299,8 @@ def make_handler(app: App):
                 self._error(HTTPStatus.NOT_FOUND if str(exc) == "not_found" else HTTPStatus.BAD_REQUEST, str(exc))
             except (RunError, RemoteError, AccountError, PluginError) as exc:
                 self._error(exc.status, exc.code)
+            except BotError as exc:
+                self._json(exc.status, {"error": exc.code, **exc.extra})
 
         def _get(self, path: str, query: dict):
             store = app.store
@@ -202,9 +315,11 @@ def make_handler(app: App):
                     "auto_approve": app.runner.auto_approve,
                 })
             if path == "/api/whoami":
-                return self._json(200, account.whoami() | {"claude": app.claude()})
+                return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
+            if path == "/api/slack/connect":
+                return self._json(200, account.slack_state)
             if path == "/api/plugin":
                 return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1")
                                   | app.gui.state())
@@ -232,7 +347,14 @@ def make_handler(app: App):
             if path == "/api/remote/packages":
                 return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300], app.store.bindings()))
             if path == "/api/bot":
-                return self._json(200, {"bot": bot_status(app.bot_bin), "schedules": store.schedules()})
+                return self._json(200, {"bot": bot_status(app.bot_bin), "schedules": store.schedules(),
+                                        "doctor": app.last_doctor})
+            if path == "/api/slack/connector":
+                return self._json(200, {"state": bot.slack_connector(app.runner.claude_path())})
+            if path == "/api/bot/secrets-guide":
+                return self._json(200, bot.secrets_guide(app.bot_bin))
+            if path == "/api/slack/destinations":
+                return self._json(200, app.destinations.list())
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)
                 return self._json(200, [r.summary() for r in runs])
@@ -329,12 +451,18 @@ def make_handler(app: App):
                     # The GUI only names the picked records; dougle-remove makes every change to the store.
                     sources, packages = app.store.removal_targets(_ids(data.get("sources", [])),
                                                                   _ids(data.get("packages", [])))
-                    text, title = build_removal(str(data.get("action", "")), sources, packages)
+                    text, title = build_removal(str(data.get("action", "delete")), sources, packages)
                     return self._json(201, app.runner.start("remove", text, title=title).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/cancel", url.path):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
                     return self._json(201, app.runner.confirm_publish(match.group(1)).summary())
+                if match := re.fullmatch(r"/api/bot/(start|stop|doctor|setup|channel|reply-mode)", url.path):
+                    return self._json(200, app.bot_action(match.group(1), data))
+                if url.path == "/api/slack/destinations":
+                    return self._json(200, app.destinations.change(str(data.get("action", "")), data))
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/slack-send", url.path):
+                    return self._json(200, app.send_to_slack(match.group(1), data))
                 if url.path == "/api/approvals/auto":
                     return self._json(200, app.runner.set_auto_approve(data.get("on") is True))
                 if url.path == "/api/gh/switch":
@@ -342,9 +470,12 @@ def make_handler(app: App):
                     if app.runner.active() is not None:
                         raise RunError("gh_switch_runs_active", 409)
                     account.switch_gh(str(data.get("login", "")))
-                    return self._json(200, account.whoami() | {"claude": app.claude()})
+                    return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
                 if url.path == "/api/aws/login":
                     return self._json(200, {"command": account.open_aws_login()})
+                if url.path == "/api/slack/connect":
+                    account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
+                    return self._json(200, account.slack_state)
                 if url.path == "/api/plugin/update":
                     if app.runner.active() is not None:
                         raise RunError("plugin_update_runs_active", 409)
@@ -364,6 +495,8 @@ def make_handler(app: App):
                 raise RunError("not_found", 404)
             except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)
+            except BotError as exc:
+                self._json(exc.status, {"error": exc.code, **exc.extra})
             except StoreError as exc:
                 self._error(HTTPStatus.BAD_REQUEST, str(exc))
             except (PluginError, GuiUpdateError) as exc:

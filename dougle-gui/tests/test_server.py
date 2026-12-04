@@ -130,14 +130,14 @@ def test_removal_preview_and_start(server):
     assert request(app, "GET", "/api/removal?sources=S999")[:2] == (400, {"error": "unknown_source"})
     assert request(app, "GET", "/api/removal?sources=..%2Fx")[1] == {"error": "invalid_selection"}
     status, run, _ = request(app, "POST", "/api/removal",
-                             body={"action": "disconnect", "sources": ["S001"], "packages": ["example"]})
-    assert status == 201 and run["kind"] == "remove" and run["title"] == "연결 해제: 소스 S001 · 패키지 receiving"
+                             body={"sources": ["S001"], "packages": ["example"]})
+    assert status == 201 and run["kind"] == "remove" and run["title"] == "삭제: 소스 S001 · 패키지 receiving"
     for _ in range(200):
         if request(app, "GET", f"/api/runs/{run['id']}")[1]["status"] != "running":
             break
         time.sleep(0.05)
     prompt = calls()[0][calls()[0].index("-p") + 1]
-    assert prompt.startswith("/dougle:dougle-remove ") and "연결 해제(기록 보관)" in prompt
+    assert prompt.startswith("/dougle:dougle-remove ") and "작업: 삭제." in prompt
     assert "S001 (S001 — Receiving service)" in prompt and "example = github.com/example/knowledge" in prompt
 
 
@@ -145,6 +145,8 @@ def test_removal_start_validation(server):
     app, calls = server
     assert request(app, "POST", "/api/removal", body={"action": "delete"})[1] == {"error": "empty_selection"}
     assert request(app, "POST", "/api/removal", body={"action": "wipe", "sources": ["S001"]})[1] == {
+        "error": "invalid_action"}
+    assert request(app, "POST", "/api/removal", body={"action": "disconnect", "sources": ["S001"]})[1] == {
         "error": "invalid_action"}
     assert request(app, "POST", "/api/removal", body={"action": "delete", "packages": ["nope"]})[1] == {
         "error": "unknown_package"}
