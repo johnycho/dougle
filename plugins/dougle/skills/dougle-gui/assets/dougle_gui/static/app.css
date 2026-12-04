@@ -224,7 +224,8 @@ input[type=text], textarea { width: 100%; font: inherit; color: var(--text); bac
 input[type=text]::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 input[type=text]:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 textarea { min-height: 84px; resize: vertical; }
-select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 9px 11px; max-width: 100%; }
+/* The arrow is drawn here, so it keeps the same gap from the edge as the text does on the left. */
+select { font: inherit; color: var(--text); background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238a8f98' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 9px 36px 9px 11px; max-width: 100%; appearance: none; -webkit-appearance: none; }
 select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 /* Slack: what was sent under an ask answer, the send panel, the bot panel's inline forms */
 .slack-send:empty { display: none; }
@@ -335,7 +336,11 @@ details summary:hover { color: var(--accent); }
 .pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
 .pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
 .pick.seg:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.pick.seg.disabled { opacity: .55; cursor: not-allowed; }
 .dest-add { margin-top: 12px; }
+.sources-row { display: inline-flex; gap: 6px; align-items: center; }
+/* Elements with their own display (chips, flex rows) still hide when marked hidden. */
+[hidden] { display: none !important; }
 .dest-list td { vertical-align: middle; }
 .plan .picks { max-height: 320px; }
 .plan h3 { margin: 16px 0 4px; }

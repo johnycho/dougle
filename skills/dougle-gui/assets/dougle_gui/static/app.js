@@ -55,6 +55,10 @@ const ERRORS = {
   too_many_targets: '한 번에 100개까지 정리할 수 있습니다. 나눠서 실행해 주세요.',
   unknown_source: '고른 소스를 찾지 못했습니다. 이미 지워졌을 수 있으니 화면을 새로고침해 주세요.',
   unknown_package: '고른 지식 패키지를 찾지 못했습니다. 이미 정리됐을 수 있으니 화면을 새로고침해 주세요.',
+  compose_failed: 'Slack 답변 정리에 실패했습니다. 작업 기록에서 원인을 볼 수 있습니다.',
+  invalid_thread_link: 'Slack 메시지 링크가 아닙니다. 스레드의 메시지에서 "링크 복사"로 얻은 주소를 넣어 주세요.',
+  thread_reply_failed: '스레드 답글을 달지 못했습니다. 작업 기록에서 원인을 볼 수 있습니다. Slack 연결이 끊겼다면 좌하단에서 다시 연결해 주세요.',
+  compose_not_available: '끝난 질문하기 답변만 Slack 답변으로 정리할 수 있습니다.',
   package_already_removed: '이미 정리한 지식 패키지입니다. 화면을 새로고침해 주세요.',
   preparation_stale: '게시 준비 뒤에 연결하기·가져오기·정리하기가 끝나 비교 결과가 달라졌을 수 있습니다. "다시 준비"로 새로 비교해 주세요.',
   body_too_large: '보낼 내용이 너무 깁니다. 줄여서 다시 시도해 주세요.',
@@ -327,7 +331,7 @@ const runningText = () => `${runningIcon()} ${esc(STATUS_LABEL.running)}`;
 const checkingText = () => `${runningIcon()} 확인 중…`;
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
-const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
+const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', thread: ' Slack 스레드 답글' };
 // The first run of a run's job; a server from before jobs had roots answers without one.
 const rootOf = r => r.root || r.id;
 // A run an automation started (server `source`, e.g. a Slack relay) rather than a person in this GUI.
@@ -434,6 +438,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   // A finished ask can be sent to Slack; what was sent (from the run record and its events) shows under the answer.
   const slack = box.querySelector('.slack-send');
   let runKind = '';
+  let runPhase = '';
   const sends = [];
   const seenSends = new Set();
   const addSend = e => {
@@ -442,7 +447,8 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   };
   const drawSlack = () => {
     const last = turns[turns.length - 1];
-    if (runKind !== 'ask' || timing.status !== 'done' || !last || !last.text) { slack.innerHTML = ''; return; }
+    // The Slack message written from an answer is sent from the answer itself, not from its own step.
+    if (runKind !== 'ask' || runPhase === 'compose' || runPhase === 'thread' || timing.status !== 'done' || !last || !last.text) { slack.innerHTML = ''; return; }
     if (slack.querySelector('.slack-panel')) return;
     slackBar(slack, runId, sends, last.text, refreshSends);
   };
@@ -505,6 +511,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   api(`/api/runs/${runId}`).then(run => {
     box.dataset.phase = run.phase;
     runKind = run.kind;
+    runPhase = run.phase;
     (run.sends || []).forEach(addSend);
     // A publish confirmation repeats the first step's input, so it shows only its step name; a follow-up question or
     // instruction shows itself.
@@ -1491,7 +1498,6 @@ function drawBotSetup(panel, head, note) {
 }
 
 // ---- saved Slack destinations for ask results (stored in the GUI home) ------
-function destLabel(d) { return `${d.name} (${d.type === 'user' ? (d.self ? '내 DM' : 'DM') : '채널'} ${d.target})`; }
 // Three kinds to pick from instead of raw ID rules: my own DM, someone else's DM, or a channel.
 const DEST_KINDS = {
   me: { label: '내 DM', type: 'user', self: true, target: '내 Slack 멤버 ID (U로 시작)', name: '' },
@@ -1499,6 +1505,17 @@ const DEST_KINDS = {
   channel: { label: '채널', type: 'channel', self: false, target: '채널 링크 또는 채널 ID (C로 시작)', name: '이름 (예: #입고문의)' },
 };
 const destKind = d => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
+// One input line of a kind; other people's DMs and channels can have several lines, added with "+ 더 추가".
+const destRow = (k, v) => `<div class="row dest-row" style="margin:8px 0 0;flex-wrap:wrap"><span class="chip">${v.label}</span>
+  ${v.name ? `<input type="text" data-name placeholder="${esc(v.name)}" maxlength="40" autocomplete="off" style="flex:1 1 160px;min-width:0">` : ''}
+  <input type="text" data-target placeholder="${esc(v.target)}" autocomplete="off" style="flex:2 1 240px;min-width:0"><span class="chip warn" data-taken hidden>이미 등록됨</span></div>`;
+// The ID a typed target is saved under: a channel link becomes its channel ID, as the server does.
+const destId = (type, value) => {
+  const v = value.trim();
+  if (type !== 'channel') return v;
+  const link = v.match(/\/archives\/([CG][A-Z0-9]+)/);
+  return link ? link[1] : v.replace(/^#/, '');
+};
 function drawDestinations(state, note = '') {
   const panel = document.getElementById('dest-panel');
   if (!panel) return;
@@ -1514,12 +1531,15 @@ function drawDestinations(state, note = '') {
     <form id="dest-add" class="dest-add">
       <div class="row" style="margin:0;gap:6px;flex-wrap:wrap" aria-label="추가할 보낼 곳 종류">
         <span class="hint" style="margin-right:4px">${list.length ? '추가하기 (여러 개 고를 수 있음)' : '보낼 곳을 추가해 주세요 (여러 개 고를 수 있음)'}</span>
-        ${Object.entries(DEST_KINDS).map(([k, v]) => `<label class="pick seg"><input type="checkbox" name="kind" value="${k}"${k === first ? ' checked' : ''}> ${v.label}</label>`).join('')}
+        ${Object.entries(DEST_KINDS).map(([k, v]) => {
+          // My own DM is one destination; once saved it cannot be added again.
+          const taken = k === 'me' && hasMe;
+          return `<label class="pick seg${taken ? ' disabled' : ''}"${taken ? ' title="이미 등록돼 있습니다."' : ''}><input type="checkbox" name="kind" value="${k}"${k === first ? ' checked' : ''}${taken ? ' disabled' : ''}> ${v.label}${taken ? ' <span class="hint">등록됨</span>' : ''}</label>`;
+        }).join('')}
       </div>
       ${Object.entries(DEST_KINDS).map(([k, v]) => `<div class="dest-kind" data-kind="${k}" hidden>
-        <div class="row" style="margin:8px 0 0;flex-wrap:wrap"><span class="chip">${v.label}</span>
-          ${v.name ? `<input type="text" name="name-${k}" placeholder="${esc(v.name)}" maxlength="40" autocomplete="off" style="flex:1 1 160px;min-width:0">` : ''}
-          <input type="text" name="target-${k}" placeholder="${esc(v.target)}" autocomplete="off" style="flex:2 1 240px;min-width:0"></div>
+        <div class="dest-rows">${destRow(k, v)}</div>
+        ${v.self ? '' : `<button type="button" class="mini" data-more="${k}" style="margin-top:6px">+ ${v.type === 'channel' ? '채널' : '사람'} 더 추가</button>`}
         <p class="hint" style="margin:4px 0 0">${v.type === 'channel' ? '채널에서 /invite @dougle 로 봇을 먼저 초대해야 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>`).join('')}
       <div class="row" style="justify-content:flex-end;margin:10px 0 0"><button class="primary">추가</button></div>
     </form>
@@ -1544,23 +1564,50 @@ function drawDestinations(state, note = '') {
   const form = panel.querySelector('#dest-add');
   const checked = () => [...form.querySelectorAll('input[name=kind]:checked')].map(i => i.value);
   // Each picked kind opens its own row, so several destinations go in with one 추가.
+  // A line naming a DM or channel already in the list (or twice in the form) is marked and blocks 추가.
   const syncKinds = () => {
     const on = checked();
     form.querySelectorAll('.dest-kind').forEach(row => { row.hidden = !on.includes(row.dataset.kind); });
-    form.querySelector('button.primary').disabled = !on.length;
+    const seen = new Set(list.map(d => `${d.type}:${d.target}`));
+    let taken = 0;
+    form.querySelectorAll('.dest-kind').forEach(block => {
+      const type = DEST_KINDS[block.dataset.kind].type;
+      block.querySelectorAll('.dest-row').forEach(row => {
+        const id = destId(type, row.querySelector('[data-target]').value);
+        const dup = !block.hidden && !!id && seen.has(`${type}:${id}`);
+        if (id && !block.hidden) seen.add(`${type}:${id}`);
+        row.querySelector('[data-taken]').hidden = !dup;
+        taken += dup;
+      });
+    });
+    form.querySelector('button.primary').disabled = !on.length || taken > 0;
   };
+  form.addEventListener('input', syncKinds);
   form.querySelectorAll('input[name=kind]').forEach(box => box.addEventListener('change', syncKinds));
+  form.querySelectorAll('[data-more]').forEach(button => button.addEventListener('click', () => {
+    const k = button.dataset.more;
+    const rows = form.querySelector(`.dest-kind[data-kind="${k}"] .dest-rows`);
+    rows.insertAdjacentHTML('beforeend', destRow(k, DEST_KINDS[k]));
+    rows.lastElementChild.querySelector('input').focus();
+  }));
   syncKinds();
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    const entries = checked().map(k => {
+    const entries = [];
+    const empty = [];
+    for (const k of checked()) {
       const v = DEST_KINDS[k];
-      const target = form[`target-${k}`].value.trim();
-      const typed = v.name ? form[`name-${k}`].value.trim() : '내 DM';
-      return { k, target, body: { action: 'add', type: v.type, self: v.self, target,
-        name: typed || (v.type === 'channel' ? `채널 ${target.split('/').pop()}` : `DM ${target}`) } };
-    });
-    const empty = entries.filter(e => !e.target).map(e => DEST_KINDS[e.k].label);
+      const rows = [...form.querySelectorAll(`.dest-kind[data-kind="${k}"] .dest-row`)];
+      // Blank extra lines are skipped; a kind with no ID at all is reported.
+      const filled = rows.filter(row => row.querySelector('[data-target]').value.trim());
+      if (!filled.length) { empty.push(v.label); continue; }
+      for (const row of filled) {
+        const target = row.querySelector('[data-target]').value.trim();
+        const typed = v.name ? row.querySelector('[data-name]').value.trim() : '내 DM';
+        entries.push({ k, target, body: { action: 'add', type: v.type, self: v.self, target,
+          name: typed || (v.type === 'channel' ? `채널 ${target.split('/').pop()}` : `DM ${target}`) } });
+      }
+    }
     if (empty.length) return drawDestinations(state, errorBox(new Error(`${empty.join(', ')}의 ID를 넣어 주세요.`)));
     // Added one by one; a failure stops there, and what went in before it stays in the list.
     let latest = state;
@@ -1605,7 +1652,7 @@ function sendLine(e) {
   if (e.kind === 'slack_send_uncertain') {
     return `<div class="notice warn">⚠️ 전송 여부 확인 필요: ${esc(d.name || '')} · ${esc(at)}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "다시 보내기"를 선택해 보낼 수 있습니다.</div>`;
   }
-  return `<div class="sent-line">📤 보냄: <strong>${esc(d.name || '')}</strong> <span class="hint">${d.type === 'user' ? 'DM' : '채널'} · ${esc(at)}${e.parts > 1 ? ` · ${e.parts}개로 나눠 보냄` : ''}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}</span>${e.permalink ? ` <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">Slack 에서 보기</a>` : ''}</div>`;
+  return `<div class="sent-line">📤 보냄: <strong>${esc(d.name || '')}</strong> <span class="hint">${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${esc(at)}${e.parts > 1 ? ` · ${e.parts}개로 나눠 보냄` : ''}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}</span>${e.permalink ? ` <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">Slack 에서 보기</a>` : ''}</div>`;
 }
 // Under a finished ask: what was sent where, and the button that opens the send panel.
 function slackBar(container, runId, sends, answerText, refresh) {
@@ -1615,90 +1662,168 @@ function slackBar(container, runId, sends, answerText, refresh) {
     openSendPanel(container.querySelector('.slack-compose'), runId, sends, answerText, refresh);
   });
 }
+// The message is written for the person who asked, the way the channel relay's DM is: Dougle rewrites the answer in
+// the same conversation (plain-language rules, no internal sources, the original link first, the signature last).
+// The answer as it is stays available. Several destinations can be picked; each gets its own send and record.
+async function composeSlack(runId) {
+  let run = await api(`/api/runs/${runId}/slack-compose`, { body: {} });
+  while (run.status === 'running') {
+    await new Promise(r => setTimeout(r, 1500));
+    run = await api(`/api/runs/${run.id}`);
+  }
+  if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
+  return run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim();
+}
+// A thread reply goes through the person's Slack connector, which takes standard Markdown, and sits under the
+// question already, so the original link on the first line is left out.
+const SLACK_LINK_LINE = /^<?https:\/\/[a-z0-9-]+\.slack\.com\/archives\/\S+>?$/;
+function threadText(text) {
+  const lines = text.trim().split('\n');
+  if (lines.length > 1 && SLACK_LINK_LINE.test(lines[0].trim())) lines.shift();
+  return lines.join('\n').trim()
+    .replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s).,!?:;])/gm, '$1**$2**')
+    .replace(/^(\s*)• /gm, '$1- ');
+}
+async function waitRun(id) {
+  let run = await api(`/api/runs/${id}`);
+  while (run.status === 'running') { await new Promise(r => setTimeout(r, 1500)); run = await api(`/api/runs/${id}`); }
+  return run;
+}
 async function openSendPanel(box, runId, sends, answerText, onClose) {
   let state;
   try { state = await api('/api/slack/destinations'); } catch (e) { box.innerHTML = errorBox(e); onClose(); return; }
   const list = state.destinations || [];
-  if (!list.length) {
-    box.innerHTML = '<div class="notice warn">보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a> 맨 아래 "Slack으로 보낼 곳"에서 DM 이나 채널을 먼저 추가해 주세요.</div>';
-    onClose();
-    return;
-  }
   box.innerHTML = `<div class="panel confirm slack-panel">
-    <label style="margin-top:0">보낼 곳</label>
-    <select name="dest">${list.map(d => `<option value="${esc(d.id)}"${d.id === state.default ? ' selected' : ''}>${esc(destLabel(d))}</option>`).join('')}</select>
-    <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" name="sources"> 출처 목록 포함</label>
-    <p class="hint" data-sources-hint></p>
-    <label>보낼 내용 (여기 보이는 그대로 게시합니다. 고쳐도 됩니다)</label>
+    <label style="margin-top:0">보낼 곳 (여러 곳 고를 수 있음)</label>
+    ${list.length ? `<div class="row" style="margin:0;gap:6px;flex-wrap:wrap">${list.map(d => `<label class="pick seg"><input type="checkbox" name="dest" value="${esc(d.id)}"${d.id === state.default ? ' checked' : ''}> ${esc(d.name)}${d.name === destKind(d) ? '' : ` <span class="hint">${destKind(d)}</span>`}</label>`).join('')}</div>`
+      : '<p class="hint" style="margin-top:0">저장한 보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a> 맨 아래에서 추가하거나, 아래에 스레드 링크를 넣어 주세요.</p>'}
+    <label class="pick" style="margin-top:12px"><input type="checkbox" name="use-thread"> 스레드에 답글 달기</label>
+    <div data-thread-box hidden>
+      <input type="text" name="thread" placeholder="Slack 메시지 링크 (예: https://….slack.com/archives/C…/p…)" autocomplete="off" style="margin-top:6px;width:100%">
+      <p class="hint" style="margin-top:4px">그 스레드에 내 Slack 연결로 내 계정 답글을 답니다. 맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다. 끝에 Slack 이 "다음을 사용하여 보냄 Claude" 를 붙입니다.</p>
+    </div>
+    <label>보낼 내용</label>
+    <div class="row" style="margin:0;gap:6px;flex-wrap:wrap" role="radiogroup">
+      <label class="pick seg"><input type="radio" name="mode" value="compose" checked> 질문자용 답변으로 정리</label>
+      <label class="pick seg"><input type="radio" name="mode" value="raw"> 답변 그대로</label>
+      <label class="hint sources-row" data-sources-row hidden><input type="checkbox" name="sources"> 출처 목록 포함</label>
+    </div>
+    <p class="hint" data-mode-hint></p>
     <textarea name="text" rows="12"></textarea>
     <p class="hint" data-count></p>
     <div data-dup></div>
     <div data-warn></div>
-    <div class="row" style="justify-content:flex-end"><button type="button" data-cancel>취소</button><button type="button" class="primary" data-send>보내기</button></div>
+    <div class="row" style="justify-content:flex-end"><span class="hint" data-target-hint style="margin-right:auto"></span><button type="button" data-cancel>취소</button><button type="button" class="primary" data-send>보내기</button></div>
     <div data-result></div></div>`;
   const panel = box.firstElementChild;
   const q = sel => panel.querySelector(sel);
   const text = q('[name=text]');
   const sourcesBox = q('[name=sources]');
+  const picked = () => [...panel.querySelectorAll('input[name=dest]:checked')].map(i => list.find(d => d.id === i.value));
+  const threadLink = () => (q('[name=use-thread]').checked ? q('[name=thread]').value.trim() : '');
+  const mode = () => q('input[name=mode]:checked').value;
   let generated = '';
-  const dest = () => list.find(d => d.id === q('[name=dest]').value);
-  const regenerate = force => {
-    if (!force && text.value !== generated && !confirm('편집한 내용을 버리고 다시 만들까요?')) return false;
-    generated = slackText(answerText, sourcesBox.checked);
-    text.value = generated;
-    count();
-    return true;
-  };
+  let composed = null;
+  let busy = false;
   const count = () => {
     const n = text.value.length;
     q('[data-count]').textContent = `${n.toLocaleString('ko-KR')}자${n > 3500 ? ` · Slack 메시지 하나에 약 3,500자씩 나눠 첫 메시지의 스레드에 이어 보냅니다(최대 8개)` : ''}`;
   };
-  const sync = () => {
-    const d = dest();
-    sourcesBox.checked = d.type === 'user';
-    q('[data-sources-hint]').textContent = d.type === 'user'
-      ? 'DM 은 확인용이라 출처를 포함하는 것이 기본입니다. 근거 파일·문서 위치를 함께 볼 수 있습니다.'
-      : '채널 게시는 더글 봇 답변처럼 출처 목록과 인용 번호를 빼는 것이 기본입니다. 내부 파일 경로·문서 위치가 여러 사람에게 보이지 않게 하기 위해서입니다.';
-    const earlier = sends.filter(e => (e.destination || {}).id === d.id);
-    q('[data-dup]').innerHTML = earlier.length ? `<div class="notice warn">이미 이 대상에 보낸 기록이 있습니다(${earlier.length}건). 다시 보내면 Slack 에 한 번 더 게시됩니다.
-      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="resend"> 그래도 다시 보내기</label></div>` : '';
-    q('[data-warn]').innerHTML = d.type === 'user' && d.self ? '' : `<div class="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 보내기 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.
-      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="ack"> 내용을 확인했고, ${d.type === 'channel' ? '이 채널에' : '이 사용자에게'} 보내도 되는 내용입니다</label></div>`;
-    panel.querySelectorAll('[name=resend], [name=ack]').forEach(c => c.addEventListener('change', ready));
-    ready();
-  };
   const ready = () => {
     const ack = q('[name=ack]');
     const resend = q('[name=resend]');
-    q('[data-send]').disabled = !text.value.trim() || (ack && !ack.checked) || (resend && !resend.checked);
+    const target = picked().length || threadLink();
+    q('[data-send]').disabled = busy || !target || !text.value.trim() || (ack && !ack.checked) || (resend && !resend.checked);
+    q('[data-send]').title = target ? '' : '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.';
+    q('[data-target-hint]').textContent = target ? '' : '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.';
   };
-  q('[name=dest]').addEventListener('change', () => { const before = sourcesBox.checked; sync(); if (sourcesBox.checked !== before && !regenerate(false)) sourcesBox.checked = before; });
-  sourcesBox.addEventListener('change', () => { if (!regenerate(false)) sourcesBox.checked = !sourcesBox.checked; });
+  const fill = value => { generated = value; text.value = value; count(); ready(); };
+  // Switching what to send replaces the text; edits are asked about first.
+  const regenerate = async force => {
+    if (!force && text.value !== generated && !confirm('편집한 내용을 버리고 다시 만들까요?')) return false;
+    const raw = mode() === 'raw';
+    q('[data-sources-row]').hidden = !raw;
+    q('[data-mode-hint]').textContent = raw
+      ? '질문하기 답변을 Slack 표기로 바꿔 그대로 보냅니다. 채널에는 출처 목록을 빼는 것이 기본입니다.'
+      : '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다(존댓말, 내부 근거 제외, 원문 링크가 있으면 첫 줄, 마지막 줄 ✦ dougle). 채널 문의 DM 답변과 같은 방식입니다.';
+    if (raw) { fill(slackText(answerText, sourcesBox.checked)); return true; }
+    if (composed !== null) { fill(composed); return true; }
+    busy = true;
+    text.value = '';
+    text.placeholder = '정리하는 중입니다…';
+    q('[data-count]').innerHTML = `${runningIcon()} Dougle이 질문자용 답변으로 정리하는 중입니다.`;
+    ready();
+    try { composed = await composeSlack(runId); busy = false; fill(composed); }
+    catch (e) { busy = false; text.placeholder = ''; q('[data-count]').innerHTML = errorBox(e) + '<p class="hint">"답변 그대로"를 골라 보낼 수 있습니다.</p>'; ready(); }
+    return true;
+  };
+  const sync = () => {
+    const ds = picked();
+    const sentTo = ds.filter(d => sends.some(e => (e.destination || {}).id === d.id));
+    q('[data-dup]').innerHTML = sentTo.length ? `<div class="notice warn">이미 보낸 기록이 있는 곳이 있습니다: ${sentTo.map(d => esc(d.name)).join(', ')}. 다시 보내면 Slack 에 한 번 더 게시됩니다.
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="resend"> 그래도 다시 보내기</label></div>` : '';
+    const others = ds.filter(d => !(d.type === 'user' && d.self));
+    if (threadLink()) others.push({ name: '스레드' });
+    q('[data-warn]').innerHTML = others.length ? `<div class="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 보내기 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="ack"> 내용을 확인했고, ${others.map(d => esc(d.name)).join(', ')}에 보내도 되는 내용입니다</label></div>` : '';
+    panel.querySelectorAll('[name=resend], [name=ack]').forEach(c => c.addEventListener('change', ready));
+    ready();
+  };
+  panel.querySelectorAll('input[name=dest]').forEach(c => c.addEventListener('change', sync));
+  q('[name=thread]').addEventListener('input', sync);
+  q('[name=use-thread]').addEventListener('change', () => {
+    q('[data-thread-box]').hidden = !q('[name=use-thread]').checked;
+    if (q('[name=use-thread]').checked) q('[name=thread]').focus();
+    sync();
+  });
+  panel.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', async () => {
+    if (!(await regenerate(false))) panel.querySelector(`input[name=mode][value=${r.value === 'raw' ? 'compose' : 'raw'}]`).checked = true;
+  }));
+  sourcesBox.addEventListener('change', async () => { if (!(await regenerate(false))) sourcesBox.checked = !sourcesBox.checked; });
   text.addEventListener('input', () => { count(); ready(); });
   q('[data-cancel]').addEventListener('click', () => { box.innerHTML = ''; onClose(); });
   q('[data-send]').addEventListener('click', async () => {
     const button = q('[data-send]');
-    button.disabled = true;
-    button.innerHTML = `${runningIcon()} 보내는 중…`;
-    const d = dest();
+    busy = true;
+    ready();
     const resend = q('[name=resend]');
-    try {
-      const sent = await api(`/api/runs/${runId}/slack-send`, { body: { destination: d.id, text: text.value, sources: sourcesBox.checked, resend: !!(resend && resend.checked) } });
-      box.innerHTML = '';
-      onClose(sent);
-    } catch (e) {
-      const code = e.message || String(e);
-      button.textContent = '보내기';
-      ready();
-      q('[data-result]').innerHTML = errorBox(e) + (e.needed ? `<p class="hint">필요한 권한: <code>${esc(e.needed)}</code></p>` : '')
-        + (code === 'delivery_uncertain' || code === 'bot_timeout' ? '<p class="hint">이 시도는 작업 기록에 "전송 여부 확인 필요"로 남습니다. 취소를 누르면 기록이 보입니다.</p>' : '');
+    const results = [];
+    // One send per destination, in order; a failure is shown for that destination and the rest still go.
+    for (const d of picked()) {
+      button.innerHTML = `${runningIcon()} ${esc(d.name)}에 보내는 중…`;
+      try {
+        await api(`/api/runs/${runId}/slack-send`, { body: { destination: d.id, text: text.value, sources: mode() === 'raw' && sourcesBox.checked, resend: !!(resend && resend.checked) } });
+        results.push({ d, ok: true });
+      } catch (e) { results.push({ d, ok: false, e }); }
     }
+    if (threadLink()) {
+      const d = { name: '스레드 답글' };
+      button.innerHTML = `${runningIcon()} 스레드에 답글 다는 중…`;
+      try {
+        const reply = await api(`/api/runs/${runId}/slack-thread`, { body: { link: threadLink(), text: threadText(text.value), resend: !!(resend && resend.checked) } });
+        const done = await waitRun(reply.id);
+        results.push(done.status === 'done' ? { d, ok: true } : { d, ok: false, e: new Error('thread_reply_failed') });
+      } catch (e) { results.push({ d, ok: false, e }); }
+    }
+    busy = false;
+    button.textContent = '보내기';
+    const failed = results.filter(r => !r.ok);
+    if (!failed.length) { box.innerHTML = ''; onClose(true); return; }
+    ready();
+    q('[data-result]').innerHTML = failed.map(({ d, e }) => {
+      const code = e.message || String(e);
+      return `<p><strong>${esc(d.name)}</strong></p>${errorBox(e)}${e.needed ? `<p class="hint">필요한 권한: <code>${esc(e.needed)}</code></p>` : ''}${code === 'delivery_uncertain' || code === 'bot_timeout' ? '<p class="hint">이 시도는 작업 기록에 "전송 여부 확인 필요"로 남습니다.</p>' : ''}`;
+    }).join('') + (results.some(r => r.ok) ? `<p class="hint">보낸 곳: ${results.filter(r => r.ok).map(r => esc(r.d.name)).join(', ')}. 취소를 누르면 보낸 기록이 보입니다.</p>` : '');
   });
   sync();
   regenerate(true);
 }
 
 const runsSignature = runs => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}:${r.pending_questions || 0}`).join(',');
+
+// The run list's kind filter and page; kept while the page redraws on new runs, reset when the GUI reloads.
+const RUNS_PAGE_SIZE = 20;
+const runsView = { kind: 'all', page: 0 };
 
 async function pageRuns() {
   if (!document.getElementById('runs-page')) setView('<h1>작업 기록</h1><p class="sub">불러오는 중입니다…</p>');
@@ -1719,15 +1844,31 @@ async function pageRuns() {
     return denied ? `<span class="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">실행 못 한 도구 ${denied}</span>` : '';
   });
   const noted = notes.some(Boolean);
+  // Filter by the job's kind, then show one page of it; a page past the end (after a filter change) goes to the last.
+  const kinds = Object.keys(KIND_LABEL).filter(k => roots.some(r => r.kind === k));
+  if (runsView.kind !== 'all' && !kinds.includes(runsView.kind)) runsView.kind = 'all';
+  const shown = roots.map((r, i) => [r, i]).filter(([r]) => runsView.kind === 'all' || r.kind === runsView.kind);
+  const pages = Math.max(1, Math.ceil(shown.length / RUNS_PAGE_SIZE));
+  runsView.page = Math.min(runsView.page, pages - 1);
+  const pageRows = shown.slice(runsView.page * RUNS_PAGE_SIZE, (runsView.page + 1) * RUNS_PAGE_SIZE);
+  const filter = roots.length ? `<div class="row runs-filter" style="margin:0 0 12px;gap:6px;flex-wrap:wrap" role="radiogroup" aria-label="종류">
+      ${[['all', '전체', roots.length], ...kinds.map(k => [k, KIND_LABEL[k], roots.filter(r => r.kind === k).length])].map(([k, label, n]) =>
+        `<label class="pick seg"><input type="radio" name="runs-kind" value="${k}"${runsView.kind === k ? ' checked' : ''}> ${esc(label)} <span class="hint">${n}</span></label>`).join('')}</div>` : '';
+  const pager = pages > 1 ? `<div class="row pager" style="justify-content:center;gap:6px;margin-top:12px">
+      <button type="button" class="mini" data-page="${runsView.page - 1}"${runsView.page === 0 ? ' disabled' : ''}>이전</button>
+      ${Array.from({ length: pages }, (_, n) => `<button type="button" class="mini${n === runsView.page ? ' primary' : ''}" data-page="${n}"${n === runsView.page ? ' aria-current="page"' : ''}>${n + 1}</button>`).join('')}
+      <button type="button" class="mini" data-page="${runsView.page + 1}"${runsView.page === pages - 1 ? ' disabled' : ''}>다음</button></div>` : '';
   setView(`<h1 id="runs-page">작업 기록</h1><p class="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p>
-    <div class="panel">${roots.length ? `<table class="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>${noted ? '<th>비고</th>' : ''}<th>상태</th></tr></thead><tbody>${roots.map((r, i) => {
+    <div class="panel">${filter}${roots.length ? `<table class="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>${noted ? '<th>비고</th>' : ''}<th>상태</th></tr></thead><tbody>${pageRows.map(([r, i]) => {
       const last = chainOf(r)[0];
       const kind = esc(KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
       const state = last.phase === 'prepare' && last.status === 'done'
         ? unpublishedChip()
         : esc(statusText(last.status)) + (last.pending_approvals ? waitingChip() : '') + (last.pending_questions ? askingChip() : '');
       return `<tr><td class="nowrap">${when(r.created)}</td><td class="nowrap">${kind}${sourceChip(r)}</td><td class="msg" title="${esc(r.title)}"><a href="#/run/${r.id}">${esc(r.title)}</a></td>${noted ? `<td>${notes[i] || '<span class="hint">-</span>'}</td>` : ''}<td class="nowrap">${state}</td></tr>`;
-    }).join('')}</tbody></table>` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
+    }).join('')}</tbody></table>${pager}` : '<p class="empty">아직 실행한 작업이 없습니다.</p>'}</div>`);
+  document.querySelectorAll('input[name=runs-kind]').forEach(r => r.addEventListener('change', () => { runsView.kind = r.value; runsView.page = 0; pageRuns(); }));
+  document.querySelectorAll('.pager [data-page]').forEach(b => b.addEventListener('click', () => { runsView.page = Number(b.dataset.page); pageRuns(); window.scrollTo(0, 0); }));
   onRuns(document.getElementById('runs-page'), list => { if (runsSignature(list) !== seen) pageRuns(); });
 }
 

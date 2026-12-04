@@ -329,3 +329,43 @@ def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_clau
     assert wait(runner.confirm_publish(redo.id)).phase == "confirm"
 
 
+
+
+def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_claude, tmp_path):
+    from dougle_gui.runs import SLACK_WRITE_TOOLS
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    ask = wait(runner.start("ask", "회송 조건"))
+    compose = wait(runner.compose_slack(ask.id))
+    argv = calls()[-1]
+    assert compose.kind == "ask" and compose.phase == "compose" and compose.parent == ask.id
+    assert argv[argv.index("--resume") + 1] == ask.session
+    prompt = argv[argv.index("-p") + 1]
+    assert "dougle:plain-language" in prompt and "*✦ dougle*" in prompt and "직접 보내지 말고" in prompt
+    blocked = argv[argv.index("--disallowedTools") + 1].split(",")
+    assert set(SLACK_WRITE_TOOLS) <= set(blocked)
+    # A finished message is reused, and a message step cannot itself be written again.
+    assert runner.compose_slack(ask.id).id == compose.id
+    with pytest.raises(RunError) as err:
+        runner.compose_slack(compose.id)
+    assert err.value.code == "compose_not_available"
+    publish = wait(runner.start("publish", "x"))
+    with pytest.raises(RunError):
+        runner.compose_slack(publish.id)
+
+
+def test_a_thread_reply_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_path):
+    from dougle_gui.runs import SLACK_THREAD_TOOL
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    ask = wait(runner.start("ask", "회송 조건"))
+    reply = wait(runner.reply_in_thread(ask.id, "CNQ3E4T9S", "1796370824.816579", "*확인* 결과입니다"))
+    argv = calls()[-1]
+    assert reply.phase == "thread" and argv[argv.index("--resume") + 1] == ask.session
+    prompt = argv[argv.index("-p") + 1]
+    assert "channel_id=CNQ3E4T9S" in prompt and "thread_ts=1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
+    assert "*확인* 결과입니다" in prompt
+    assert SLACK_THREAD_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
+    assert SLACK_THREAD_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
+    with pytest.raises(RunError):
+        runner.reply_in_thread(reply.id, "CNQ3E4T9S", "1796370824.816579", "x")

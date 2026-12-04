@@ -41,6 +41,22 @@ STATIC = {
     "/favicon.png": ("favicon.png", "image/png"),
 }
 SSE_IDLE_SECONDS = 15
+# A Slack message link: the channel, the message time and, for a reply, the thread it belongs to.
+_THREAD_LINK = re.compile(r"https://[a-z0-9-]+\.slack\.com/archives/([CG][A-Z0-9]{6,})/p(\d{10})(\d{6})(?:\?(\S*))?")
+THREAD_WAIT_SECONDS = 600
+
+
+def thread_target(link) -> tuple[str, str]:
+    """The channel and parent message of the thread a Slack link points into (a reply link names its thread)."""
+    match = _THREAD_LINK.fullmatch(str(link or "").strip())
+    if not match:
+        raise BotError("invalid_thread_link")
+    channel, seconds, micros, query = match.groups()
+    parent = (parse_qs(query or "").get("thread_ts") or [""])[0]
+    if parent and not re.fullmatch(r"\d{10}\.\d{6}", parent):
+        raise BotError("invalid_thread_link")
+    return channel, parent or f"{seconds}.{micros}"
+
 MAX_BODY = 64_000
 _KEY = r"([A-Za-z0-9._~-]{1,260})"
 
@@ -184,6 +200,38 @@ class App:
                  "duplicate": result.get("duplicate") is True}
         self.runner.record(run_id, event)
         return event
+
+    def reply_in_thread(self, run_id: str, data: dict) -> dict:
+        """Start a reply in a Slack thread for an ask run; the outcome is recorded on that run when the reply ends."""
+        run = self.runner.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        channel, thread_ts = thread_target(data.get("link"))
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise BotError("empty_message")
+        destination = {"id": f"thread-{channel}-{thread_ts}", "name": "스레드 답글", "type": "thread", "target": channel}
+        earlier = [e for e in run.events if e.get("kind") in ("slack_send", "slack_send_uncertain")
+                   and (e.get("destination") or {}).get("id") == destination["id"]]
+        if earlier and data.get("resend") is not True:
+            raise BotError("already_sent" if earlier[-1]["kind"] == "slack_send" else "delivery_uncertain", 409)
+        reply = self.runner.reply_in_thread(run_id, channel, thread_ts, text)
+        record = {"destination": destination, "thread_ts": thread_ts, "sources": False,
+                  "resend": bool(earlier), "delivery_id": f"thread-{reply.id}"}
+
+        def finish():
+            deadline = time.time() + THREAD_WAIT_SECONDS
+            while reply.status == "running" and time.time() < deadline:
+                time.sleep(1)
+            link = re.search(r"https://[a-z0-9-]+\.slack\.com/archives/\S+", reply.result or "")
+            if reply.status == "done" and link:
+                self.runner.record(run_id, {"kind": "slack_send", **record, "channel": channel, "parts": 1,
+                                            "permalink": link.group(0).rstrip(").,>"), "duplicate": False})
+            else:
+                self.runner.record(run_id, {"kind": "slack_send_uncertain", **record, "error": reply.status})
+
+        threading.Thread(target=finish, daemon=True).start()
+        return reply.summary()
 
     def claude(self) -> dict:
         """Path and `claude --version` of the CLI that runs skills; the version is read once per path."""
@@ -465,6 +513,10 @@ def make_handler(app: App):
                     return self._json(200, app.bot_action(match.group(1), data))
                 if url.path == "/api/slack/destinations":
                     return self._json(200, app.destinations.change(str(data.get("action", "")), data))
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/slack-compose", url.path):
+                    return self._json(201, app.runner.compose_slack(match.group(1)).summary())
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/slack-thread", url.path):
+                    return self._json(201, app.reply_in_thread(match.group(1), data))
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/slack-send", url.path):
                     return self._json(200, app.send_to_slack(match.group(1), data))
                 if url.path == "/api/approvals/auto":

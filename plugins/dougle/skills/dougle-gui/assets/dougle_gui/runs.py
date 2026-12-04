@@ -110,6 +110,27 @@ PUBLISH_PLAN_NOTE = (
     "원격과 비교한 결과(올리거나 바꿀 항목, 지울 항목, 지울 수 없어 남는 항목, 아직 가져오지 않은 원격 지식 수)를 "
     "공유 규칙의 비교 계획 형식(dougle-publish-plan/v1) JSON으로 다음 파일에 쓰세요: {path}"
 )
+# Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it. The run
+# only writes the text; posting stays with the send panel and the bot.
+SLACK_COMPOSE_TEXT = (
+    "이 대화의 마지막 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 다시 조사하지 말고 지금까지 확인한 "
+    "내용만 쓰세요. 쓰기 전에 dougle:plain-language 스킬을 호출해 그 규칙(질문자의 관심사부터, 구현 세부 대신 실제 영향, "
+    "필요한 조건·불확실성·다음 조치는 유지)을 따르세요. 조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
+    "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르고, 질문에 Slack 원문 링크가 있었으면 첫 줄에 "
+    "그 링크를 넣어 주세요. Slack 표기로 씁니다: 굵게는 *…*, 목록은 •, 링크는 주소를 그대로 씁니다. 마지막 줄은 정확히 "
+    "*✦ dougle* 한 줄입니다. Slack에 직접 보내지 말고 메시지 본문만 답하세요(앞뒤 설명이나 코드 블록 없이)."
+)
+SLACK_WRITE_TOOLS = tuple(f"mcp__claude_ai_Slack__{name}" for name in (
+    "slack_send_message", "slack_send_message_draft", "slack_schedule_message", "slack_create_canvas",
+    "slack_update_canvas", "slack_add_reaction", "slack_create_conversation"))
+# Replies in an existing thread go through the person's own Slack connector, since the bot only starts new posts.
+SLACK_THREAD_TOOL = "mcp__claude_ai_Slack__slack_send_message"
+SLACK_THREAD_TEXT = (
+    "Slack 스레드에 아래 메시지를 그대로 답글로 달아 주세요. 사용자가 Dougle GUI에서 내용과 대상을 확인했고, 이 요청이 이 "
+    "답글 한 건에 대한 승인입니다. {tool} 를 channel_id={channel}, thread_ts={thread_ts}, reply_broadcast=false, "
+    "unfurl_app_links=false 로 한 번만 호출하세요. 메시지는 한 글자도 바꾸지 마세요. 다른 채널·DM·스레드에는 보내지 마세요. "
+    "보낸 뒤에는 보낸 메시지의 링크만 답하세요.\n\n--- 메시지 시작 ---\n{text}\n--- 메시지 끝 ---"
+)
 PLAN_FORMAT = "dougle-publish-plan/v1"
 PLAN_GROUPS = ("add", "remove", "kept")
 MAX_PLAN_ITEMS = 2000
@@ -572,6 +593,32 @@ class Runner:
         plan["remote_new"] = remote_new if isinstance(remote_new, int) and remote_new >= 0 else 0
         return plan
 
+    def compose_slack(self, run_id: str) -> Run:
+        """The Slack message for a finished ask, written in the same session; an earlier finished one is reused."""
+        parent = self.runs.get(run_id)
+        if parent is None:
+            raise RunError("run_not_found", 404)
+        if parent.kind != "ask" or parent.phase == "compose" or parent.status != "done" or not parent.session:
+            raise RunError("compose_not_available", 409)
+        earlier = [run for run in self.runs.values() if run.parent == parent.id and run.phase == "compose"
+                   and run.status in ("running", "done")]
+        if earlier:
+            return max(earlier, key=lambda run: run.created)
+        return self._launch("ask", "Slack 답변 정리", "compose", SLACK_COMPOSE_TEXT, session=parent.session,
+                            blocked=SLACK_WRITE_TOOLS, parent=parent)
+
+    def reply_in_thread(self, run_id: str, channel: str, thread_ts: str, text: str) -> Run:
+        """Post reviewed text as a reply in an existing thread, through the person's Slack connector, in the session."""
+        parent = self.runs.get(run_id)
+        if parent is None:
+            raise RunError("run_not_found", 404)
+        if parent.kind != "ask" or parent.phase in ("compose", "thread") or parent.status != "done" or not parent.session:
+            raise RunError("send_not_available", 409)
+        prompt = SLACK_THREAD_TEXT.format(tool=SLACK_THREAD_TOOL, channel=channel, thread_ts=thread_ts, text=text)
+        others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_THREAD_TOOL)
+        return self._launch("ask", "Slack 스레드 답글", "thread", prompt, session=parent.session, blocked=others,
+                            parent=parent, allow=(SLACK_THREAD_TOOL,))
+
     def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:
         parent = self.runs.get(run_id)
         if parent is None:
@@ -614,13 +661,12 @@ class Runner:
         )
 
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
-                source: str | None = None, plan: bool = False) -> Run:
+                source: str | None = None, plan: bool = False, allow: tuple[str, ...] = ()) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
-            allow: tuple[str, ...] = ()
             if plan:
                 path = self.plan_path(run_id)
                 try:
@@ -630,7 +676,7 @@ class Runner:
                     raise RunError("plan_dir_unavailable", 503) from exc
                 prompt = f"{prompt}\n\n{PUBLISH_PLAN_NOTE.format(path=path)}"
                 # A rule path starting with // is absolute; only this run's plan file may be written there.
-                allow = (f"Write(/{path})",)
+                allow = (*allow, f"Write(/{path})")
             run = Run(
                 id=run_id,
                 kind=kind,

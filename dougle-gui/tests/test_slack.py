@@ -376,3 +376,38 @@ def test_send_record_survives_a_gui_restart(store_root, fake_claude, fake_bot, t
         httpd.server_close()
     again = Runner(claude_bin=str(claude), workdir=tmp_path, store=RunStore(tmp_path / "runs"))
     assert [s["kind"] for s in again.runs[run["id"]].summary()["sends"]] == ["slack_send"]
+
+
+def test_thread_links_name_the_thread_they_point_into():
+    from dougle_gui.bot import BotError
+    from dougle_gui.server import thread_target
+    assert thread_target("https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579") == ("CNQ3E4T9S", "1796370824.816579")
+    reply = "https://kurly.slack.com/archives/CNQ3E4T9S/p1796371055656869?thread_ts=1796370824.816579&cid=CNQ3E4T9S"
+    assert thread_target(reply) == ("CNQ3E4T9S", "1796370824.816579")
+    for bad in ("", "https://example.com/archives/C1/p1", "https://kurly.slack.com/archives/U123ABC/p1796370824816579",
+                "https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579?thread_ts=x"):
+        try:
+            thread_target(bad)
+        except BotError as exc:
+            assert exc.code == "invalid_thread_link"
+        else:
+            raise AssertionError(bad)
+
+
+def test_a_thread_reply_is_recorded_on_the_ask_when_it_ends(slack_app):
+    app, calls, _ = slack_app
+    run_id = finished_ask(app)
+    link = "https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579"
+    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": "not a link", "text": "x"})
+    assert status == 400 and data["error"] == "invalid_thread_link"
+    status, reply, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": link, "text": "답변"})
+    assert status == 201 and reply["phase"] == "thread" and reply["parent"] == run_id
+    deadline = time.time() + 10
+    while not request(app, "GET", f"/api/runs/{run_id}")[1]["sends"] and time.time() < deadline:
+        time.sleep(0.05)
+    sends = request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]
+    # The fake CLI answers without a message link, so the reply cannot be confirmed and is kept as uncertain.
+    assert [s["kind"] for s in sends] == ["slack_send_uncertain"]
+    assert sends[0]["destination"]["type"] == "thread" and sends[0]["thread_ts"] == "1796370824.816579"
+    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": link, "text": "답변"})
+    assert status == 409 and data["error"] == "delivery_uncertain"
