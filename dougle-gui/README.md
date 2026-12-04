@@ -279,4 +279,4 @@ uv run --with ruff ruff check . ../skills/dougle-gui/assets
 | `dougle_gui/plugin.py` | 설치된 플러그인 버전과 마켓플레이스 최신 버전 확인, 플러그인 업데이트 |
 | `dougle_gui/bot.py` | `dougle-bot` 명령 실행(상태, 시작, 중지, 점검, 채널 추가, 설정, 답변 방식, 토큰 안내, 보내기)과 응답·오류 정제 |
 | `dougle_gui/destinations.py` | Slack 보낼 곳 목록(`~/.dougle-gui/slack-destinations.json`) 검사와 저장 |
-| `dougle_gui/static/` | 화면 (HTML, CSS, JS, 외부 라이브러리 없음) |
+| `dougle_gui/static/` | 화면 (HTML, CSS, JS, 탭 아이콘 `favicon.png`, 외부 라이브러리 없음) |

@@ -18,6 +18,12 @@ def test_static_page_is_served_with_csp(server):
     assert status == 200 and b"dougle" in body
     assert "frame-ancestors 'none'" in response.getheader("Content-Security-Policy")
     assert request(app, "GET", "/app.js", token=None)[0] == 200
+    # The tab icon is served without the token, as the browser asks for it on its own.
+    conn = http.client.HTTPConnection("127.0.0.1", app.port, timeout=5)
+    conn.request("GET", "/favicon.png", headers={"Host": f"127.0.0.1:{app.port}"})
+    icon = conn.getresponse()
+    assert icon.status == 200 and icon.getheader("Content-Type") == "image/png" and icon.read()[:8] == b"\x89PNG\r\n\x1a\n"
+    conn.close()
 
 
 def test_api_requires_token(server):

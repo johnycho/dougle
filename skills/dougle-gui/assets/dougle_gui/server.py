@@ -38,6 +38,7 @@ STATIC = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+    "/favicon.png": ("favicon.png", "image/png"),
 }
 SSE_IDLE_SECONDS = 15
 MAX_BODY = 64_000
