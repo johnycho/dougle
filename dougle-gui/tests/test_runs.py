@@ -4,10 +4,13 @@ import pytest
 
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
+    GUI_NOTE_NO_ASK,
     PUBLISH_PREPARE_BLOCKED,
+    PUBLISH_PREPARE_NOTE,
     RunError,
     Runner,
     build_prompt,
+    build_removal,
     translate,
 )
 
@@ -65,7 +68,9 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     argv = calls()[0]
     assert argv[argv.index("-p") + 1] == "/dougle:dougle-ask 회송 흐름"
     assert argv[argv.index("--allowedTools") + 1] == ",".join(DEFAULT_ALLOWED_TOOLS)
-    assert "--disallowedTools" not in argv and "--resume" not in argv
+    # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
+    assert argv[argv.index("--disallowedTools") + 1] == "AskUserQuestion" and "--resume" not in argv
+    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 
@@ -135,7 +140,7 @@ def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, 
     # Both steps are one job in the run list.
     assert prepare.summary()["root"] == prepare.id and confirm.summary()["root"] == prepare.id
     argv = calls()[1]
-    assert "--disallowedTools" not in argv
+    assert argv[argv.index("--disallowedTools") + 1] == "AskUserQuestion"
     assert argv[argv.index("--resume") + 1] == prepare.session
     with pytest.raises(RunError) as err:
         runner.confirm_publish(prepare.id)
@@ -181,3 +186,74 @@ def test_source_marks_runs_an_automation_started(fake_claude, tmp_path):
         with pytest.raises(RunError) as err:
             runner.start("ask", "질문", source=bad)
         assert err.value.code == "invalid_source"
+
+
+@pytest.mark.parametrize("kind", ["connect", "fetch", "remove"])
+def test_follow_up_resumes_a_finished_run_of_the_same_kind(fake_claude, tmp_path, kind):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    first = wait(runner.start(kind, "FAIL 처음 요청"))
+    assert first.status == "failed" and first.session
+    follow = wait(runner.start(kind, "중단된 지점부터  이어서 해 주세요", session=first.session))
+    argv = calls()[1]
+    assert argv[argv.index("--resume") + 1] == first.session
+    # The follow-up is the user's own words to the same session, grouped with the run it continues.
+    assert argv[argv.index("-p") + 1] == "중단된 지점부터 이어서 해 주세요"
+    assert follow.parent == first.id and follow.summary()["root"] == first.id and follow.phase == "run"
+    again = wait(runner.start(kind, "실패 원인을 설명해 주세요", session=follow.session))
+    assert again.parent == follow.id and again.summary()["root"] == first.id
+
+
+def test_follow_up_needs_a_gui_run_of_that_kind_in_the_session(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    with pytest.raises(RunError) as err:
+        runner.start("fetch", "이어서", session="11111111-2222-3333-4444-555555555555")
+    assert err.value.code == "resume_not_allowed"
+    asked = wait(runner.start("ask", "질문"))
+    with pytest.raises(RunError) as err:
+        runner.start("connect", "이어서", session=asked.session)
+    assert err.value.code == "resume_not_allowed"
+    assert len(calls()) == 1
+
+
+def test_publish_follow_up_stays_a_preparation_and_only_confirm_publishes(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge 에 receiving 지식 패키지를 공유해 주세요"))
+    redo = wait(runner.start("publish", "C02 항목을 빼고 다시 준비해 주세요", session=prepare.session))
+    assert redo.phase == "prepare" and redo.parent == prepare.id and redo.summary()["root"] == prepare.id
+    argv = calls()[1]
+    assert argv[argv.index("--resume") + 1] == prepare.session
+    assert argv[argv.index("-p") + 1] == f"C02 항목을 빼고 다시 준비해 주세요\n\n{PUBLISH_PREPARE_NOTE}"
+    blocked = set(argv[argv.index("--disallowedTools") + 1].split(","))
+    assert set(PUBLISH_PREPARE_BLOCKED) <= blocked and "Bash(gh api:*)" in blocked
+    # The superseded preparation can no longer be confirmed; the latest one can, once.
+    with pytest.raises(RunError) as err:
+        runner.confirm_publish(prepare.id)
+    assert err.value.code == "already_confirmed"
+    confirm = wait(runner.confirm_publish(redo.id))
+    assert confirm.phase == "confirm" and confirm.summary()["root"] == prepare.id
+    # A follow-up after publishing is again only a preparation, with remote writes blocked.
+    after = wait(runner.start("publish", "게시 결과를 다시 확인해 주세요", session=confirm.session))
+    assert after.phase == "prepare" and after.parent == confirm.id
+    argv = calls()[3]
+    assert "Bash(git push:*)" in argv[argv.index("--disallowedTools") + 1].split(",")
+
+
+def test_removal_request_names_exact_targets_and_action():
+    sources = [{"key": "S001", "title": "S001 — Receiving service"}, {"key": "old~S002", "title": "Slack"}]
+    packages = [{"id": "example", "repository": "github.com/example/knowledge", "branch": "main",
+                 "package": "knowledge/receiving/", "project": "receiving"}]
+    text, title = build_removal("delete", sources, packages)
+    assert "삭제(더글 기록에서 지우기)" in text and "S001 (S001 — Receiving service); old~S002 (Slack)" in text
+    assert "example = github.com/example/knowledge main 브랜치 knowledge/receiving/ (프로젝트 receiving)" in text
+    assert "원격 저장소는 바꾸지 마세요" in text
+    assert title == "삭제: 소스 S001, old~S002 · 패키지 receiving"
+    assert build_removal("disconnect", sources[:1], [])[1] == "연결 해제: 소스 S001"
+    assert build_prompt("remove", text).startswith("/dougle:dougle-remove 사용자가 Dougle GUI의 정리 화면에서")
+    for args, code in ((("forget", sources, []), "invalid_action"), (("delete", [], []), "empty_selection"),
+                       (("delete", sources * 51, []), "too_many_targets")):
+        with pytest.raises(RunError) as err:
+            build_removal(*args)
+        assert err.value.code == code

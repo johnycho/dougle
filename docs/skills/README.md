@@ -10,6 +10,7 @@
 | 업무 질문 | `/dougle:dougle-ask` | `$dougle-ask` |
 | 팀에 공유 | `/dougle:dougle-publish` | `$dougle-publish` |
 | 팀 지식 가져오기 | `/dougle:dougle-fetch` | `$dougle-fetch` |
+| 소스 연결 해제, 가져온 패키지 정리 | `/dougle:dougle-remove` | `$dougle-remove` |
 | Slack 봇 관리 | `/dougle:dougle-bot` | `$dougle-bot` |
 
 개인 스킬 폴더로 설치한 Claude에서는 `/dougle-ask`처럼 `/dougle:` 접두사를 빼고 사용합니다. 답변 정리를 맡는 `i-have-adhd`와 `plain-language`는 함께 설치되는 내부 스킬입니다.

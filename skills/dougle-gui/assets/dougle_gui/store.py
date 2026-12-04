@@ -178,6 +178,18 @@ def _source_summary(key: str, text: str) -> dict:
     }
 
 
+def _mentions(text: str, stems: set[str]) -> set[str]:
+    """Source record IDs of one collection named in a note, as a whole word (S001, sources/S001.md)."""
+    return {stem for stem in stems if re.search(rf"(?<![A-Za-z0-9_-]){re.escape(stem)}(?![A-Za-z0-9_-])", text)}
+
+
+def _from_package(origin: str, binding: dict) -> bool:
+    """Whether an Imported-From value names the binding's repository and package path."""
+    repository = "/".join(binding["repository"].split("/")[-2:]).lower()
+    package = binding["package"].strip("/")
+    return bool(repository) and repository in origin.lower() and (not package or package in origin)
+
+
 class Store:
     """Locate and parse knowledge in the common store and legacy collections."""
 
@@ -362,6 +374,85 @@ class Store:
             "conflicts": conflicts,
             "source_states": states,
             "bindings": self.bindings(),
+        }
+
+    def removal_targets(self, sources: list[str], packages: list[str]) -> tuple[list[dict], list[dict]]:
+        """The selected sources and fetched packages as records, each named by an ID that exists in the store."""
+        known = {s["key"]: s for s in self.sources()}
+        bindings = {b["id"]: b for b in self.bindings()}
+        picked_sources, picked_packages = [], []
+        for key in dict.fromkeys(sources):
+            if key not in known:
+                raise StoreError("unknown_source")
+            picked_sources.append(known[key])
+        for key in dict.fromkeys(packages):
+            if key not in bindings:
+                raise StoreError("unknown_package")
+            picked_packages.append(bindings[key])
+        return picked_sources, picked_packages
+
+    def removal_preview(self, sources: list[str], packages: list[str]) -> dict:
+        """What disconnecting or deleting the selected targets would touch, counted from the notes as written.
+
+        A claim depends on the selection when it cites a selected source (its own evidence, or the topic's source
+        list when the claim names none) or sits in a topic imported from a selected package. It is shared, and kept
+        on delete, when it also cites a source outside the selection. Counts come from the text, so they are an
+        estimate: the skill rereads the evidence before changing anything. Nothing here writes."""
+        picked_sources, picked_packages = self.removal_targets(sources, packages)
+        stems: dict[str, set[str]] = {}
+        for summary in self.sources():
+            stems.setdefault(summary["collection"], set()).add(summary["key"].rpartition("~")[2])
+        removed: dict[str, set[str]] = {}
+        for source in picked_sources:
+            removed.setdefault(source["collection"], set()).add(source["key"].rpartition("~")[2])
+        imported_sources = 0
+        for summary in self.sources():
+            if not summary["imported"] or summary in picked_sources:
+                continue
+            try:
+                origin = _field_value(self._read(self._resolve("source", summary["key"])[1]).splitlines(),
+                                      "Imported-From")
+            except StoreError:
+                continue
+            if any(_from_package(origin or "", b) for b in picked_packages):
+                removed.setdefault(summary["collection"], set()).add(summary["key"].rpartition("~")[2])
+                imported_sources += 1
+        result_topics = []
+        totals = {"claims": 0, "claims_only": 0, "claims_shared": 0, "topics_emptied": 0}
+        for topic in self.topics():
+            known = stems.get(topic.collection, set())
+            gone = removed.get(topic.collection, set())
+            origin = _field_value(topic.header.splitlines(), "Imported-From") if topic.imported else None
+            from_package = bool(origin) and any(_from_package(origin, b) for b in picked_packages)
+            topic_refs = _mentions(topic.header, known)
+            # The heading as written keeps a provenance suffix such as "(reported: S002)" that the parsed title drops.
+            headings = {m.group(2): m.group(3) or "" for m in map(_CLAIM.match, topic.text.splitlines()) if m}
+            only = shared = 0
+            for claim in topic.claims:
+                refs = _mentions(headings.get(claim.id, claim.title) + "\n" + claim.body, known) or topic_refs
+                if not from_package and not refs & gone:
+                    continue
+                if refs - gone:
+                    shared += 1
+                else:
+                    only += 1
+            if not only and not shared and not (from_package and not topic.claims):
+                continue
+            emptied = shared == 0 and only == len(topic.claims)
+            totals["claims"] += only + shared
+            totals["claims_only"] += only
+            totals["claims_shared"] += shared
+            totals["topics_emptied"] += emptied
+            result_topics.append({"key": topic.key, "title": topic.title, "imported": topic.imported,
+                                  "claims_only": only, "claims_shared": shared, "emptied": emptied})
+        return {
+            "sources": [{"key": s["key"], "title": s["title"], "state": s["state"]} for s in picked_sources],
+            "packages": [{"id": b["id"], "repository": b["repository"], "project": b["project"],
+                          "package": b["package"]} for b in picked_packages],
+            "imported_sources": imported_sources,
+            "topics": len(result_topics),
+            **totals,
+            "topic_list": result_topics[:100],
         }
 
     def search(self, query: str, limit: int = 60) -> list[dict]:

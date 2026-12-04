@@ -106,3 +106,35 @@ def test_store_reading_never_writes(store_root):
     store.schedules()
     after = {p: p.stat().st_mtime_ns for p in store_root.rglob("*") if p.is_file()}
     assert before == after
+
+
+def test_removal_preview_counts_claims_that_depend_on_the_selection(store_root):
+    store = Store(store_root)
+    one = store.removal_preview(["S001"], [])
+    assert one["sources"] == [{"key": "S001", "title": "S001 — Receiving service", "state": "partial"}]
+    assert (one["topics"], one["claims_only"], one["claims_shared"], one["topics_emptied"]) == (1, 1, 0, 0)
+    # rts-mail's claim names no source itself and inherits the topic's source list.
+    two = store.removal_preview(["S002"], [])
+    assert (two["topics"], two["claims_only"], two["topics_emptied"]) == (2, 2, 1)
+    assert {t["key"]: t["emptied"] for t in two["topic_list"]} == {"receiving": False, "rts-mail": True}
+
+
+def test_removal_preview_keeps_package_claims_that_cite_other_sources(store_root):
+    store = Store(store_root)
+    package = store.removal_preview([], ["example"])
+    assert package["packages"][0]["project"] == "receiving"
+    # Both imported claims also cite local source records, so deleting the package keeps them.
+    assert (package["topics"], package["claims_only"], package["claims_shared"]) == (1, 0, 2)
+    both = store.removal_preview(["S001", "S002"], ["example"])
+    assert (both["claims_only"], both["claims_shared"], both["topics_emptied"]) == (3, 0, 2)
+
+
+def test_removal_preview_rejects_unknown_targets_and_never_writes(store_root):
+    store = Store(store_root)
+    before = {p: p.stat().st_mtime_ns for p in store_root.rglob("*") if p.is_file()}
+    with pytest.raises(StoreError, match="unknown_source"):
+        store.removal_preview(["S999"], [])
+    with pytest.raises(StoreError, match="unknown_package"):
+        store.removal_targets([], ["nope"])
+    store.removal_preview(["S001", "S002"], ["example"])
+    assert before == {p: p.stat().st_mtime_ns for p in store_root.rglob("*") if p.is_file()}

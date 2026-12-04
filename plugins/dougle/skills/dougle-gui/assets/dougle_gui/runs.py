@@ -3,7 +3,8 @@
 The GUI does not answer, connect or publish by itself. Each action starts one
 `claude -p` call that invokes the matching Dougle skill, so every rule of the
 skills (read-only originals, provenance, merge, sensitive-data gate) still
-applies. Only one run executes at a time because skills write the shared
+applies. A skill that needs a decision asks through the GUI's question tool,
+and a finished run can be continued with a follow-up in the same session. Only one run executes at a time because skills write the shared
 ~/.dougle store and the protocol forbids concurrent memory writers.
 """
 
@@ -23,11 +24,17 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .approval_mcp import PROMPT_TOOL, SERVER_NAME
+from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
 from .runstore import FIELDS, RunStore
 
-KINDS = ("ask", "connect", "fetch", "publish")
+KINDS = ("ask", "connect", "fetch", "publish", "remove")
+# Kinds whose finished run can be continued in its session; every kind can, a publish only as another preparation.
+FOLLOW_UP_KINDS = KINDS
+REMOVE_ACTIONS = ("disconnect", "delete")
+MAX_REMOVE_TARGETS = 100
 MAX_INPUT = 4000
+MAX_QUESTION = 2000
+MAX_CHOICE = 200
 MAX_SOURCE = 60
 MAX_EVENTS = 5000
 # Runs kept in memory only, and runs kept on disk; the oldest finished ones go first, their files too.
@@ -96,6 +103,22 @@ PUBLISH_PREPARE_NOTE = (
 )
 PUBLISH_CONFIRM_TEXT = "확인했습니다. 방금 보고한 범위 그대로 게시해 주세요. 범위가 달라졌다면 게시하지 말고 알려 주세요."
 
+# A `claude -p` run has no one to answer AskUserQuestion, so it is blocked and the model is told how to ask instead.
+NO_PROMPT_TOOLS = ("AskUserQuestion",)
+GUI_NOTE_ASK = (
+    "이 실행은 Dougle GUI가 비대화형으로 시작했습니다. AskUserQuestion 도구는 이 모드에서 쓸 수 없습니다. "
+    f"작업 도중 사용자의 결정이 필요하면 {ASK_TOOL} 도구로 한 번에 하나씩 묻고, 고를 수 있는 구체적인 선택지(choices)를 "
+    "함께 주세요. 예: 접근·인증 실패 때 다음 방법, 범위가 너무 클 때 줄일 범위, 소스가 무엇인지 모호할 때 맞는 대상, "
+    "가져오기 중단이나 충돌 처리, 게시 민감정보 검사 결과나 범위 변경. 결정이 필요 없는 확인은 묻지 마세요. "
+    "답이 없다는 결과를 받으면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 보고한 뒤 멈추세요."
+)
+GUI_NOTE_NO_ASK = (
+    "이 실행은 Dougle GUI가 비대화형으로 시작했습니다. AskUserQuestion 도구와 GUI 질문 도구를 쓸 수 없습니다. "
+    "사용자의 결정이 필요하면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 선택지와 함께 보고한 뒤 멈추세요. "
+    "사용자는 작업이 끝난 뒤 이어서 지시할 수 있습니다."
+)
+REMOVE_ACTION_LABEL = {"disconnect": "연결 해제(기록 보관)", "delete": "삭제(더글 기록에서 지우기)"}
+
 
 class RunError(Exception):
     def __init__(self, code: str, status: int = 400):
@@ -114,7 +137,35 @@ def build_prompt(kind: str, text: str) -> str:
         return f"/dougle:dougle-fetch {text}"
     if kind == "publish":
         return f"/dougle:dougle-publish {text}"
+    if kind == "remove":
+        return f"/dougle:dougle-remove {text}"
     raise RunError("invalid_kind")
+
+
+def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tuple[str, str]:
+    """The removal request and its run title for targets the user picked and confirmed on the cleanup screen.
+
+    Each target is named by its exact record ID, so the skill never has to match a title or guess a scope."""
+    if action not in REMOVE_ACTIONS:
+        raise RunError("invalid_action")
+    if not sources and not packages:
+        raise RunError("empty_selection")
+    if len(sources) + len(packages) > MAX_REMOVE_TARGETS:
+        raise RunError("too_many_targets")
+    parts = [
+        f"사용자가 Dougle GUI의 정리 화면에서 아래 대상과 작업을 직접 고르고 확인했습니다. 작업: {REMOVE_ACTION_LABEL[action]}.",
+    ]
+    if sources:
+        parts.append("연결한 소스(소스 기록 ID): " + "; ".join(f"{s['key']} ({s['title']})" for s in sources) + ".")
+    if packages:
+        parts.append("가져온 팀 지식 패키지(공유 연결 ID): " + "; ".join(
+            f"{p['id']} = {p['repository']} {p['branch'] or '-'} 브랜치 {p['package']} (프로젝트 {p['project']})"
+            for p in packages) + ".")
+    parts.append("이 목록 밖의 소스·패키지는 건드리지 마세요. 원본 자료와 원격 저장소는 바꾸지 마세요.")
+    label = "연결 해제" if action == "disconnect" else "삭제"
+    names = [f"소스 {', '.join(s['key'] for s in sources)}"] if sources else []
+    names += [f"패키지 {', '.join(p['project'] or p['id'] for p in packages)}"] if packages else []
+    return " ".join(parts), f"{label}: {' · '.join(names)}"
 
 
 @dataclass
@@ -143,6 +194,7 @@ class Run:
     last_activity: float = 0.0
     secret: str = ""
     approvals: dict[str, dict] = field(default_factory=dict)
+    questions: dict[str, dict] = field(default_factory=dict)
     stderr_thread: threading.Thread | None = None
     # Outcome of the latest turn. The process can keep running after a result (a background task
     # starts new turns), so the run status is settled only when it exits.
@@ -180,6 +232,7 @@ class Run:
             "source": self.source,
             "events": len(self.events),
             "pending_approvals": sum(a["status"] == "pending" for a in self.approvals.values()),
+            "pending_questions": sum(q["status"] == "pending" for q in self.questions.values()),
         }
 
 
@@ -265,6 +318,9 @@ def restore(data: dict) -> Run:
     decided = {e.get("id") for e in run.events if e.get("kind") == "approval_done"}
     for event in [e for e in run.events if e.get("kind") == "approval" and e.get("id") not in decided]:
         run.events.append({"kind": "approval_done", "id": event.get("id"), "decision": "deny", "reason": "run_ended"})
+    answered = {e.get("id") for e in run.events if e.get("kind") == "question_done"}
+    for event in [e for e in run.events if e.get("kind") == "question" and e.get("id") not in answered]:
+        run.events.append({"kind": "question_done", "id": event.get("id"), "answer": None, "reason": "run_ended"})
     if run.status == "running":
         run.status = "interrupted"
         run.finished = run.finished or run.last_activity or run.created
@@ -322,7 +378,7 @@ class Runner:
             raise RunError("claude_not_found", 503)
         allowed = list(self.allowed_tools)
         if self.approval_url:
-            allowed.append(PROMPT_TOOL)
+            allowed += [PROMPT_TOOL, ASK_TOOL]
         args = [
             binary,
             "-p",
@@ -332,6 +388,8 @@ class Runner:
             "--verbose",
             "--allowedTools",
             ",".join(allowed),
+            "--append-system-prompt",
+            GUI_NOTE_ASK if self.approval_url else GUI_NOTE_NO_ASK,
         ]
         if self.approval_url:
             config = {
@@ -343,6 +401,7 @@ class Runner:
                             # The GUI is not pip-installed; the server finds its package next to this one.
                             "PYTHONPATH": str(Path(__file__).resolve().parent.parent),
                             "DOUGLE_GUI_APPROVAL_URL": self.approval_url,
+                            "DOUGLE_GUI_QUESTION_URL": self.approval_url.rsplit("/", 1)[0] + "/questions",
                             "DOUGLE_GUI_RUN": run_id,
                             "DOUGLE_GUI_SECRET": secret,
                             "DOUGLE_GUI_APPROVAL_TIMEOUT": str(int(self.approval_timeout)),
@@ -354,6 +413,7 @@ class Runner:
         if ask and not self.approval_url:
             # Nobody can answer a prompt, so these become plain denials.
             blocked, ask = (*blocked, *ask), ()
+        blocked = (*blocked, *NO_PROMPT_TOOLS)
         if blocked:
             args += ["--disallowedTools", ",".join(blocked)]
         if ask:
@@ -369,7 +429,8 @@ class Runner:
                 return run
         return None
 
-    def start(self, kind: str, text: str, session: str | None = None, source: str | None = None) -> Run:
+    def start(self, kind: str, text: str, session: str | None = None, source: str | None = None, *,
+              title: str | None = None) -> Run:
         if kind not in KINDS:
             raise RunError("invalid_kind")
         if source is not None:
@@ -381,25 +442,31 @@ class Runner:
             raise RunError("empty_input")
         if len(text) > MAX_INPUT:
             raise RunError("input_too_long")
-        if session is not None and kind != "ask":
+        if session is not None and kind not in FOLLOW_UP_KINDS:
             raise RunError("resume_not_allowed")
-        prompt = build_prompt(kind, text)
+        # A follow-up continues the last run of that kind in the session, so both are one job.
+        parent = None
+        if session is not None:
+            with self.lock:
+                earlier = [run for run in self.runs.values() if run.kind == kind and run.session == session]
+            parent = max(earlier, key=lambda run: run.created, default=None)
+            # An ask session may come from outside the GUI (an automation); other kinds continue only a GUI run.
+            if kind != "ask" and parent is None:
+                raise RunError("resume_not_allowed")
+        # A follow-up of another kind is the user's own instruction to the same session, not a new skill call.
+        prompt = build_prompt(kind, text) if session is None or kind == "ask" else " ".join(text.split())
         blocked: tuple[str, ...] = ()
         ask: tuple[str, ...] = ()
         phase = "run"
         if kind == "publish":
+            # Every publish run started here, a follow-up after a confirmation included, is only a preparation;
+            # remote writes happen only through confirm_publish.
             prompt = f"{prompt}\n\n{PUBLISH_PREPARE_NOTE}"
             blocked = PUBLISH_PREPARE_BLOCKED
             ask = PUBLISH_PREPARE_ASK
             phase = "prepare"
-        # A follow-up question continues the conversation of the last question in that session, so both are one job.
-        parent = None
-        if session is not None:
-            with self.lock:
-                asked = [run for run in self.runs.values() if run.kind == "ask" and run.session == session]
-            parent = max(asked, key=lambda run: run.created, default=None)
-        return self._launch(kind, text, phase, prompt, session=session, blocked=blocked, ask=ask, parent=parent,
-                            source=source)
+        return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
+                            parent=parent, source=source)
 
     def confirm_publish(self, run_id: str) -> Run:
         parent = self.runs.get(run_id)
@@ -551,6 +618,57 @@ class Runner:
         if approval.get("reason") == "timeout":
             message = "GUI에서 제한 시간 안에 승인하지 않아 거부했습니다."
         return {"behavior": "deny", "message": message}
+
+    def request_answer(self, run_id: str, secret: str, question: str, choices: list) -> dict:
+        """Called by the MCP server's ask_user tool; blocks until the user answers, the run ends or time runs out."""
+        run = self.runs.get(run_id)
+        if run is None or not run.secret or not hmac.compare_digest(secret.encode(), run.secret.encode()):
+            raise RunError("invalid_question_request", 403)
+        question = (question or "").strip()[:MAX_QUESTION]
+        if not question:
+            return {"answered": False, "reason": "empty_question"}
+        choices = [" ".join(c.split())[:MAX_CHOICE] for c in choices if isinstance(c, str) and c.strip()][:MAX_CHOICES]
+        question_id = uuid.uuid4().hex[:8]
+        entry = {"id": question_id, "question": question, "choices": choices, "status": "pending", "answer": None}
+        with run.cond:
+            run.questions[question_id] = entry
+        run.emit({"kind": "question", "id": question_id, "question": question, "choices": choices})
+        deadline = time.time() + self.approval_timeout
+        with run.cond:
+            while entry["status"] == "pending" and run.status == "running" and not run.cancel_requested:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                run.cond.wait(min(remaining, 1.0))
+            if entry["status"] == "pending":
+                entry["status"] = "unanswered"
+                reason = "timeout" if time.time() >= deadline else "run_ended"
+                entry["reason"] = reason
+                run.events.append({"kind": "question_done", "id": question_id, "answer": None, "reason": reason})
+                run.cond.notify_all()
+        if entry["status"] == "answered":
+            return {"answered": True, "answer": entry["answer"]}
+        return {"answered": False, "reason": entry.get("reason", "run_ended")}
+
+    def answer(self, run_id: str, question_id: str, text: str) -> dict:
+        run = self.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        text = (text or "").strip()
+        if not text:
+            raise RunError("empty_input")
+        if len(text) > MAX_INPUT:
+            raise RunError("input_too_long")
+        with run.cond:
+            entry = run.questions.get(question_id)
+            if entry is None:
+                raise RunError("question_not_found", 404)
+            if entry["status"] != "pending":
+                raise RunError("question_already_answered", 409)
+            entry["status"] = "answered"
+            entry["answer"] = text
+        run.emit({"kind": "question_done", "id": question_id, "answer": text})
+        return {"id": question_id, "status": "answered"}
 
     def decide(self, run_id: str, approval_id: str, decision: str) -> dict:
         run = self.runs.get(run_id)
