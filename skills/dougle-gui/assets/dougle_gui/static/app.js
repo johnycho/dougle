@@ -57,7 +57,8 @@ const ERRORS = {
   unknown_package: '고른 지식 패키지를 찾지 못했습니다. 이미 정리됐을 수 있으니 화면을 새로고침해 주세요.',
   compose_failed: 'Slack 답변 정리에 실패했습니다. 작업 기록에서 원인을 볼 수 있습니다.',
   invalid_thread_link: 'Slack 메시지 링크가 아닙니다. 스레드의 메시지에서 "링크 복사"로 얻은 주소를 넣어 주세요.',
-  thread_reply_failed: '스레드 답글을 달지 못했습니다. 작업 기록에서 원인을 볼 수 있습니다. Slack 연결이 끊겼다면 좌하단에서 다시 연결해 주세요.',
+  send_failed: '보내지 못했습니다. 작업 기록에서 원인을 볼 수 있습니다. Slack 연결이 끊겼다면 좌하단에서 다시 연결해 주세요.',
+  send_target_required: '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.',
   compose_not_available: '끝난 질문하기 답변만 Slack 답변으로 정리할 수 있습니다.',
   package_already_removed: '이미 정리한 지식 패키지입니다. 화면을 새로고침해 주세요.',
   preparation_stale: '게시 준비 뒤에 연결하기·가져오기·정리하기가 끝나 비교 결과가 달라졌을 수 있습니다. "다시 준비"로 새로 비교해 주세요.',
@@ -291,7 +292,8 @@ function markdown(src) {
     if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
       const ordered = /^\s*\d+\./.test(line);
       const items = [];
-      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
+      // A change between numbered and bulleted items starts a new list, as Slack shows it.
+      while (i < lines.length && (ordered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/).test(lines[i])) {
         let item = lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, '');
         while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i])) item += ' ' + lines[i++].trim();
         items.push(`<li>${inline(item)}</li>`);
@@ -331,7 +333,7 @@ const runningText = () => `${runningIcon()} ${esc(STATUS_LABEL.running)}`;
 const checkingText = () => `${runningIcon()} 확인 중…`;
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
-const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', thread: ' Slack 스레드 답글' };
+const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 보내기' };
 // The first run of a run's job; a server from before jobs had roots answers without one.
 const rootOf = r => r.root || r.id;
 // A run an automation started (server `source`, e.g. a Slack relay) rather than a person in this GUI.
@@ -448,7 +450,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   const drawSlack = () => {
     const last = turns[turns.length - 1];
     // The Slack message written from an answer is sent from the answer itself, not from its own step.
-    if (runKind !== 'ask' || runPhase === 'compose' || runPhase === 'thread' || timing.status !== 'done' || !last || !last.text) { slack.innerHTML = ''; return; }
+    if (runKind !== 'ask' || runPhase === 'compose' || runPhase === 'send' || timing.status !== 'done' || !last || !last.text) { slack.innerHTML = ''; return; }
     if (slack.querySelector('.slack-panel')) return;
     slackBar(slack, runId, sends, last.text, refreshSends);
   };
@@ -1523,7 +1525,7 @@ function drawDestinations(state, note = '') {
   const hasMe = list.some(d => d.self);
   const first = hasMe ? 'channel' : 'me';
   panel.innerHTML = `<h2 style="margin-top:0">Slack으로 보낼 곳</h2>
-    <p class="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 보내기"를 누르면 여기서 고른 곳으로 더글 봇이 보냅니다.</p>
+    <p class="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 보내기"를 누르면 여기서 고른 곳으로 내 Slack 연결(Claude 의 Slack 커넥터)로 내 계정이 보냅니다.</p>
     ${list.length ? `<table class="list dest-list"><tbody>${list.map(d => `<tr data-id="${esc(d.id)}">
       <td class="dest-name">${esc(d.name)}${state.default === d.id ? ' <span class="chip ok" title="보내기 창에서 처음 골라져 있는 곳입니다.">기본</span>' : ''}</td>
       <td class="nowrap"><span class="chip">${destKind(d)}</span> <code class="hint">${esc(d.target)}</code></td>
@@ -1540,7 +1542,7 @@ function drawDestinations(state, note = '') {
       ${Object.entries(DEST_KINDS).map(([k, v]) => `<div class="dest-kind" data-kind="${k}" hidden>
         <div class="dest-rows">${destRow(k, v)}</div>
         ${v.self ? '' : `<button type="button" class="mini" data-more="${k}" style="margin-top:6px">+ ${v.type === 'channel' ? '채널' : '사람'} 더 추가</button>`}
-        <p class="hint" style="margin:4px 0 0">${v.type === 'channel' ? '채널에서 /invite @dougle 로 봇을 먼저 초대해야 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>`).join('')}
+        <p class="hint" style="margin:4px 0 0">${v.type === 'channel' ? '내 계정이 들어가 있는 채널에만 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>`).join('')}
       <div class="row" style="justify-content:flex-end;margin:10px 0 0"><button class="primary">추가</button></div>
     </form>
     <div id="dest-note">${note}</div>`;
@@ -1620,8 +1622,8 @@ function drawDestinations(state, note = '') {
 }
 
 // ---- sending an ask result ---------------------------------------------------
-// The preview is the exact text the bot posts: Markdown is turned into Slack's own marks, and the sources list (with
-// its [1] markers) can be left out. The bot escapes <, > and &, so nothing in it becomes a mention or a link markup.
+// The preview is the exact text sent through the person's Slack connector, which takes standard Markdown; the
+// sources list (with its [1] markers) can be left out.
 const SOURCES_HEAD = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*(출처|근거|참고 자료|Sources?|References?)\s*(?:\*\*|__)?\s*:?\s*$/i;
 function withoutSources(text) {
   const lines = text.split('\n');
@@ -1629,30 +1631,13 @@ function withoutSources(text) {
   const body = at === -1 ? lines : lines.slice(0, at);
   return body.join('\n').replace(/[ \t]?\[\d+(?:\s*[,–-]\s*\d+)*\](?!\()/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
-function slackText(markdownText, includeSources) {
-  const src = includeSources ? markdownText.trim() : withoutSources(markdownText);
-  let fenced = false;
-  return src.split('\n').map(line => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
-    if (fenced) return line;
-    let out = line;
-    const heading = out.match(/^\s*#{1,6}\s+(.*)$/);
-    if (heading) out = `*${heading[1].replace(/\*\*/g, '')}*`;
-    else {
-      out = out.replace(/^(\s*)[-*+]\s+/, '$1• ');
-      out = out.replace(/\*\*(.+?)\*\*/g, '\u0001$1\u0001').replace(/__(.+?)__/g, '\u0001$1\u0001');
-      out = out.replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?!\w)/g, '$1_$2_').replace(/\u0001/g, '*');
-    }
-    return out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)').replace(/~~(.+?)~~/g, '~$1~');
-  }).join('\n').trim();
-}
 function sendLine(e) {
   const at = e.at ? new Date(e.at * 1000).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
   const d = e.destination || {};
   if (e.kind === 'slack_send_uncertain') {
     return `<div class="notice warn">⚠️ 전송 여부 확인 필요: ${esc(d.name || '')} · ${esc(at)}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "다시 보내기"를 선택해 보낼 수 있습니다.</div>`;
   }
-  return `<div class="sent-line">📤 보냄: <strong>${esc(d.name || '')}</strong> <span class="hint">${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${esc(at)}${e.parts > 1 ? ` · ${e.parts}개로 나눠 보냄` : ''}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}</span>${e.permalink ? ` <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">Slack 에서 보기</a>` : ''}</div>`;
+  return `<div class="sent-line">📤 보냄: <strong>${esc(d.name || '')}</strong> <span class="hint">${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${esc(at)}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}</span>${e.permalink ? ` <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">Slack 에서 보기</a>` : ''}</div>`;
 }
 // Under a finished ask: what was sent where, and the button that opens the send panel.
 function slackBar(container, runId, sends, answerText, refresh) {
@@ -1674,15 +1659,12 @@ async function composeSlack(runId) {
   if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
   return run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim();
 }
-// A thread reply goes through the person's Slack connector, which takes standard Markdown, and sits under the
-// question already, so the original link on the first line is left out.
+// A thread reply sits under the question already, so the original link on the first line is left out.
 const SLACK_LINK_LINE = /^<?https:\/\/[a-z0-9-]+\.slack\.com\/archives\/\S+>?$/;
 function threadText(text) {
   const lines = text.trim().split('\n');
   if (lines.length > 1 && SLACK_LINK_LINE.test(lines[0].trim())) lines.shift();
-  return lines.join('\n').trim()
-    .replace(/(^|[\s(])\*([^*\n]+?)\*(?=$|[\s).,!?:;])/gm, '$1**$2**')
-    .replace(/^(\s*)• /gm, '$1- ');
+  return lines.join('\n').trim();
 }
 async function waitRun(id) {
   let run = await api(`/api/runs/${id}`);
@@ -1709,7 +1691,13 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
       <label class="hint sources-row" data-sources-row hidden><input type="checkbox" name="sources"> 출처 목록 포함</label>
     </div>
     <p class="hint" data-mode-hint></p>
+    <div class="row" style="margin:6px 0 0;gap:6px;flex-wrap:wrap" role="tablist">
+      <button type="button" class="mini primary" data-view="edit" role="tab" aria-selected="true">편집</button>
+      <button type="button" class="mini" data-view="preview" role="tab" aria-selected="false">Slack 미리보기</button>
+      <button type="button" class="mini" data-copy style="margin-left:auto" title="서식이 입혀진 글로 복사합니다. Slack 입력창에 붙여 넣으면 굵게·목록·링크가 그대로 나옵니다.">Slack에 붙여 넣기용 복사</button>
+    </div>
     <textarea name="text" rows="12"></textarea>
+    <div class="slack-preview" data-preview hidden></div>
     <p class="hint" data-count></p>
     <div data-dup></div>
     <div data-warn></div>
@@ -1727,7 +1715,7 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
   let busy = false;
   const count = () => {
     const n = text.value.length;
-    q('[data-count]').textContent = `${n.toLocaleString('ko-KR')}자${n > 3500 ? ` · Slack 메시지 하나에 약 3,500자씩 나눠 첫 메시지의 스레드에 이어 보냅니다(최대 8개)` : ''}`;
+    q('[data-count]').textContent = `${n.toLocaleString('ko-KR')}자${n > 5000 ? ' · Slack 메시지 하나는 5,000자까지라 보내지 못할 수 있습니다. 줄여 주세요.' : ''}`;
   };
   const ready = () => {
     const ack = q('[name=ack]');
@@ -1744,9 +1732,9 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
     const raw = mode() === 'raw';
     q('[data-sources-row]').hidden = !raw;
     q('[data-mode-hint]').textContent = raw
-      ? '질문하기 답변을 Slack 표기로 바꿔 그대로 보냅니다. 채널에는 출처 목록을 빼는 것이 기본입니다.'
+      ? '질문하기 답변을 그대로 보냅니다. 채널에는 출처 목록을 빼는 것이 기본입니다.'
       : '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다(존댓말, 내부 근거 제외, 원문 링크가 있으면 첫 줄, 마지막 줄 ✦ dougle). 채널 문의 DM 답변과 같은 방식입니다.';
-    if (raw) { fill(slackText(answerText, sourcesBox.checked)); return true; }
+    if (raw) { fill(sourcesBox.checked ? answerText.trim() : withoutSources(answerText)); return true; }
     if (composed !== null) { fill(composed); return true; }
     busy = true;
     text.value = '';
@@ -1781,6 +1769,44 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
   }));
   sourcesBox.addEventListener('change', async () => { if (!(await regenerate(false))) sourcesBox.checked = !sourcesBox.checked; });
   text.addEventListener('input', () => { count(); ready(); });
+  // The preview draws the text the way Slack shows a message sent from the connector (Markdown turned into Slack's
+  // formatting, the sender line and the "다음을 사용하여 보냄" footer), so the result can be checked before sending.
+  const drawPreview = () => {
+    const body = text.value.trim();
+    const thread = threadLink() && threadText(body) !== body
+      ? '<p class="hint" style="margin:0 0 8px">스레드 답글에는 첫 줄의 원문 링크를 빼고 보냅니다.</p>' : '';
+    q('[data-preview]').innerHTML = `${thread}<div class="slack-msg"><div class="slack-avatar" aria-hidden="true">나</div><div class="slack-body">
+      <div class="slack-head"><b>내 계정</b> <span class="hint">지금</span></div>
+      <div class="slack-text">${body ? markdown(body) : '<p class="hint">보낼 내용이 없습니다.</p>'}</div>
+      <div class="slack-foot">다음을 사용하여 보냄 <b>Claude</b></div></div></div>`;
+  };
+  panel.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+    const preview = b.dataset.view === 'preview';
+    if (preview) drawPreview();
+    text.hidden = preview;
+    q('[data-preview]').hidden = !preview;
+    panel.querySelectorAll('[data-view]').forEach(x => {
+      const on = x === b;
+      x.classList.toggle('primary', on);
+      x.setAttribute('aria-selected', String(on));
+    });
+  }));
+  // Copied as rich text (with plain text beside it), so pasting into Slack keeps bold, lists and links.
+  q('[data-copy]').addEventListener('click', async () => {
+    const button = q('[data-copy]');
+    const body = text.value.trim();
+    try {
+      if (window.ClipboardItem && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([`<meta charset="utf-8">${markdown(body)}`], { type: 'text/html' }),
+          'text/plain': new Blob([body], { type: 'text/plain' }) })]);
+      } else {
+        await navigator.clipboard.writeText(body);
+      }
+      button.textContent = '복사했습니다';
+    } catch (_) { button.textContent = '복사하지 못했습니다'; }
+    setTimeout(() => { button.textContent = 'Slack에 붙여 넣기용 복사'; }, 2000);
+  });
   q('[data-cancel]').addEventListener('click', () => { box.innerHTML = ''; onClose(); });
   q('[data-send]').addEventListener('click', async () => {
     const button = q('[data-send]');
@@ -1788,23 +1814,27 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
     ready();
     const resend = q('[name=resend]');
     const results = [];
-    // One send per destination, in order; a failure is shown for that destination and the rest still go.
-    for (const d of picked()) {
-      button.innerHTML = `${runningIcon()} ${esc(d.name)}에 보내는 중…`;
-      try {
-        await api(`/api/runs/${runId}/slack-send`, { body: { destination: d.id, text: text.value, sources: mode() === 'raw' && sourcesBox.checked, resend: !!(resend && resend.checked) } });
-        results.push({ d, ok: true });
-      } catch (e) { results.push({ d, ok: false, e }); }
-    }
-    if (threadLink()) {
-      const d = { name: '스레드 답글' };
-      button.innerHTML = `${runningIcon()} 스레드에 답글 다는 중…`;
-      try {
-        const reply = await api(`/api/runs/${runId}/slack-thread`, { body: { link: threadLink(), text: threadText(text.value), resend: !!(resend && resend.checked) } });
-        const done = await waitRun(reply.id);
-        results.push(done.status === 'done' ? { d, ok: true } : { d, ok: false, e: new Error('thread_reply_failed') });
-      } catch (e) { results.push({ d, ok: false, e }); }
-    }
+    // Every picked place goes in one send run of the same conversation; each target's outcome is then read from the
+    // records the server adds to this answer.
+    const targets = picked();
+    button.innerHTML = `${runningIcon()} 보내는 중…`;
+    try {
+      const sending = await api(`/api/runs/${runId}/slack-send`, { body: {
+        destinations: targets.map(d => d.id), text: text.value,
+        thread_link: threadLink() || undefined, thread_text: threadLink() ? threadText(text.value) : undefined,
+        resend: !!(resend && resend.checked) } });
+      await waitRun(sending.id);
+      const mine = e => (e.delivery_id || '').startsWith(`mcp-${sending.id}-`);
+      let records = [];
+      for (let i = 0; i < 20 && records.length < targets.length + (threadLink() ? 1 : 0); i++) {
+        records = ((await api(`/api/runs/${runId}`)).sends || []).filter(mine);
+        if (records.length < targets.length + (threadLink() ? 1 : 0)) await new Promise(r => setTimeout(r, 500));
+      }
+      records.forEach(e => results.push(e.kind === 'slack_send'
+        ? { d: e.destination || {}, ok: true }
+        : { d: e.destination || {}, ok: false, e: new Error('send_failed') }));
+      if (!records.length) results.push({ d: { name: '보내기' }, ok: false, e: new Error('send_failed') });
+    } catch (e) { results.push({ d: { name: '보내기' }, ok: false, e }); }
     busy = false;
     button.textContent = '보내기';
     const failed = results.filter(r => !r.ok);
@@ -1812,7 +1842,7 @@ async function openSendPanel(box, runId, sends, answerText, onClose) {
     ready();
     q('[data-result]').innerHTML = failed.map(({ d, e }) => {
       const code = e.message || String(e);
-      return `<p><strong>${esc(d.name)}</strong></p>${errorBox(e)}${e.needed ? `<p class="hint">필요한 권한: <code>${esc(e.needed)}</code></p>` : ''}${code === 'delivery_uncertain' || code === 'bot_timeout' ? '<p class="hint">이 시도는 작업 기록에 "전송 여부 확인 필요"로 남습니다.</p>' : ''}`;
+      return `<p><strong>${esc(d.name)}</strong></p>${errorBox(e)}${e.needed ? `<p class="hint">필요한 권한: <code>${esc(e.needed)}</code></p>` : ''}${code === 'send_failed' ? '<p class="hint">작업 기록에 "전송 여부 확인 필요"로 남습니다. Slack 에서 실제로 올라갔는지 확인해 주세요.</p>' : ''}`;
     }).join('') + (results.some(r => r.ok) ? `<p class="hint">보낸 곳: ${results.filter(r => r.ok).map(r => esc(r.d.name)).join(', ')}. 취소를 누르면 보낸 기록이 보입니다.</p>` : '');
   });
   sync();

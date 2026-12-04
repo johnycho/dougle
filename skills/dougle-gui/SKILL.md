@@ -26,7 +26,7 @@ Report the address as a link. If 8765 is taken, the GUI picks another port and t
 | `python` | running the GUI (3.12 or newer) | yes |
 | `claude` | every ask, connect, fetch, publish and remove run | yes |
 | `gh` | fetch and publish, private GitHub sources, the new-version check | no — the GUI starts without it |
-| `slack_bot` | the Slack screen (start/stop/setup of dougle-bot) and "Slack 으로 보내기" on answers | required for Slack features; the GUI starts without it |
+| `slack_bot` | the Slack screen (start/stop/setup of dougle-bot) | required for Slack features; the GUI starts without it |
 | `slack_mcp` | the Slack connector of the Claude CLI: reading the monitored inquiry channel (dougle-schedule) and Slack threads the bot reads while answering | required for Slack features; the GUI starts without it |
 | `brew` (macOS) | only as the installer for the others | no |
 
@@ -38,7 +38,7 @@ When anything is missing, do not start the GUI. Show the user the full list firs
 
 For the optional `gh`, ask whether to set it up now or skip it; when skipped, start the GUI and say that fetch, publish and the new-version check will not work until it is set up.
 
-Slack features need both `slack_bot` and `slack_mcp`. When either is not `ok`, ask once whether the user will use Slack features (the Slack screen, sending answers to Slack, inquiry-channel monitoring). If not, start the GUI and say they can set Slack up later. If yes, guide the missing ones, then run `scripts/gui.sh check` again:
+Sending answers to Slack and inquiry-channel monitoring need only `slack_mcp`; the Slack bot screen needs `slack_bot`. When either is not `ok`, ask once whether the user will use Slack features (sending answers to Slack, the Slack bot screen, inquiry-channel monitoring). If not, start the GUI and say they can set Slack up later. If yes, guide the missing ones, then run `scripts/gui.sh check` again:
 - `slack_bot` `missing` or `not_configured`: set it up with `/dougle:dougle-bot` (it prepares the runtime, guides the Slack app tokens into the Keychain from a real terminal and registers channels). The GUI never takes tokens. The GUI finds the bot of the same plugin by itself.
 - `slack_mcp` `missing` or `not_logged_in`: connect Slack in the Claude CLI with `/mcp` (the claude.ai Slack connector) and finish its login; the user runs it.
 

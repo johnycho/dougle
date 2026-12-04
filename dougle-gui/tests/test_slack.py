@@ -255,127 +255,54 @@ def add_destinations(app):
     return {d["name"]: d["id"] for d in data["destinations"]}
 
 
-def test_send_posts_text_through_the_bot_and_records_it_on_the_run(slack_app):
-    app, calls, _ = slack_app
-    dest = add_destinations(app)
-    run_id = finished_ask(app)
-    status, sent, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                              body={"destination": dest["#qna"], "text": "편집한 답변", "sources": False})
-    assert status == 200 and sent["ts"] == "1900000000.000001" and sent["destination"]["target"] == "CQNA0001"
-    call = calls()[-1]
-    assert call["args"] == ["send", "--channel", "CQNA0001", "--delivery-id", f"gui-{run_id}-{dest['#qna']}"]
-    assert call["stdin"] == "편집한 답변"
-    summary = request(app, "GET", f"/api/runs/{run_id}")[1]
-    assert [s["kind"] for s in summary["sends"]] == ["slack_send"] and summary["sends"][0]["sources"] is False
-    # Kept in the run record on disk-less runners too: the event is part of the run's events.
-    assert any(e["kind"] == "slack_send" for e in summary["log"])
-
-
-def test_second_send_to_same_destination_needs_explicit_resend(slack_app):
-    app, calls, _ = slack_app
-    dest = add_destinations(app)
-    run_id = finished_ask(app)
-    body = {"destination": dest["#qna"], "text": "답변"}
-    request(app, "POST", f"/api/runs/{run_id}/slack-send", body=body)
-    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body=body)
-    assert (status, data["error"]) == (409, "already_sent")
-    sends = [c for c in calls() if c["args"][0] == "send"]
-    assert len(sends) == 1
-    again = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={**body, "resend": True})[1]
-    assert again["resend"] is True and again["delivery_id"] != f"gui-{run_id}-{dest['#qna']}"
-    # Another destination is a separate first send.
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                   body={"destination": dest["내 DM"], "text": "답변"})[1]["destination"]["type"] == "user"
-    assert calls()[-1]["args"][1:3] == ["--user", "UME00001"]
-    assert len(request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]) == 3
-
-
-def test_concurrent_double_click_sends_once(slack_app):
-    app, calls, _ = slack_app
-    dest = add_destinations(app)
-    run_id = finished_ask(app)
-    results = []
-
-    def go():
-        results.append(request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                               body={"destination": dest["#qna"], "text": "답변"})[0])
-
-    threads = [threading.Thread(target=go) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert sorted(results) == [200, 409, 409]
-    assert len([c for c in calls() if c["args"][0] == "send"]) == 1
-
-
-def test_send_only_to_saved_destinations_and_finished_asks(slack_app):
-    app, calls, _ = slack_app
-    dest = add_destinations(app)
-    run_id = finished_ask(app)
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                   body={"destination": "CQNA0001", "text": "x"})[1]["error"] == "unknown_destination"
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                   body={"destination": dest["#qna"], "text": "  "})[1]["error"] == "empty_message"
-    assert request(app, "POST", "/api/runs/000000000000/slack-send",
-                   body={"destination": dest["#qna"], "text": "x"})[1]["error"] == "run_not_found"
-    status, run, _ = request(app, "POST", "/api/runs", body={"kind": "connect", "input": "/tmp/x"})
-    while app.runner.runs[run["id"]].status == "running":
+def wait_sends(app, run_id, n):
+    deadline = time.time() + 10
+    while len(request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]) < n and time.time() < deadline:
         time.sleep(0.05)
-    assert request(app, "POST", f"/api/runs/{run['id']}/slack-send",
-                   body={"destination": dest["#qna"], "text": "x"})[1]["error"] == "send_not_available"
-    assert not any(c["args"][0] == "send" for c in calls())
+    return request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]
 
 
-def test_not_in_channel_and_missing_scope_reach_the_page_as_codes(slack_app):
-    app, _, set_state = slack_app
+def test_send_goes_through_the_slack_connector_in_one_run_and_records_each_target(slack_app):
+    app, calls, _ = slack_app
     dest = add_destinations(app)
     run_id = finished_ask(app)
-    set_state(fail={"send": {"error": "not_in_channel", "message": "x"}})
-    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destination": dest["#qna"], "text": "x"})
-    assert (status, data) == (502, {"error": "not_in_channel"})
-    set_state(fail={"send": {"error": "missing_scope", "needed": "im:write"}})
-    data = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destination": dest["내 DM"], "text": "x"})[1]
-    assert data == {"error": "missing_scope", "needed": "im:write"}
-    # A certain failure leaves no send record, so the same send can be tried again.
-    assert request(app, "GET", f"/api/runs/{run_id}")[1]["sends"] == []
+    link = "https://kurly.slack.com/archives/D0123ABCD/p1796370824816579"
+    status, sending, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={
+        "destinations": [dest["내 DM"], dest["#qna"]], "text": "답변", "thread_link": link, "thread_text": "스레드용"})
+    assert status == 201 and sending["phase"] == "send" and sending["parent"] == run_id
+    # No bot call: the whole send is one Claude run with only the Slack send tool allowed.
+    assert not [c for c in calls() if c.get("args", [None])[0] == "send"]
+    run = app.runner.runs[sending["id"]]
+    prompt = run.argv[run.argv.index("-p") + 1]
+    assert "channel_id: UME00001" in prompt and "channel_id: CQNA0001" in prompt and "channel_id: D0123ABCD" in prompt
+    assert "thread_ts: 1796370824.816579" in prompt and "스레드용" in prompt
+    # The fake CLI answers without links, so every target is recorded as uncertain and blocks a plain retry.
+    sends = wait_sends(app, run_id, 3)
+    assert [s["kind"] for s in sends] == ["slack_send_uncertain"] * 3
+    assert [s["destination"]["type"] for s in sends] == ["user", "channel", "thread"]
+    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destinations": [dest["#qna"]], "text": "x"})
+    assert status == 409 and data["error"] == "delivery_uncertain"
 
 
-def test_uncertain_delivery_is_recorded_and_blocks_a_plain_retry(slack_app):
-    app, _, set_state = slack_app
+def test_send_needs_a_target_saved_destinations_and_a_finished_ask(slack_app):
+    app, _, _ = slack_app
     dest = add_destinations(app)
     run_id = finished_ask(app)
-    set_state(fail={"send": {"error": "delivery_uncertain"}})
-    body = {"destination": dest["#qna"], "text": "x"}
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send", body=body)[1]["error"] == "delivery_uncertain"
-    set_state(fail={})
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send", body=body)[0] == 409
-    assert request(app, "POST", f"/api/runs/{run_id}/slack-send", body={**body, "resend": True})[0] == 200
-    kinds = [s["kind"] for s in request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]]
-    assert kinds == ["slack_send_uncertain", "slack_send"]
+    assert request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"text": "x"})[1]["error"] == "send_target_required"
+    assert request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destinations": ["nope"], "text": "x"})[0] == 404
+    assert request(app, "POST", f"/api/runs/{run_id}/slack-send",
+                   body={"destinations": [dest["#qna"]], "text": " "})[1]["error"] == "empty_message"
+    assert request(app, "POST", f"/api/runs/{run_id}/slack-send",
+                   body={"thread_link": "not a link", "text": "x"})[1]["error"] == "invalid_thread_link"
+    assert request(app, "POST", "/api/runs/000000000000/slack-send", body={"destinations": [dest["#qna"]], "text": "x"})[0] == 404
 
 
-def test_send_record_survives_a_gui_restart(store_root, fake_claude, fake_bot, tmp_path):
-    from dougle_gui.runstore import RunStore
-
-    claude, _ = fake_claude
-    bot_path, _, _ = fake_bot
-    runner = Runner(claude_bin=str(claude), workdir=tmp_path, store=RunStore(tmp_path / "runs"))
-    app = App(Store(store_root), runner, bot_bin=str(bot_path), home=tmp_path / "gui-home")
-    httpd = serve(app)
-    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    try:
-        dest = add_destinations(app)
-        status, run, _ = request(app, "POST", "/api/runs", body={"kind": "ask", "input": "질문"}, token=None)
-        while runner.runs[run["id"]].status == "running":
-            time.sleep(0.05)
-        request(app, "POST", f"/api/runs/{run['id']}/slack-send", body={"destination": dest["#qna"], "text": "x"},
-                token=None)
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-    again = Runner(claude_bin=str(claude), workdir=tmp_path, store=RunStore(tmp_path / "runs"))
-    assert [s["kind"] for s in again.runs[run["id"]].summary()["sends"]] == ["slack_send"]
+def test_send_links_are_read_from_the_runs_json_answer():
+    from dougle_gui.server import send_links
+    ok = "https://kurly.slack.com/archives/CQNA0001/p1796370824816579"
+    assert send_links(f'{{"t1": "{ok}", "t2": null}}') == {"t1": ok}
+    assert send_links(f'보냈습니다.\n```json\n{{"t1": "{ok}"}}\n```') == {"t1": ok}
+    assert send_links('{"t1": "https://evil.example/p1"}') == {} and send_links("보냈습니다") == {} and send_links(None) == {}
 
 
 def test_thread_links_name_the_thread_they_point_into():
@@ -384,6 +311,8 @@ def test_thread_links_name_the_thread_they_point_into():
     assert thread_target("https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579") == ("CNQ3E4T9S", "1796370824.816579")
     reply = "https://kurly.slack.com/archives/CNQ3E4T9S/p1796371055656869?thread_ts=1796370824.816579&cid=CNQ3E4T9S"
     assert thread_target(reply) == ("CNQ3E4T9S", "1796370824.816579")
+    # A thread inside a DM has a D channel.
+    assert thread_target("https://kurly.slack.com/archives/D0123ABCD/p1796370824816579") == ("D0123ABCD", "1796370824.816579")
     for bad in ("", "https://example.com/archives/C1/p1", "https://kurly.slack.com/archives/U123ABC/p1796370824816579",
                 "https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579?thread_ts=x"):
         try:
@@ -392,22 +321,3 @@ def test_thread_links_name_the_thread_they_point_into():
             assert exc.code == "invalid_thread_link"
         else:
             raise AssertionError(bad)
-
-
-def test_a_thread_reply_is_recorded_on_the_ask_when_it_ends(slack_app):
-    app, calls, _ = slack_app
-    run_id = finished_ask(app)
-    link = "https://kurly.slack.com/archives/CNQ3E4T9S/p1796370824816579"
-    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": "not a link", "text": "x"})
-    assert status == 400 and data["error"] == "invalid_thread_link"
-    status, reply, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": link, "text": "답변"})
-    assert status == 201 and reply["phase"] == "thread" and reply["parent"] == run_id
-    deadline = time.time() + 10
-    while not request(app, "GET", f"/api/runs/{run_id}")[1]["sends"] and time.time() < deadline:
-        time.sleep(0.05)
-    sends = request(app, "GET", f"/api/runs/{run_id}")[1]["sends"]
-    # The fake CLI answers without a message link, so the reply cannot be confirmed and is kept as uncertain.
-    assert [s["kind"] for s in sends] == ["slack_send_uncertain"]
-    assert sends[0]["destination"]["type"] == "thread" and sends[0]["thread_ts"] == "1796370824.816579"
-    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-thread", body={"link": link, "text": "답변"})
-    assert status == 409 and data["error"] == "delivery_uncertain"

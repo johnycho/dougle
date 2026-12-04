@@ -117,19 +117,21 @@ SLACK_COMPOSE_TEXT = (
     "내용만 쓰세요. 쓰기 전에 dougle:plain-language 스킬을 호출해 그 규칙(질문자의 관심사부터, 구현 세부 대신 실제 영향, "
     "필요한 조건·불확실성·다음 조치는 유지)을 따르세요. 조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
     "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르고, 질문에 Slack 원문 링크가 있었으면 첫 줄에 "
-    "그 링크를 넣어 주세요. Slack 표기로 씁니다: 굵게는 *…*, 목록은 •, 링크는 주소를 그대로 씁니다. 마지막 줄은 정확히 "
-    "*✦ dougle* 한 줄입니다. Slack에 직접 보내지 말고 메시지 본문만 답하세요(앞뒤 설명이나 코드 블록 없이)."
+    "그 링크를 넣어 주세요. 표준 Markdown으로 씁니다: 굵게 보여야 하는 곳(소제목, 입고 번호·상품 번호 같은 식별자)은 "
+    "**…** 로 쓰고 *…*·_…_ 는 쓰지 않습니다. 마지막 줄은 정확히 **✦ dougle** 한 줄입니다. Slack에 직접 보내지 말고 "
+    "메시지 본문만 답하세요(앞뒤 설명이나 코드 블록 없이)."
 )
 SLACK_WRITE_TOOLS = tuple(f"mcp__claude_ai_Slack__{name}" for name in (
     "slack_send_message", "slack_send_message_draft", "slack_schedule_message", "slack_create_canvas",
     "slack_update_canvas", "slack_add_reaction", "slack_create_conversation"))
-# Replies in an existing thread go through the person's own Slack connector, since the bot only starts new posts.
-SLACK_THREAD_TOOL = "mcp__claude_ai_Slack__slack_send_message"
-SLACK_THREAD_TEXT = (
-    "Slack 스레드에 아래 메시지를 그대로 답글로 달아 주세요. 사용자가 Dougle GUI에서 내용과 대상을 확인했고, 이 요청이 이 "
-    "답글 한 건에 대한 승인입니다. {tool} 를 channel_id={channel}, thread_ts={thread_ts}, reply_broadcast=false, "
-    "unfurl_app_links=false 로 한 번만 호출하세요. 메시지는 한 글자도 바꾸지 마세요. 다른 채널·DM·스레드에는 보내지 마세요. "
-    "보낸 뒤에는 보낸 메시지의 링크만 답하세요.\n\n--- 메시지 시작 ---\n{text}\n--- 메시지 끝 ---"
+# Messages go through the person's own Slack connector (the bot is not needed); one run sends every picked target.
+SLACK_SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
+SLACK_SEND_TEXT = (
+    "아래 Slack 메시지를 대상마다 그대로 보내 주세요. 사용자가 Dougle GUI에서 내용과 대상을 확인했고, 이 요청이 아래 "
+    "대상들에 보내는 것에 대한 승인입니다. 대상마다 {tool} 를 한 번씩 호출하세요. 모두 reply_broadcast=false, "
+    "unfurl_app_links=false 로 보내고, thread_ts 가 있는 대상만 thread_ts 를 지정합니다. 메시지는 한 글자도 바꾸지 "
+    "마세요. 목록 밖의 곳에는 보내지 마세요. 한 대상이 실패해도 나머지는 보냅니다. 끝나면 설명 없이 JSON 객체 하나로만 "
+    "답하세요: {{\"<대상 키>\": \"<보낸 메시지 링크>\" 또는 null}}."
 )
 PLAN_FORMAT = "dougle-publish-plan/v1"
 PLAN_GROUPS = ("add", "remove", "kept")
@@ -598,7 +600,7 @@ class Runner:
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
-        if parent.kind != "ask" or parent.phase == "compose" or parent.status != "done" or not parent.session:
+        if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("compose_not_available", 409)
         earlier = [run for run in self.runs.values() if run.parent == parent.id and run.phase == "compose"
                    and run.status in ("running", "done")]
@@ -607,17 +609,21 @@ class Runner:
         return self._launch("ask", "Slack 답변 정리", "compose", SLACK_COMPOSE_TEXT, session=parent.session,
                             blocked=SLACK_WRITE_TOOLS, parent=parent)
 
-    def reply_in_thread(self, run_id: str, channel: str, thread_ts: str, text: str) -> Run:
-        """Post reviewed text as a reply in an existing thread, through the person's Slack connector, in the session."""
+    def send_slack(self, run_id: str, targets: list[dict]) -> Run:
+        """Send reviewed messages to Slack through the person's connector, in the ask's session, in one run.
+
+        Each target is {"key", "channel", "thread_ts" or None, "text"}; the run answers with each key's message link."""
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
-        if parent.kind != "ask" or parent.phase in ("compose", "thread") or parent.status != "done" or not parent.session:
+        if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("send_not_available", 409)
-        prompt = SLACK_THREAD_TEXT.format(tool=SLACK_THREAD_TOOL, channel=channel, thread_ts=thread_ts, text=text)
-        others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_THREAD_TOOL)
-        return self._launch("ask", "Slack 스레드 답글", "thread", prompt, session=parent.session, blocked=others,
-                            parent=parent, allow=(SLACK_THREAD_TOOL,))
+        blocks = [f"### 대상 {t['key']}\nchannel_id: {t['channel']}\nthread_ts: {t['thread_ts'] or '없음'}\n"
+                  f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
+        prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
+        others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
+        return self._launch("ask", "Slack 보내기", "send", prompt, session=parent.session, blocked=others,
+                            parent=parent, allow=(SLACK_SEND_TOOL,))
 
     def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:
         parent = self.runs.get(run_id)

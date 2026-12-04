@@ -339,6 +339,19 @@ details summary:hover { color: var(--accent); }
 .pick.seg.disabled { opacity: .55; cursor: not-allowed; }
 .dest-add { margin-top: 12px; }
 .sources-row { display: inline-flex; gap: 6px; align-items: center; }
+/* Slack-like preview of a message sent from the person's account. */
+.slack-preview { margin-top: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; background: var(--panel-2); }
+.slack-msg { display: flex; gap: 10px; align-items: flex-start; }
+.slack-avatar { flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.slack-body { min-width: 0; flex: 1; font-size: 15px; line-height: 1.47; }
+.slack-head { margin-bottom: 2px; }
+.slack-text p { margin: 0 0 4px; }
+.slack-text h2, .slack-text h3, .slack-text h4 { font-size: 15px; margin: 6px 0 2px; }
+.slack-text ul, .slack-text ol { margin: 2px 0 4px; padding-left: 22px; }
+.slack-text blockquote { margin: 4px 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
+.slack-text code { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: var(--code); }
+.slack-text pre { margin: 4px 0; padding: 8px; border-radius: 4px; background: var(--code); white-space: pre-wrap; }
+.slack-foot { margin-top: 6px; font-size: 12px; color: var(--muted); }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
 .dest-list td { vertical-align: middle; }

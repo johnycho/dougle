@@ -354,18 +354,19 @@ def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_c
         runner.compose_slack(publish.id)
 
 
-def test_a_thread_reply_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_path):
-    from dougle_gui.runs import SLACK_THREAD_TOOL
+def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_path):
+    from dougle_gui.runs import SLACK_SEND_TOOL
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
-    reply = wait(runner.reply_in_thread(ask.id, "CNQ3E4T9S", "1796370824.816579", "*확인* 결과입니다"))
+    sending = wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "CNQ3E4T9S", "thread_ts": "1796370824.816579",
+                                                "text": "**확인** 결과입니다"}]))
     argv = calls()[-1]
-    assert reply.phase == "thread" and argv[argv.index("--resume") + 1] == ask.session
+    assert sending.phase == "send" and argv[argv.index("--resume") + 1] == ask.session
     prompt = argv[argv.index("-p") + 1]
-    assert "channel_id=CNQ3E4T9S" in prompt and "thread_ts=1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
-    assert "*확인* 결과입니다" in prompt
-    assert SLACK_THREAD_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
-    assert SLACK_THREAD_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
+    assert "channel_id: CNQ3E4T9S" in prompt and "thread_ts: 1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
+    assert "**확인** 결과입니다" in prompt
+    assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
+    assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
     with pytest.raises(RunError):
-        runner.reply_in_thread(reply.id, "CNQ3E4T9S", "1796370824.816579", "x")
+        runner.send_slack(sending.id, [])
