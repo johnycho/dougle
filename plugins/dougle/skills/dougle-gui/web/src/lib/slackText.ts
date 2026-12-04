@@ -9,6 +9,14 @@ export function withoutSources(text: string): string {
   return body.join('\n').replace(/[ \t]?\[\d+(?:\s*[,–-]\s*\d+)*\](?!\()/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// Every message sent from the panel ends with the Dougle signature line, the answer as it is included.
+export const SIGNATURE = '**✦ dougle**';
+export function withSignature(text: string): string {
+  const body = text.trim();
+  if (/(^|\n)[*_\s]*✦ dougle[*_\s]*$/.test(body)) return body;
+  return body ? `${body}\n\n${SIGNATURE}` : body;
+}
+
 // A thread reply sits under the question already, so the original link on the first line is left out.
 const SLACK_LINK_LINE = /^<?https:\/\/[a-z0-9-]+\.slack\.com\/archives\/\S+>?$/;
 export function threadText(text: string): string {

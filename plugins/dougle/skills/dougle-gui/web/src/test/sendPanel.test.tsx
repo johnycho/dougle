@@ -59,10 +59,21 @@ describe('Slack send panel targets', () => {
     expect(q('[data-target-hint]').textContent).toBe('보낼 곳을 고르거나 스레드 링크를 넣어 주세요.');
   });
 
-  it('sends the answer as it is without its sources in raw mode', async () => {
+  it('sends the answer as it is without its sources, signed, in raw mode', async () => {
     await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
     await act(async () => { fireEvent.click(q('input[name=mode][value=raw]')); });
-    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('답변');
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('답변\n\n**✦ dougle**');
     expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(false);
+  });
+
+  it('keeps the Slack preview in step with a switch of what to send', async () => {
+    await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
+    fireEvent.click(q('[data-view=preview]'));
+    expect(q('[data-preview] .slack-text').textContent).toContain('기존과 달라진 점');
+    await act(async () => { fireEvent.click(q('input[name=mode][value=raw]')); });
+    const shown = q('[data-preview] .slack-text').textContent || '';
+    expect(shown).toContain('답변');
+    expect(shown).not.toContain('기존과 달라진 점');
+    expect(shown).toContain('✦ dougle');
   });
 });

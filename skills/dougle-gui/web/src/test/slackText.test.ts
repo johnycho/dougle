@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { destId, threadText, toStandardMarkdown, withoutSources } from '../lib/slackText';
+import { destId, threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
 
 describe('toStandardMarkdown', () => {
   it('turns Slack mrkdwn bold and bullets into standard Markdown', () => {
@@ -23,6 +23,13 @@ describe('send text helpers', () => {
   it('drops the sources list and its markers when asked', () => {
     expect(withoutSources('답 [1] 입니다 [2, 3]\n\n**출처**\n1. a')).toBe('답 입니다');
     expect(withoutSources('링크 [1](https://x) 유지')).toBe('링크 [1](https://x) 유지');
+  });
+
+  it('ends every message with the Dougle signature once', () => {
+    expect(withSignature('답변입니다.\n')).toBe('답변입니다.\n\n**✦ dougle**');
+    expect(withSignature('답변\n\n**✦ dougle**')).toBe('답변\n\n**✦ dougle**');
+    expect(withSignature('답변\n*✦ dougle*')).toBe('답변\n*✦ dougle*');
+    expect(withSignature('  ')).toBe('');
   });
 
   it('leaves the original link out of a thread reply', () => {
