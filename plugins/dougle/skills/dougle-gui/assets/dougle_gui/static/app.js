@@ -39,6 +39,8 @@ const ERRORS = {
   gh_switch_failed: 'GitHub 계정을 바꾸지 못했습니다.',
   gh_switch_runs_active: '실행 중인 작업이 끝난 뒤 계정을 바꿔 주세요. 작업 도중 계정이 바뀌면 두 계정이 섞입니다.',
   aws_cli_not_found: 'aws CLI 를 찾지 못했습니다. AWS CLI(또는 saml2aws)를 설치해 주세요.',
+  slack_connect_unsupported_os: '터미널 창 열기는 macOS 에서만 됩니다. 터미널에서 claude 를 실행한 뒤 /mcp 로 Slack 을 연결해 주세요.',
+  slack_connect_terminal_failed: '터미널을 열지 못했습니다. 처음이면 macOS 가 터미널 제어 권한을 묻습니다. 허용한 뒤 다시 누르거나, 터미널에서 claude 를 실행한 뒤 /mcp 로 Slack 을 연결해 주세요.',
   aws_login_unsupported_os: '터미널 창 자동 열기는 macOS 에서만 됩니다. 터미널에서 직접 로그인해 주세요.',
   plugin_update_runs_active: '실행 중인 작업이 끝난 뒤 업데이트해 주세요.',
   plugin_update_failed: '플러그인을 업데이트하지 못했습니다. 터미널에서 claude plugin update dougle@dougle-marketplace 를 실행해 보세요.',
@@ -135,6 +137,13 @@ function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function h(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
+
+// A connector (MCP) the run reached for while the Claude CLI could not use it: how to connect it, then continue.
+function connectorNotice(event) {
+  const name = String(event.name || '').replace(/^claude\.ai\s+/, '');
+  const why = event.status === 'needs-auth' || /auth/.test(event.status || '') ? '로그인이 필요합니다' : '연결되어 있지 않습니다';
+  return h(`<div class="notice warn">이 작업에 <strong>${esc(name)}</strong> 연결이 필요한데 ${why}. Claude Code 에서 <code>/mcp</code> 로 ${esc(name)} 을 연결한 뒤, 아래 "이어서 지시하기"로 다시 요청해 주세요.${name === 'Slack' ? ' 좌하단 상태의 Slack 줄에서도 연결할 수 있습니다.' : ''}</div>`);
+}
 function setView(html) { view.innerHTML = html; view.focus({ preventScroll: true }); }
 // Each top-level list table goes into its own box that scrolls sideways when the table is wider than the page.
 // Tables nested in another table's row scroll with that table.
@@ -339,7 +348,7 @@ function jobStateHtml(last) {
 function renderRun(container, runId, { onFinish, onState, showPrompt = true } = {}) {
   const box = h(`<div class="run"><div class="head"><div class="title"></div><div class="row"><span class="state"></span><button class="danger cancel" hidden>취소</button></div></div>
     <div class="progress"></div>
-    <details class="log" open><summary>진행 과정</summary><div class="steps"></div></details><div class="approvals"></div><div class="questions"></div><div class="denials"></div><div class="answer"></div><div class="slack-send"></div></div>`);
+    <details class="log" open><summary>진행 과정</summary><div class="steps"></div></details><div class="connectors"></div><div class="approvals"></div><div class="questions"></div><div class="denials"></div><div class="answer"></div><div class="slack-send"></div></div>`);
   container.appendChild(box);
   const steps = box.querySelector('.steps');
   const answer = box.querySelector('.answer');
@@ -516,6 +525,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
         ? h(`<div class="skip" title="${esc(event.text)}">- 권한 밖이라 건너뜀 (다른 방법으로 다시 시도합니다)</div>`)
         : h(`<div class="err">- 도구 오류: ${esc(event.text)}</div>`));
     }
+    else if (event.kind === 'connector_needed') box.querySelector('.connectors').appendChild(connectorNotice(event));
     else if (event.kind === 'stderr') steps.appendChild(h(`<div class="err">- ${esc(event.text)}</div>`));
     else if (event.kind === 'approval') { approvalCard(event); report(); drawProgress(); refreshActive(); }
     else if (event.kind === 'approval_done') { approvalDone(event); report(); drawProgress(); refreshActive(); }
@@ -1164,10 +1174,24 @@ async function pageBot() {
   setView(`<h1 id="slack-page">Slack</h1><p class="sub">더글 Slack 봇을 시작·중지하고 점검합니다. 질문하기 결과를 보낼 Slack 대상도 여기서 관리합니다. 모든 동작은 이 PC의 <code>dougle-bot</code> 명령으로 실행합니다.</p>
     <div class="panel" id="bot-panel"></div>
     <div class="panel" id="dest-panel"></div>
-    <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2><p class="hint" style="margin-top:-4px">채널을 읽는 데 Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 필요합니다. 연결되지 않았다면 Claude Code 에서 <code>/mcp</code> 로 Slack 을 연결해 주세요.</p>
+    <div id="slack-connector"></div>
+    <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2>
     ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td class="nowrap">${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
   drawBot(data);
   drawDestinations(dests);
+  slackConnectorNotice();
+}
+
+// Monitoring and the bot's Slack thread reads go through the Claude CLI's Slack connector. The page checks it
+// when opened and asks to connect only when it is not connected.
+async function slackConnectorNotice() {
+  const box = document.getElementById('slack-connector');
+  if (!box) return;
+  let state;
+  try { ({ state } = await api('/api/slack/connector')); } catch (_) { return; }
+  if (state === 'ok' || state === 'unknown') { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="notice warn">Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 ${state === 'not_logged_in' ? '로그인되지 않았습니다' : '없습니다'}. 문의 채널 모니터링과, 봇이 답변할 때 Slack 스레드를 읽는 데 필요합니다. Claude Code 에서 <code>/mcp</code> 로 Slack 을 연결한 뒤 <button type="button" class="mini" data-connector-recheck>다시 확인</button> 을 눌러 주세요.</div>`;
+  box.querySelector('[data-connector-recheck]').addEventListener('click', slackConnectorNotice);
 }
 
 // The bot panel: state, settings and actions. `note` is the message of the last action, kept across redraws.
@@ -1592,10 +1616,13 @@ async function pageRun(id) {
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
 let awsExpiryTimer = null;
 // What the one-line summary shows; filled by whoami(), the expiry timer and the plugin check.
-const foot = { gh: null, aws: null, awsLeft: null, update: null, plugin: true, claude: true, gui: null, open: false };
+const foot = { gh: null, aws: null, awsLeft: null, slack: null, update: null, plugin: true, claude: true, gui: null, open: false };
 const CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+// The Claude CLI's Slack connector: monitoring and the bot's Slack thread reads go through it. The CLI does not say
+// which Slack account it signed in with, so the row shows the connection state.
+const SLACK_STATE = { ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
 function summaryRows(ghSw, placeholder = '') {
-  return ['GitHub', 'AWS', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v">${placeholder}</span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
+  return ['GitHub', 'AWS', 'Slack', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v">${placeholder}</span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
 }
 // Collapsed rows: who or which version when fine, otherwise what needs attention.
 function drawSummary() {
@@ -1608,6 +1635,7 @@ function drawSummary() {
   const list = [
     ['GitHub', ...(foot.gh ? ['ok', foot.gh] : ['bad', '로그인 필요'])],
     ['AWS', ...aws],
+    ['Slack', ...(SLACK_STATE[foot.slack] || ['', ''])],
     ['버전', ...(!foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
       : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', foot.version])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
@@ -1706,15 +1734,19 @@ async function whoami() {
       ${aws && aws.expires ? `<div class="kv-sub" id="aws-expiry" data-expires="${esc(aws.expires)}"></div>` : ''}
       ${who.aws_login ? `<button class="mini end" id="aws-login" title="터미널 창에서 ${esc(who.aws_login)} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.">${aws ? '재로그인' : '로그인'}</button>` : ''}
     </div>
+    ${who.slack && who.slack !== 'unknown' ? `<div class="foot-card">
+      <div class="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span class="k">Slack</span><span class="v"><i class="dot ${SLACK_STATE[who.slack][0]}"></i>${SLACK_STATE[who.slack][1]}</span></div>
+      <button class="mini end" id="slack-connect" title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인).">${who.slack === 'ok' ? '다시 연결·계정 바꾸기' : '연결'}</button>
+    </div>` : ''}
     <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">버전</span><span class="v">확인 중…</span></div></div>
     <div class="foot-card" id="env">
       <div class="kv" title="${esc(who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.')}"><span class="k">Claude</span><span class="v"><i class="dot ${who.claude.path ? 'ok' : 'bad'}"></i>${who.claude.path ? esc(who.claude.version ? `v${who.claude.version}` : '연결됨') : '찾지 못함'}</span></div>
-      <div class="kv"><span class="k">Slack</span><span class="v" id="env-bot">확인 중…</span></div>
+      <div class="kv"><span class="k">Slack 봇</span><span class="v" id="env-bot">확인 중…</span></div>
       <div class="kv" title="${esc(cfg.store)}"><span class="k">저장소</span><span class="v" id="env-store">${esc(cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~'))}</span></div>
     </div>
     </div>
     <div class="status-summary" id="status-summary" role="button" tabindex="0" aria-controls="status-panel" aria-expanded="false" title="계정·스킬·환경 상태. 누르면 자세히 보고 로그인·전환·업데이트할 수 있습니다."><div class="status-items" id="status-items">${summaryRows(ghSw)}</div></div></div>`;
-  Object.assign(foot, { gh: who.gh, aws, awsLeft: null, awsLabel: aws ? aws.role || aws.account : '',
+  Object.assign(foot, { gh: who.gh, aws, slack: who.slack, awsLeft: null, awsLabel: aws ? aws.role || aws.account : '',
     claude: who.claude.path ? (who.claude.version ? `v${who.claude.version}` : '연결됨') : null });
   bindStatusPanel();
   drawSummary();
@@ -1735,6 +1767,8 @@ async function whoami() {
   }
   const login = document.getElementById('aws-login');
   if (login) login.addEventListener('click', () => awsLogin(aws));
+  const slackButton = document.getElementById('slack-connect');
+  if (slackButton) slackButton.addEventListener('click', () => slackConnect(who.slack));
   document.querySelectorAll('#whoami [data-gh-switch]').forEach(ghSwitch => {
     const menu = ghSwitch.nextElementSibling;
     const close = () => { menu.hidden = true; ghSwitch.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey); };
@@ -1825,13 +1859,34 @@ async function envStatus() {
   const bot = document.getElementById('env-bot');
   const store = document.getElementById('env-store');
   api('/api/bot').then(({ bot: b }) => {
-    const state = !b.installed ? ['', '설치 안 됨'] : b.error ? ['bad', '상태 확인 실패']
+    const state = !b.installed || (b.status && b.status.runtime_installed === false) ? ['', '설치 안 됨'] : b.error ? ['bad', '상태 확인 실패']
       : b.status ? (b.status.running ? ['ok', '실행 중'] : ['warn', '중지됨']) : ['', '알 수 없음'];
     bot.innerHTML = `<a href="#/bot"><i class="dot ${state[0]}"></i>${state[1]}</a>`;
   }).catch(() => { bot.textContent = '확인 실패'; });
   api('/api/overview').then(o => {
     store.parentElement.insertAdjacentHTML('afterend', `<div class="kv-sub">${o.exists ? `주제 ${o.topics}개 · 소스 ${o.sources}개` : '아직 없음'}</div>`);
   }).catch(() => {});
+}
+
+// The Slack connector signs in through the Claude CLI's own /mcp flow in a terminal window, which closes by itself
+// once it is connected (or when claude is quit, for a re-authentication); the row updates when the window is done.
+let slackPoll = null;
+async function slackConnect(before) {
+  const button = document.getElementById('slack-connect');
+  try { await api('/api/slack/connect', { body: { connected: before === 'ok' } }); } catch (e) { return alert(message(e.message || e)); }
+  button.disabled = true;
+  button.textContent = '터미널에서 연결 중…';
+  const started = Date.now();
+  clearInterval(slackPoll);
+  slackPoll = setInterval(async () => {
+    let state;
+    try { state = await api('/api/slack/connect'); } catch (_) { return; }
+    if (state.connect !== 'running' || Date.now() - started > 11 * 60 * 1000) {
+      if (state.connect === 'error') alert('Slack 연결 창을 열거나 확인하지 못했습니다. 터미널에서 claude 를 실행한 뒤 /mcp 로 Slack 을 연결해 주세요.');
+      clearInterval(slackPoll);
+      whoami();
+    }
+  }, 3000);
 }
 
 // The login runs in a terminal (password, MFA, role); watch the caller identity until it changes.

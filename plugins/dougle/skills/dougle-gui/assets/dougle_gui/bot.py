@@ -107,6 +107,28 @@ def bot_status(bot_bin: str = "dougle-bot") -> dict:
         return {"installed": True, "error": "status_timeout" if exc.code == "bot_timeout" else exc.code}
 
 
+SLACK_CONNECTOR = "claude.ai Slack"
+
+
+def slack_connector(claude: str | None) -> str:
+    """Whether the Claude CLI's Slack connector is connected: ok, not_logged_in, missing or unknown.
+
+    Inquiry-channel monitoring and the bot's Slack thread reads go through it; only its status line is read.
+    """
+    if not claude:
+        return "unknown"
+    try:
+        done = subprocess.run([claude, "mcp", "get", SLACK_CONNECTOR], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=STATUS_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    if "Connected" in done.stdout:
+        return "ok"
+    if "Status:" in done.stdout:
+        return "not_logged_in"
+    return "missing"
+
+
 def doctor_checks(data: dict) -> dict:
     """Doctor results as short words only (present/missing/ok/…); anything else is dropped."""
     return {k: v for k, v in data.items()

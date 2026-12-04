@@ -13,6 +13,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -255,6 +256,39 @@ def _tool_summary(name: str, data: dict) -> str:
     return ""
 
 
+# A connector the run needs but the Claude CLI could not use: the run view asks to connect it with /mcp.
+SLACK_CONNECTOR = "claude.ai Slack"
+_SLACK_LINK = re.compile(r"https://[a-z0-9.-]+\.slack\.com/", re.I)
+_UNAVAILABLE = re.compile(r"no such tool available|needs authentication|not connected|authentication required", re.I)
+
+
+def _tool_prefix(server: str) -> str:
+    return "mcp__" + re.sub(r"[^A-Za-z0-9]", "_", server) + "__"
+
+
+def connectors_for_input(text: str, down: dict[str, str]) -> list[str]:
+    """Connectors the request itself points at (a Slack link) that are not connected."""
+    return [SLACK_CONNECTOR] if SLACK_CONNECTOR in down and _SLACK_LINK.search(text or "") else []
+
+
+def connectors_used(event: dict, down: dict[str, str]) -> list[str]:
+    """Connectors a tool call or tool error shows the run reached for while they were not usable."""
+    if event["kind"] == "tool":
+        name = str(event.get("name", ""))
+        return [server for server in down if name.startswith(_tool_prefix(server))]
+    text = str(event.get("text", ""))
+    if not _UNAVAILABLE.search(text):
+        return []
+    hits = [server for server in down if _tool_prefix(server) in text or server in text]
+    if not hits and "slack" in text.lower():
+        hits = [SLACK_CONNECTOR]
+    return hits
+
+
+def connector_needed(name: str, status: str) -> dict:
+    return {"kind": "connector_needed", "name": name, "status": status}
+
+
 def translate(line: str) -> list[dict]:
     """Convert one stream-json line from the Claude CLI into GUI events."""
     try:
@@ -267,6 +301,10 @@ def translate(line: str) -> list[dict]:
     events: list[dict] = []
     if kind == "system" and data.get("subtype") == "init":
         events.append({"kind": "session", "session": data.get("session_id")})
+        down = {str(s.get("name")): str(s.get("status")) for s in data.get("mcp_servers") or []
+                if isinstance(s, dict) and s.get("name") and s.get("status") not in ("connected", None)}
+        if down:
+            events.append({"kind": "connectors", "down": down})
     elif kind == "assistant":
         for part in (data.get("message") or {}).get("content") or []:
             if part.get("type") == "text" and part.get("text"):
@@ -543,8 +581,23 @@ class Runner:
 
     def _pump(self, run: Run) -> None:
         assert run.process and run.process.stdout
+        down: dict[str, str] = {}
+        noticed: set[str] = set()
+
+        def need(names: list[str]) -> None:
+            for name in names:
+                if name not in noticed:
+                    noticed.add(name)
+                    run.emit(connector_needed(name, down.get(name, "failed")))
+
         for line in run.process.stdout:
             for event in translate(line):
+                if event["kind"] == "connectors":
+                    down = event["down"]
+                    need(connectors_for_input(run.title, down))
+                    continue
+                if event["kind"] in ("tool", "tool_error"):
+                    need(connectors_used(event, down))
                 if event["kind"] == "session" and event.get("session"):
                     run.session = event["session"]
                 if event["kind"] == "result":

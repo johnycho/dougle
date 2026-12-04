@@ -69,8 +69,11 @@ def test_whoami_and_gh_switch_routes(server, monkeypatch):
     monkeypatch.setattr(account, "aws_identity", lambda: {"account": "123", "role": "Dev", "profile": "default",
                                                           "expires": None})
     monkeypatch.setattr(account, "switch_gh", lambda login: switched.append(login))
+    from dougle_gui import bot
+    monkeypatch.setattr(bot, "slack_connector", lambda claude: "not_logged_in")
     status, who, _ = request(app, "GET", "/api/whoami")
     assert status == 200 and who["gh"] == "me" and who["gh_accounts"] == ["me", "work"]
+    assert who["slack"] == "not_logged_in"
     assert who["aws"]["role"] == "Dev" and "path" in who["claude"]
     status, _, _ = request(app, "POST", "/api/gh/switch", body={"login": "work"})
     assert status == 200 and switched == ["work"]
@@ -141,3 +144,45 @@ def test_plugin_state_reads_install_and_marketplace(tmp_path):
         """)
     state = Plugin(gh_bin=str(gh), home=tmp_path).state()
     assert state == {"installed": "0.8.30", "latest": "0.9.1", "update_available": True}
+
+
+def test_slack_connector_reads_the_cli_status(tmp_path):
+    from dougle_gui import bot
+
+    claude = _write_exe(tmp_path / "claude", """\
+        #!{python}
+        import sys
+        print("claude.ai Slack:\\n  Status: " + ("✔ Connected" if sys.argv[1:4] == ["mcp", "get", "claude.ai Slack"] else "x"))
+        """)
+    assert bot.slack_connector(str(claude)) == "ok"
+    claude.write_text(claude.read_text().replace("✔ Connected", "! Needs authentication"))
+    assert bot.slack_connector(str(claude)) == "not_logged_in"
+    claude.write_text(f"#!{sys.executable}\nprint('No MCP server found')\n")
+    assert bot.slack_connector(str(claude)) == "missing"
+    assert bot.slack_connector(None) == "unknown"
+
+
+def test_runs_ask_to_connect_a_connector_only_when_reached_for():
+    from dougle_gui import runs
+
+    init = json.dumps({"type": "system", "subtype": "init", "session_id": "s",
+                       "mcp_servers": [{"name": "claude.ai Slack", "status": "needs-auth"},
+                                       {"name": "claude.ai Gmail", "status": "connected"}]})
+    events = runs.translate(init)
+    down = next(e["down"] for e in events if e["kind"] == "connectors")
+    assert down == {"claude.ai Slack": "needs-auth"}
+    assert runs.connectors_for_input("https://kurly.slack.com/archives/C1/p1 이 스레드 요약", down) == ["claude.ai Slack"]
+    assert runs.connectors_for_input("배송 정책 알려줘", down) == []
+    assert runs.connectors_used({"kind": "tool", "name": "mcp__claude_ai_Slack__slack_read_thread"}, down) == ["claude.ai Slack"]
+    assert runs.connectors_used({"kind": "tool", "name": "Read"}, down) == []
+    assert runs.connectors_used({"kind": "tool_error", "text": "No such tool available: mcp__claude_ai_Slack__x"}, down) == ["claude.ai Slack"]
+    assert runs.connectors_used({"kind": "tool_error", "text": "file not found"}, down) == []
+
+
+def test_slack_connect_script_watches_only_a_new_connection():
+    script = account._slack_script("/opt/homebrew/bin/claude", False)
+    assert "mcp get" in script and "claude.ai Slack" in script and "set armed to true" in script
+    assert "/mcp" in script and "pkill -TERM -t" in script
+    # Already connected (switching accounts): it closes only after a sign-out and a new sign-in.
+    again = account._slack_script("/opt/homebrew/bin/claude", True)
+    assert "set armed to false" in again and again.count("set armed to true") == 1

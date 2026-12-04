@@ -16,6 +16,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -128,12 +129,104 @@ def aws_identity() -> dict | None:
     return _identity(data.get("Account"), str(data.get("Arn") or ""), expires)
 
 
-def whoami() -> dict:
+def whoami(claude: str | None = None) -> dict:
     # The checks are independent and each waits on a CLI, so they run side by side.
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    from .bot import slack_connector
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
         gh, accounts, aws = pool.submit(gh_user), pool.submit(gh_accounts), pool.submit(aws_identity)
+        slack = pool.submit(slack_connector, claude)
         return {"gh": gh.result(), "gh_accounts": accounts.result(), "aws": aws.result(),
-                "aws_login": login_command()}
+                "aws_login": login_command(), "slack": slack.result()}
+
+
+# Last Slack connect window: "running", then "ok" (connected and closed), "closed" (the person quit claude) or "error".
+slack_state = {"connect": None}
+_SLACK_HINT = "Slack 연결: /mcp 를 입력하고 Slack 을 골라 연결(또는 다시 인증)해 주세요. 연결되면 이 창은 자동으로 닫힙니다."
+
+
+def _applescript_text(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _slack_script(claude: str, connected_before: bool) -> str:
+    # The tab runs claude, where /mcp signs the connector in through the browser. The connector's status is checked
+    # every 2 seconds; once it has been seen not connected and then turns connected, the processes on the tab's tty
+    # are ended and the window closes. Switching accounts clears the sign-in first, so that case closes the moment
+    # the new sign-in completes, too.
+    quoted = shlex.quote(claude)
+    command = _applescript_text(f"printf '%s\\n\\n' {shlex.quote(_SLACK_HINT)}; {quoted}; exit")
+    check = _applescript_text(f"{quoted} mcp get {shlex.quote('claude.ai Slack')} 2>/dev/null || true")
+    armed = "false" if connected_before else "true"
+    return f'''
+set previousApp to ""
+try
+  tell application "System Events" to set previousApp to bundle identifier of first application process whose frontmost is true
+end try
+set terminalWasRunning to application "Terminal" is running
+tell application "Terminal"
+  activate
+  -- Terminal opens a window of its own when it launches; the command goes there instead of a second window.
+  if terminalWasRunning then
+    set connectTab to do script "{command}"
+  else
+    set tries to 0
+    repeat while (count of windows) = 0 and tries < 50
+      delay 0.1
+      set tries to tries + 1
+    end repeat
+    set connectTab to do script "{command}" in window 1
+  end if
+  set connectWindow to id of (first window whose tabs contains connectTab)
+  set tabTty to tty of connectTab
+  set outcome to "closed"
+  set armed to {armed}
+  set waited to 0
+  repeat while waited < {LOGIN_WAIT_SECONDS}
+    delay 2
+    set waited to waited + 2
+    if not (busy of connectTab) then exit repeat
+    if (do shell script "{check}") contains "Connected" then
+      if armed then
+        set outcome to "ok"
+        do shell script "pkill -TERM -t " & quoted form of (text 6 thru -1 of tabTty) & " || true"
+        delay 1
+        exit repeat
+      end if
+    else
+      set armed to true
+    end if
+  end repeat
+  try
+    close (window id connectWindow) saving no
+  end try
+  if previousApp is not "" then do shell script "open -b " & quoted form of previousApp
+  return outcome
+end tell
+'''
+
+
+def _wait_slack(script: str) -> None:
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
+                              timeout=LOGIN_WAIT_SECONDS + 60)
+        out = done.stdout.strip()
+        slack_state["connect"] = out if done.returncode == 0 and out in ("ok", "closed") else "error"
+    except (OSError, subprocess.TimeoutExpired):
+        slack_state["connect"] = "error"
+
+
+def open_slack_connect(claude: str | None, connected_before: bool) -> None:
+    """Open the Claude CLI in a Terminal window, where `/mcp` connects, re-authenticates or switches the Slack account.
+
+    The sign-in is the CLI's own browser flow; the window closes by itself once the connector is connected.
+    """
+    if not claude:
+        raise AccountError("claude_not_found", 503)
+    if sys.platform != "darwin" or shutil.which("osascript") is None:
+        raise AccountError("slack_connect_unsupported_os", 503)
+    slack_state["connect"] = "running"
+    threading.Thread(target=_wait_slack, args=(_slack_script(claude, connected_before),), daemon=True).start()
 
 
 def login_command() -> str | None:
@@ -157,9 +250,20 @@ set previousApp to ""
 try
   tell application "System Events" to set previousApp to bundle identifier of first application process whose frontmost is true
 end try
+set terminalWasRunning to application "Terminal" is running
 tell application "Terminal"
   activate
-  set loginTab to do script "{command}; {_MARK}"
+  -- Terminal opens a window of its own when it launches; the command goes there instead of a second window.
+  if terminalWasRunning then
+    set loginTab to do script "{command}; {_MARK}"
+  else
+    set tries to 0
+    repeat while (count of windows) = 0 and tries < 50
+      delay 0.1
+      set tries to tries + 1
+    end repeat
+    set loginTab to do script "{command}; {_MARK}" in window 1
+  end if
   set loginWindow to id of (first window whose tabs contains loginTab)
   set waited to 0
   repeat while waited < {LOGIN_WAIT_SECONDS}

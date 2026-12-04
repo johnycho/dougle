@@ -315,9 +315,11 @@ def make_handler(app: App):
                     "auto_approve": app.runner.auto_approve,
                 })
             if path == "/api/whoami":
-                return self._json(200, account.whoami() | {"claude": app.claude()})
+                return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
+            if path == "/api/slack/connect":
+                return self._json(200, account.slack_state)
             if path == "/api/plugin":
                 return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1")
                                   | app.gui.state())
@@ -347,6 +349,8 @@ def make_handler(app: App):
             if path == "/api/bot":
                 return self._json(200, {"bot": bot_status(app.bot_bin), "schedules": store.schedules(),
                                         "doctor": app.last_doctor})
+            if path == "/api/slack/connector":
+                return self._json(200, {"state": bot.slack_connector(app.runner.claude_path())})
             if path == "/api/bot/secrets-guide":
                 return self._json(200, bot.secrets_guide(app.bot_bin))
             if path == "/api/slack/destinations":
@@ -466,9 +470,12 @@ def make_handler(app: App):
                     if app.runner.active() is not None:
                         raise RunError("gh_switch_runs_active", 409)
                     account.switch_gh(str(data.get("login", "")))
-                    return self._json(200, account.whoami() | {"claude": app.claude()})
+                    return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
                 if url.path == "/api/aws/login":
                     return self._json(200, {"command": account.open_aws_login()})
+                if url.path == "/api/slack/connect":
+                    account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
+                    return self._json(200, account.slack_state)
                 if url.path == "/api/plugin/update":
                     if app.runner.active() is not None:
                         raise RunError("plugin_update_runs_active", 409)
