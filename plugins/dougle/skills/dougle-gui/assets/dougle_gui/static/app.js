@@ -1756,8 +1756,8 @@ function drawSummary() {
     ['GitHub', ...(foot.gh ? ['ok', foot.gh] : ['bad', '로그인 필요'])],
     ['AWS', ...aws],
     ['Slack', ...(SLACK_STATE[foot.slack] || ['', ''])],
-    ['Dougle', ...(foot.plugin && !foot.version ? ['checking', ''] : !foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
-      : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', foot.version])],
+    ['Dougle', ...(foot.plugin && !foot.version ? ['checking', ''] : !foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `v${foot.update} 업데이트 있음`]
+      : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', `v${foot.version}`])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
   ];
   list.forEach(([k, c, v]) => {
@@ -1934,11 +1934,11 @@ async function pluginBadge() {
   const seen = JSON.stringify([st.installed, st.latest, st.update_available, st.restart_needed]);
   if (seen === pluginSeen || pluginBusy) return;
   pluginSeen = seen;
-  const label = st.update_available ? `${esc(st.latest)} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트';
+  const label = st.update_available ? `v${esc(st.latest)} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트';
   const tip = st.restart_needed && !st.update_available
     ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 다시 시작하면 화면에도 적용됩니다.`
     : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
-  el.innerHTML = `<div class="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span class="k">Dougle</span><span class="v">${st.installed ? esc(st.installed) : '설치 안 됨'}</span><button class="mini${st.update_available || st.restart_needed ? ' primary' : ''}" id="plugin-action" title="${esc(tip)}">${label}</button></div>`;
+  el.innerHTML = `<div class="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span class="k">Dougle</span><span class="v">${st.installed ? `v${esc(st.installed)}` : '설치 안 됨'}</span><button class="mini${st.update_available || st.restart_needed ? ' primary' : ''}" id="plugin-action" title="${esc(tip)}">${label}</button></div>`;
   document.getElementById('plugin-action').addEventListener('click', async ev => {
     const button = ev.target;
     pluginBusy = true;
