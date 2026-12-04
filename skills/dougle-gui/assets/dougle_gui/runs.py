@@ -105,6 +105,15 @@ PUBLISH_PREPARE_NOTE = (
     "사용자가 GUI에서 확인하면 같은 세션에서 게시를 이어갑니다."
 )
 PUBLISH_CONFIRM_TEXT = "확인했습니다. 방금 보고한 범위 그대로 게시해 주세요. 범위가 달라졌다면 게시하지 말고 알려 주세요."
+# The preparation writes its comparison with the remote package here; the run view offers its items to pick.
+PUBLISH_PLAN_NOTE = (
+    "원격과 비교한 결과(올리거나 바꿀 항목, 지울 항목, 지울 수 없어 남는 항목, 아직 가져오지 않은 원격 지식 수)를 "
+    "공유 규칙의 비교 계획 형식(dougle-publish-plan/v1) JSON으로 다음 파일에 쓰세요: {path}"
+)
+PLAN_FORMAT = "dougle-publish-plan/v1"
+PLAN_GROUPS = ("add", "remove", "kept")
+MAX_PLAN_ITEMS = 2000
+MAX_PLAN_BYTES = 2_000_000
 
 # A `claude -p` run has no one to answer AskUserQuestion, so it is blocked and the model is told how to ask instead.
 NO_PROMPT_TOOLS = ("AskUserQuestion",)
@@ -380,8 +389,11 @@ class Runner:
         approval_timeout: float = APPROVAL_TIMEOUT,
         auto_approve: bool = False,
         store: RunStore | None = None,
+        plan_dir: Path | None = None,
     ):
         self.claude_bin = claude_bin
+        # Where publish preparations write their comparison with the remote package; None turns the picking off.
+        self.plan_dir = Path(plan_dir) if plan_dir else None
         # When on, every prompt is allowed without a card; tools blocked outright still never run.
         self.auto_approve = auto_approve
         # Set by the server once it knows its port; None means prompts are denied automatically.
@@ -412,11 +424,12 @@ class Runner:
         ask: tuple[str, ...] = (),
         run_id: str = "",
         secret: str = "",
+        allow: tuple[str, ...] = (),
     ) -> list[str]:
         binary = self.claude_path()
         if binary is None:
             raise RunError("claude_not_found", 503)
-        allowed = list(self.allowed_tools)
+        allowed = [*self.allowed_tools, *allow]
         if self.approval_url:
             allowed += [PROMPT_TOOL, ASK_TOOL]
         args = [
@@ -505,10 +518,61 @@ class Runner:
             blocked = PUBLISH_PREPARE_BLOCKED
             ask = PUBLISH_PREPARE_ASK
             phase = "prepare"
+            if self.plan_dir is not None:
+                return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
+                                    parent=parent, source=source, plan=True)
         return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
                             parent=parent, source=source)
 
-    def confirm_publish(self, run_id: str) -> Run:
+    def plan_path(self, run_id: str) -> Path | None:
+        if self.plan_dir is None or not re.fullmatch(r"[0-9a-f]{12}", run_id):
+            return None
+        return self.plan_dir / f"{run_id}.json"
+
+    def plan(self, run_id: str) -> dict:
+        """The comparison a finished publish preparation wrote, reduced to the fields the run view shows.
+
+        The file comes from the model, so anything malformed is refused rather than guessed into shape."""
+        run = self.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        path = self.plan_path(run_id)
+        if run.kind != "publish" or run.phase != "prepare" or path is None or not path.is_file():
+            raise RunError("plan_not_found", 404)
+        try:
+            if path.stat().st_size > MAX_PLAN_BYTES:
+                raise RunError("plan_invalid", 422)
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RunError("plan_invalid", 422) from exc
+        if not isinstance(data, dict) or data.get("format") != PLAN_FORMAT:
+            raise RunError("plan_invalid", 422)
+        plan = {name: str(data.get(name) or "")[:300] for name in ("repository", "branch", "package", "remote_commit")}
+        seen: set[str] = set()
+        for group in PLAN_GROUPS:
+            items = data.get(group) or []
+            if not isinstance(items, list) or len(items) > MAX_PLAN_ITEMS:
+                raise RunError("plan_invalid", 422)
+            plan[group] = []
+            for item in items:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
+                    raise RunError("plan_invalid", 422)
+                item_id = item["id"].strip()[:200]
+                if group != "kept" and item_id in seen:
+                    raise RunError("plan_invalid", 422)
+                seen.add(item_id)
+                plan[group].append({
+                    "id": item_id,
+                    "kind": "source" if item.get("kind") == "source" else "claim",
+                    "change": str(item.get("change") or "")[:20],
+                    "statement": " ".join(str(item.get("statement") or "").split())[:500],
+                    "reason": " ".join(str(item.get("reason") or "").split())[:300],
+                })
+        remote_new = data.get("remote_new")
+        plan["remote_new"] = remote_new if isinstance(remote_new, int) and remote_new >= 0 else 0
+        return plan
+
+    def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
@@ -518,24 +582,58 @@ class Runner:
             raise RunError("preparation_not_finished", 409)
         if any(run.parent == parent.id for run in self.runs.values()):
             raise RunError("already_confirmed", 409)
-        return self._launch(
-            "publish", parent.title, "confirm", PUBLISH_CONFIRM_TEXT, session=parent.session, blocked=(),
-            parent=parent,
+        text = PUBLISH_CONFIRM_TEXT if selection is None else self._selection_text(run_id, selection)
+        return self._launch("publish", parent.title, "confirm", text, session=parent.session, blocked=(), parent=parent)
+
+    def _selection_text(self, run_id: str, selection: dict) -> str:
+        """The confirmation for the items picked from the comparison; every ID must come from that comparison."""
+        plan = self.plan(run_id)
+        if not isinstance(selection, dict):
+            raise RunError("invalid_selection")
+        picked = {}
+        for group in ("add", "remove"):
+            ids = selection.get(group) or []
+            offered = {item["id"] for item in plan[group]}
+            if not isinstance(ids, list) or not all(isinstance(i, str) and i in offered for i in ids):
+                raise RunError("invalid_selection")
+            picked[group] = list(dict.fromkeys(ids))
+        if not picked["add"] and not picked["remove"]:
+            raise RunError("empty_selection")
+        add, remove = (", ".join(picked[g]) or "없음" for g in ("add", "remove"))
+        return (
+            "확인했습니다. 원격과 비교한 목록에서 사용자가 고른 항목만 게시해 주세요. "
+            f"올리거나 바꿀 항목 {len(picked['add'])}개: {add}. "
+            f"원격에서 지울 항목 {len(picked['remove'])}개: {remove}. "
+            "고르지 않은 항목은 양쪽 모두 그대로 두세요. "
+            f"비교한 원격 커밋({plan['remote_commit'] or '기록 없음'}) 이후 원격이 바뀌었거나 목록에 없는 항목이 있으면 "
+            "게시하지 말고 알려 주세요."
         )
 
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
-                source: str | None = None) -> Run:
+                source: str | None = None, plan: bool = False) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
+            allow: tuple[str, ...] = ()
+            if plan:
+                path = self.plan_path(run_id)
+                try:
+                    self.plan_dir.mkdir(parents=True, exist_ok=True)
+                    os.chmod(self.plan_dir, 0o700)
+                except OSError as exc:
+                    raise RunError("plan_dir_unavailable", 503) from exc
+                prompt = f"{prompt}\n\n{PUBLISH_PLAN_NOTE.format(path=path)}"
+                # A rule path starting with // is absolute; only this run's plan file may be written there.
+                allow = (f"Write(/{path})",)
             run = Run(
                 id=run_id,
                 kind=kind,
                 title=title[:200],
                 phase=phase,
-                argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret),
+                argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret,
+                               allow=allow),
                 created=time.time(),
                 secret=secret,
                 parent=parent.id if parent else None,

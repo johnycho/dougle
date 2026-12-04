@@ -321,6 +321,8 @@ const statusText = key => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL
 // The running hourglass turns over while a run works; redrawing its element restarts the turn, so callers keep it.
 const runningIcon = () => `<span class="spin" aria-hidden="true">${STATUS_ICON.running}</span>`;
 const runningText = () => `${runningIcon()} ${esc(STATUS_LABEL.running)}`;
+// A sidebar value still being read: the same turning hourglass, so a slow check does not look stuck.
+const checkingText = () => `${runningIcon()} 확인 중…`;
 let activeSources = [];
 function closeStreams() { activeSources.forEach(s => s.close()); activeSources = []; }
 const PHASE_LABEL = { prepare: ' 준비', confirm: ' 게시' };
@@ -598,21 +600,91 @@ async function renderChain(container, rootId) {
     boxes.push(box);
     drawStates();
   };
-  const confirmBox = done => {
+  const confirmBox = async done => {
     if (done.phase !== 'prepare' || done.status !== 'done') return;
+    const confirm = async (body, panel, button) => {
+      button.disabled = true;
+      try { const next = await api(`/api/runs/${done.id}/confirm`, { body }); refreshActive(); add(next); }
+      catch (e) { panel.insertAdjacentHTML('beforeend', errorBox(e)); button.disabled = false; }
+    };
+    let plan = null;
+    try { plan = await api(`/api/runs/${done.id}/plan`); } catch (_) { /* no comparison file: confirm the whole report */ }
+    if (ids[ids.length - 1] !== done.id) return;
+    // The plan arrives after the follow-up box is drawn; it goes right under the preparation, above that box.
+    const place = panel => wrap.insertBefore(panel, wrap.querySelector(':scope > .panel.follow'));
+    if (plan) return place(planPicker(plan, confirm));
     const panel = h(`<div class="panel confirm"><div class="notice warn">위 준비 결과에서 올라갈 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요. 확인을 누르면 같은 세션에서 원격 저장소에 올립니다.</div>
       <div class="row" style="justify-content:flex-end"><button class="primary">이 내용으로 게시</button></div></div>`);
-    wrap.appendChild(panel);
+    place(panel);
     const button = panel.querySelector('button');
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try { const next = await api(`/api/runs/${done.id}/confirm`, { body: {} }); refreshActive(); add(next); }
-      catch (e) { panel.insertAdjacentHTML('beforeend', errorBox(e)); }
-    });
+    button.addEventListener('click', () => confirm({}, panel, button));
   };
   chain.forEach(add);
   // A confirmation sent from another tab continues here.
   onRuns(wrap, list => list.filter(r => rootOf(r) === rootId && !ids.includes(r.id)).sort((a, b) => a.created - b.created).forEach(add));
+}
+
+// The comparison a publish preparation made with the remote package: what goes up or changes and what leaves it,
+// each item picked one by one or a whole group at once. Remote knowledge not fetched yet is only counted, never
+// offered for deletion. Publishing asks once more with the exact picked list.
+const PLAN_CHANGE = { new: '새 항목', changed: '바뀜', conflict: '충돌(양쪽 모두 올림)' };
+function planPicker(plan, confirm) {
+  const groups = [
+    ['add', '올리거나 바꿀 지식', '내 PC에만 있거나 원격과 달라진 지식입니다.'],
+    ['remove', '원격에서 지울 지식', '정리하기로 지운 지식 중 팀 저장소에 남아 있는 것입니다.'],
+  ];
+  const row = (group, item) => `<label class="pick plan-item"><input type="checkbox" name="${group}" value="${esc(item.id)}" checked>
+    <code>${esc(item.id)}</code>${item.kind === 'source' ? ' <span class="chip">소스</span>' : ''} <span class="msg">${esc(item.statement)}</span>
+    ${group === 'add' || item.reason ? `<span class="hint">${esc(group === 'add' ? PLAN_CHANGE[item.change] || '' : item.reason)}</span>` : ''}</label>`;
+  const section = ([group, title, hint]) => plan[group].length ? `<h3><label class="pick"><input type="checkbox" data-all="${group}" checked> ${esc(title)} <span class="chip" data-count="${group}"></span></label></h3>
+    <p class="hint" style="margin-top:0">${esc(hint)}</p><div class="picks">${plan[group].map(item => row(group, item)).join('')}</div>` : '';
+  const target = [plan.repository, plan.branch, plan.package].filter(Boolean).map(esc).join(' · ');
+  const panel = h(`<div class="panel confirm plan"><h2 style="margin-top:0">원격과 비교한 결과</h2>
+    ${target ? `<p class="hint" style="margin-top:0">${target}${plan.remote_commit ? ` · 원격 <code>${esc(plan.remote_commit.slice(0, 12))}</code>` : ''}</p>` : ''}
+    ${plan.add.length || plan.remove.length ? groups.map(section).join('') : '<p class="empty">원격과 다른 점이 없습니다. 올릴 것이 없습니다.</p>'}
+    ${plan.kept.length ? `<details><summary>지울 수 없어 남는 지식 ${plan.kept.length}개</summary><ul>${plan.kept.map(item => `<li><code>${esc(item.id)}</code> ${esc(item.statement)} <span class="hint">${esc(item.reason)}</span></li>`).join('')}</ul></details>` : ''}
+    ${plan.remote_new ? `<div class="notice ok">원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, <a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div>` : ''}
+    <div class="row" style="justify-content:flex-end"><span class="hint" data-picked style="margin-right:auto"></span><button class="primary" data-review>반영하기</button></div>
+    <div data-review-box></div></div>`);
+  const picked = group => [...panel.querySelectorAll(`input[name=${group}]:checked`)].map(i => i.value);
+  const review = panel.querySelector('[data-review]');
+  const sync = () => {
+    panel.querySelectorAll('[data-all]').forEach(head => {
+      const boxes = panel.querySelectorAll(`input[name=${head.dataset.all}]`);
+      const on = [...boxes].filter(b => b.checked).length;
+      head.checked = on > 0 && on === boxes.length;
+      head.indeterminate = on > 0 && on < boxes.length;
+      panel.querySelector(`[data-count=${head.dataset.all}]`).textContent = `${on}/${boxes.length}`;
+    });
+    const up = picked('add').length;
+    const down = picked('remove').length;
+    panel.querySelector('[data-picked]').textContent = `올림 ${up}개 · 삭제 ${down}개 선택`;
+    review.disabled = !(up || down);
+    panel.querySelector('[data-review-box]').innerHTML = '';
+  };
+  panel.querySelectorAll('[data-all]').forEach(head => head.addEventListener('change', () => {
+    panel.querySelectorAll(`input[name=${head.dataset.all}]`).forEach(b => { b.checked = head.checked; });
+    sync();
+  }));
+  panel.querySelectorAll('input[name=add], input[name=remove]').forEach(b => b.addEventListener('change', sync));
+  // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
+  review.addEventListener('click', () => {
+    const selection = { add: picked('add'), remove: picked('remove') };
+    const list = (group, verb) => {
+      const items = plan[group].filter(item => selection[group].includes(item.id));
+      return items.length ? `<h3>${verb} ${items.length}개</h3><ul>${items.map(item => `<li><code>${esc(item.id)}</code> ${esc(item.statement)}</li>`).join('')}</ul>` : '';
+    };
+    const box = panel.querySelector('[data-review-box]');
+    box.innerHTML = `<div class="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.${selection.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
+      ${list('add', '올림')}${list('remove', '삭제')}
+      <div class="row" style="justify-content:flex-end"><button type="button" data-cancel>취소</button><button type="button" class="primary" data-go>이대로 반영</button></div>`;
+    box.querySelector('[data-cancel]').addEventListener('click', () => { box.innerHTML = ''; });
+    const go = box.querySelector('[data-go]');
+    go.addEventListener('click', () => confirm({ selection }, box, go));
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  sync();
+  return panel;
 }
 
 // Suggested follow-ups by kind and outcome: [button label, instruction, fill]. A `fill` one goes into the input to be
@@ -647,7 +719,7 @@ function followBox(wrap, done, onStart) {
   const panel = h(`<form class="panel follow"><label style="margin-top:0">이어서 지시하기</label>
     ${quick.length ? `<div class="row quick">${quick.map(([label, , fill], i) => `<button type="button" data-q="${i}"${fill ? ' title="입력칸에 채운 뒤 내용을 덧붙여 보내 주세요."' : ''}>${esc(label)}${fill ? ' …' : ''}</button>`).join('')}</div>` : ''}
     <textarea name="text" placeholder="같은 세션에서 이어서 할 일을 적어 주세요."></textarea>
-    <p class="hint">${publish ? '이어서 지시해도 게시 준비 단계로 실행되어 원격 저장소에는 쓰지 않습니다. 실제 게시는 "이 내용으로 게시" 버튼으로만 합니다.' : '같은 작업의 대화를 이어 갑니다. 앞에서 읽은 내용과 진행 기록을 그대로 씁니다.'}</p>
+    <p class="hint">${publish ? '이어서 지시해도 게시 준비 단계로 실행되어 원격 저장소에는 쓰지 않습니다. 실제 반영은 위의 확인 버튼으로만 합니다.' : '같은 작업의 대화를 이어 갑니다. 앞에서 읽은 내용과 진행 기록을 그대로 씁니다.'}</p>
     <div class="row" style="justify-content:flex-end"><button class="primary">보내기</button></div></form>`);
   wrap.appendChild(panel);
   const send = async text => {
@@ -983,7 +1055,7 @@ async function pagePublish() {
   let topics = [];
   try { topics = await api('/api/topics'); } catch (_) { /* store may be empty */ }
   const local = topics.filter(t => !t.imported);
-  setView(`<h1>공유하기</h1><p class="sub">내 지식 중 일부를 팀 저장소에 올립니다. 먼저 준비 단계에서 올라갈 내용과 민감정보 검사 결과를 확인하고, 확인 버튼을 눌러야 실제로 올립니다.</p>
+  setView(`<h1>공유하기</h1><p class="sub">내 지식을 팀 저장소의 지식 패키지와 비교해 반영합니다. 준비 단계에서 올리거나 바꿀 지식과 원격에서 지울 지식을 보여 주고, 고른 항목만 한 번 더 확인한 뒤 반영합니다.</p>
     ${flowGuide('publish')}
     <form class="panel" id="publish">
       <label for="publish-repo" style="margin-top:0">대상 저장소</label>
@@ -1030,7 +1102,7 @@ const REMOVE_NOTES = [
   '고른 소스와 지식 패키지, 그리고 그것에만 기댄 지식을 더글에서 지웁니다.',
   '지우기 전에 백업을 남기므로 필요하면 되살릴 수 있습니다.',
   '다른 근거가 있는 지식과 내가 남긴 정정은 남깁니다.',
-  '다음 공유하기 때 팀 저장소의 지식 패키지에서도 빠지고, 팀원의 더글은 다음 가져오기 뒤부터 그 지식을 쓰지 않습니다.',
+  '팀 저장소에는 바로 반영되지 않습니다. 다음 공유하기에서 원격과 비교하면 지운 항목으로 나오고, 골라서 반영하면 팀 저장소에서도 빠집니다.',
   '원본 자료(코드, 문서, DB)는 건드리지 않습니다.',
 ];
 async function pageRemove() {
@@ -1636,7 +1708,7 @@ function drawSummary() {
     ['GitHub', ...(foot.gh ? ['ok', foot.gh] : ['bad', '로그인 필요'])],
     ['AWS', ...aws],
     ['Slack', ...(SLACK_STATE[foot.slack] || ['', ''])],
-    ['버전', ...(!foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
+    ['버전', ...(foot.plugin && !foot.version ? ['checking', ''] : !foot.plugin ? ['bad', '설치 안 됨'] : foot.update ? ['warn', `${foot.update} 업데이트 있음`]
       : foot.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', foot.version])],
     ['Claude', ...(foot.claude ? ['ok', foot.claude] : ['bad', '찾지 못함'])],
   ];
@@ -1646,7 +1718,10 @@ function drawSummary() {
     row.hidden = !c;
     row.className = `srow ${c}`;
     row.querySelector('.dot').className = `dot ${c}`;
-    row.querySelector('.v').textContent = v || '';
+    const value = row.querySelector('.v');
+    // The hourglass is drawn once while the version is read, so polling does not restart its turn.
+    if (c === 'checking') { if (!value.querySelector('.spin')) value.innerHTML = checkingText(); }
+    else value.textContent = v || '';
   });
 }
 function bindStatusPanel() {
@@ -1702,7 +1777,7 @@ let awsPolling = false;
 async function whoami() {
   const el = document.getElementById('whoami');
   if (!el.innerHTML.trim()) {
-    el.innerHTML = `<div class="status-wrap"><div class="status-summary"><div class="status-items" id="status-items">${summaryRows('', '확인 중…')}</div></div></div>`;
+    el.innerHTML = `<div class="status-wrap"><div class="status-summary"><div class="status-items" id="status-items">${summaryRows('', checkingText())}</div></div></div>`;
   }
   if (whoamiBusy) return;
   whoamiBusy = true;
@@ -1738,10 +1813,10 @@ async function whoami() {
       <div class="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span class="k">Slack</span><span class="v"><i class="dot ${SLACK_STATE[who.slack][0]}"></i>${SLACK_STATE[who.slack][1]}</span></div>
       <button class="mini end" id="slack-connect" title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인).">${who.slack === 'ok' ? '다시 연결·계정 바꾸기' : '연결'}</button>
     </div>` : ''}
-    <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">버전</span><span class="v">확인 중…</span></div></div>
+    <div class="foot-card" id="plugin"><div class="kv" title="Dougle 버전 (스킬과 GUI)"><span class="k">버전</span><span class="v">${checkingText()}</span></div></div>
     <div class="foot-card" id="env">
       <div class="kv" title="${esc(who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.')}"><span class="k">Claude</span><span class="v"><i class="dot ${who.claude.path ? 'ok' : 'bad'}"></i>${who.claude.path ? esc(who.claude.version ? `v${who.claude.version}` : '연결됨') : '찾지 못함'}</span></div>
-      <div class="kv"><span class="k">Slack 봇</span><span class="v" id="env-bot">확인 중…</span></div>
+      <div class="kv"><span class="k">Slack 봇</span><span class="v" id="env-bot">${checkingText()}</span></div>
       <div class="kv" title="${esc(cfg.store)}"><span class="k">저장소</span><span class="v" id="env-store">${esc(cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~'))}</span></div>
     </div>
     </div>
@@ -1826,7 +1901,7 @@ async function pluginBadge() {
         await api('/api/gui/restart', { body: {} });
         return awaitRestart(button, st.installed);
       }
-      button.innerHTML = `${runningIcon()} 확인 중…`;
+      button.innerHTML = checkingText();
       const now = await api('/api/plugin?fresh=1');
       if (!now.update_available) {
         alert(now.latest ? `최신 버전(${now.installed})입니다.` : '최신 버전을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');

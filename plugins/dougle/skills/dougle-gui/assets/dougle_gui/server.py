@@ -363,6 +363,8 @@ def make_handler(app: App):
                 if run is None:
                     raise RunError("run_not_found", 404)
                 return self._json(200, run.summary() | {"log": run.events})
+            if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/plan", path):
+                return self._json(200, app.runner.plan(match.group(1)))
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/events", path):
                 return self._events(match.group(1), int((query.get("after") or ["0"])[0] or 0))
             raise RunError("not_found", 404)
@@ -456,7 +458,8 @@ def make_handler(app: App):
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/cancel", url.path):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
-                    return self._json(201, app.runner.confirm_publish(match.group(1)).summary())
+                    selection = data.get("selection")
+                    return self._json(201, app.runner.confirm_publish(match.group(1), selection).summary())
                 if match := re.fullmatch(r"/api/bot/(start|stop|doctor|setup|channel|reply-mode)", url.path):
                     return self._json(200, app.bot_action(match.group(1), data))
                 if url.path == "/api/slack/destinations":

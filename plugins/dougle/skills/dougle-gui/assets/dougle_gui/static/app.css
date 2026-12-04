@@ -333,6 +333,10 @@ details summary:hover { color: var(--accent); }
 .flow .edge.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .picks { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--panel-2); }
 .pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
+.plan .picks { max-height: 320px; }
+.plan h3 { margin: 16px 0 4px; }
+.plan-item { align-items: baseline; flex-wrap: wrap; }
+.plan-item .msg { flex: 1 1 240px; }
 /* A package's manifest table in the fetch list: narrow labels, compact lists. */
 table.pkg-info { margin-top: 10px; font-size: 13px; }
 table.pkg-info th { width: 6.5em; white-space: nowrap; }

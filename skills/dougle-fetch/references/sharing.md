@@ -61,11 +61,11 @@ Apply exactly one row to each claim that cites a removed or disconnected source 
 - REMOVE: delete the claim from the package files and projection and add a `claim` entry to the removal list. A source named in a removal note that was previously published gets a `source` entry, and its `sources/<source-id>.md` file is deleted from the package. Apply the removal decisions in merge.md against R before deleting: a claim a teammate changed since B is kept, not removed.
 - CURRENT_WITHOUT_REMOVED: export the claim on its remaining evidence. Drop evidence from removed sources; a previously published removed source gets a `source` entry so its package evidence may be dropped. Omit unpublished evidence from a disconnected source; disconnected evidence already in the package stays as published, because omission is not deletion. Mark the claim `needs_recheck` when the dropped evidence was part of what established it.
 
-The preparation summary shown before the write lists what will be removed from the package (claim and source IDs with short statements and reasons, and the count) and the excluded claims with reasons. These are part of the concrete scope the user sees; nothing is removed from the package without being listed. Removals pass through the same semantic review, sensitive-data scan and structural gate as the rest of the package.
+The preparation summary shown before the write lists what will be removed from the package (claim and source IDs with short statements and reasons, and the count) and the excluded claims with reasons, as the comparison below. These are part of the concrete scope the user sees; nothing is removed from the package without being listed. Removals pass through the same semantic review, sensitive-data scan and structural gate as the rest of the package.
 
-Removing an imported package never puts that package's own claims into its removal list: other people's published knowledge stays published, and its local absence is an omission. Removal entries apply only to the user's own publish bindings that previously published claims or sources the user deleted.
+Removing an imported package, whoever published it, writes removal notes to that package's own binding for every claim and source removed with it, so the next publish to that package offers them as deletions. They also go to the user's other publish bindings that previously published the deleted material. A removal note never deletes anything by itself: an item leaves a package only when the user keeps it selected in the publish comparison below and confirms.
 
-Removal notes are local-only records written by dougle-remove under `~/.dougle/sharing/<binding-id>/removals.md`, one file per binding that previously published deleted material. They survive deletion of the claim body and are never exported. Each entry:
+Removal notes are local-only records written by dougle-remove under `~/.dougle/sharing/<binding-id>/removals.md`, one file per binding that previously published deleted material or that a deleted package came from. They survive deletion of the claim body and are never exported. Each entry:
 
 ```text
 ## R-<removal-operation-id>-<n>
@@ -80,6 +80,23 @@ Removal notes are local-only records written by dougle-remove under `~/.dougle/s
 ```
 
 After the publication carrying a removal is read back and the common base has advanced, mark its entries `published <commit>`. When merge.md keeps a teammate's changed claim instead, mark the entry `kept-by-remote <commit>` and report it. An unpublished removal stays `pending`. Connecting the same source again or fetching the package again re-creates local knowledge; if that happens before the removal is published, mark the entry `cancelled`. After publication, a re-verified claim or source is published as current again by the normal export, and its ID leaves the removal list.
+
+## Publish comparison and selection
+
+A publish preparation compares the scoped local export with the pinned remote package R and this binding's base B and offers two groups, each item selectable:
+
+| Group | Items | Default |
+|---|---|---|
+| add | Local claims and sources that R lacks or that differ from R (ADD_LOCAL, LOCAL_CHANGE; a CONFLICT is listed as a conflict and publishes both alternatives) | selected |
+| remove | Previously published claims and sources with a pending removal note that the removal table decides as REMOVE | selected |
+
+Items a removal note names but the removal table keeps (KEEP_OTHER: a teammate changed the claim since B) are listed as kept with that reason and cannot be selected. Remote knowledge the user has not fetched yet (in R but neither in B nor local) is never offered for deletion; report only its count and that dougle-fetch brings it in. Publishing leaves it unchanged, because omission is not deletion.
+
+Only the selected items are published. An unselected addition stays local and is omitted, which deletes nothing. An unselected removal keeps its note `pending` and the item stays in the package. The final export, the B/L/R snapshots and the structural gate use the selected items alone: L carries the selected changes and the selected removal entries.
+
+When the request names a plan file path, write the comparison there before stopping, as one JSON object: `{"format":"dougle-publish-plan/v1","repository":"<owner/repo>","branch":"<branch>","package":"<package path>","remote_commit":"<pinned R commit>","add":[{"id":"<portable ID>","kind":"claim|source","change":"new|changed|conflict","statement":"<short statement>"}],"remove":[{"id":"<portable ID>","kind":"claim|source","statement":"<short statement>","reason":"<short neutral reason>"}],"kept":[{"id":"<portable ID>","statement":"<short statement>","reason":"<why it cannot be removed>"}],"remote_new":<count>}`. Statements are short summaries that already passed the semantic sensitive-data review; no personal paths, credentials or raw rows. Without a plan path, show the same groups in the report and ask which items to apply.
+
+The confirmation names the selected IDs. Publish exactly those. If an ID is not in the prepared comparison, or the remote head moved since the pinned commit, do not write: prepare the comparison again and report why.
 
 ## Fetch is conservative claim merge, not replacement
 

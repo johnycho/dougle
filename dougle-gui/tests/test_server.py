@@ -168,3 +168,23 @@ def test_follow_up_over_http_continues_a_connect_run(server):
     status, follow, _ = request(app, "POST", "/api/runs",
                                 body={"kind": "connect", "input": "범위를 줄여 다시 시도해 주세요", "session": detail["session"]})
     assert status == 201 and follow["parent"] == run["id"] and follow["root"] == run["id"]
+
+
+def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
+    import json
+    app, calls = server
+    app.runner.plan_dir = tmp_path / "plans"
+    status, run, _ = request(app, "POST", "/api/runs", body={"kind": "publish", "input": "https://github.com/org/k"})
+    deadline = time.time() + 10
+    while app.runner.runs[run["id"]].status == "running" and time.time() < deadline:
+        time.sleep(0.05)
+    assert request(app, "GET", f"/api/runs/{run['id']}/plan")[0] == 404
+    (tmp_path / "plans" / f"{run['id']}.json").write_text(json.dumps({
+        "format": "dougle-publish-plan/v1", "remote_commit": "abc", "add": [{"id": "S001/C01", "statement": "x"}],
+        "remove": [], "kept": [], "remote_new": 0}), encoding="utf-8")
+    status, plan, _ = request(app, "GET", f"/api/runs/{run['id']}/plan")
+    assert status == 200 and plan["add"][0]["id"] == "S001/C01"
+    status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"add": ["nope"]}})
+    assert status == 400 and data["error"] == "invalid_selection"
+    status, confirm, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"add": ["S001/C01"]}})
+    assert status == 201 and confirm["phase"] == "confirm"
