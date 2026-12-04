@@ -141,7 +141,7 @@ export function PageSources() {
       <h1>소스</h1><p className="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
       <Legend kind="source" />
       <div className="panel"><ListTable><thead><tr><th className="num">#</th><th>ID</th><th>대상</th><th>상태</th><th>관찰</th></tr></thead><tbody>
-        {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td>{tok(String(s.observed ?? '').slice(0, 40))}</td></tr>)}
+        {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="msg">{tok(String(s.observed ?? ''))}</td></tr>)}
       </tbody></ListTable>
         {sources.length ? null : <p className="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>}</div>
     </>
