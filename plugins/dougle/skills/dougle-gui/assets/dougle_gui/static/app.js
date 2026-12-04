@@ -994,6 +994,7 @@ function bindRunForm(id, kind, build) {
     try {
       const run = await startRun(kind, build(form));
       await renderChain(out, rootOf(run));
+      followRun(out);
     } catch (e) { out.innerHTML = errorBox(e); }
   });
 }
@@ -1047,7 +1048,7 @@ async function pageFetch() {
       try {
         const run = await startRun('fetch', `https://${data.repository}${branch} 의 ${p.project} 지식 패키지(${p.path})를 가져와 합쳐 주세요`);
         await renderChain(out, rootOf(run));
-        out.scrollIntoView({ behavior: 'smooth' });
+        followRun(out);
       } catch (e) { out.innerHTML = errorBox(e); }
     }));
   };
@@ -1097,6 +1098,7 @@ async function pagePublish() {
         : `${target} 에 ${scope} 지식 패키지를 공유해 주세요`;
       const run = await startRun('publish', request);
       await renderChain(out, rootOf(run));
+      followRun(out);
     } catch (e) { out.innerHTML = errorBox(e); }
   });
 }
@@ -1187,7 +1189,9 @@ function removalDone(rootId) {
     if (done.status !== 'done' || !location.hash.startsWith('#/remove')) return;
     await pageRemove();
     const out = document.getElementById('out');
-    if (out) await renderChain(out, rootId, { onDone });
+    if (!out) return;
+    await renderChain(out, rootId, { onDone });
+    followRun(out);
   };
   return onDone;
 }
@@ -1226,7 +1230,7 @@ async function confirmRemoval(sources, packages) {
       refreshActive();
       panel.innerHTML = '';
       await renderChain(out, rootOf(run), { onDone: removalDone(rootOf(run)) });
-      out.scrollIntoView({ behavior: 'smooth' });
+      followRun(out);
     } catch (e) { panel.insertAdjacentHTML('beforeend', errorBox(e)); go.disabled = false; }
   });
 }
@@ -1740,6 +1744,13 @@ function followBottom(el) {
   observer.observe(el);
   window.addEventListener('scroll', onScroll, { passive: true });
   return () => { follow = true; doc.scrollTop = doc.scrollHeight; };
+}
+
+// A run started on a page (connect, fetch, publish, cleanup) is followed like the run page: the window jumps to the
+// bottom and keeps up while the run grows, until the reader scrolls up. One follower per output box.
+function followRun(out) {
+  if (!out.toBottom) out.toBottom = followBottom(out);
+  out.toBottom();
 }
 
 async function pageRun(id) {
