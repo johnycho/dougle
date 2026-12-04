@@ -25,7 +25,7 @@ from .account import AccountError
 from .bot import bot_status
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
-from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner
+from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal
 from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
 
@@ -38,6 +38,15 @@ STATIC = {
 SSE_IDLE_SECONDS = 15
 MAX_BODY = 64_000
 _KEY = r"([A-Za-z0-9._~-]{1,260})"
+
+
+def _ids(value, *, query: bool = False) -> list[str]:
+    """A list of record IDs from a JSON list, or from a comma-separated query value; anything else is rejected."""
+    if query and isinstance(value, str):
+        value = [v for v in value.split(",") if v]
+    if not isinstance(value, list) or not all(isinstance(v, str) and re.fullmatch(_KEY, v) for v in value):
+        raise RunError("invalid_selection")
+    return value
 
 
 class App:
@@ -214,6 +223,12 @@ def make_handler(app: App):
                 return self._json(200, store.source(unquote(match.group(1))))
             if path == "/api/search":
                 return self._json(200, store.search((query.get("q") or [""])[0][:200]))
+            if path == "/api/removal":
+                sources = _ids((query.get("sources") or [""])[0], query=True)
+                packages = _ids((query.get("packages") or [""])[0], query=True)
+                if not sources and not packages:
+                    raise RunError("empty_selection")
+                return self._json(200, store.removal_preview(sources, packages))
             if path == "/api/remote/packages":
                 return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300], app.store.bindings()))
             if path == "/api/bot":
@@ -280,12 +295,27 @@ def make_handler(app: App):
                     return self._json(200, decision)
                 except RunError as exc:
                     return self._error(exc.status, exc.code)
+            if url.path == "/api/internal/questions":
+                # The ask_user tool of the same MCP server, with the same per-run secret.
+                try:
+                    data = self._body()
+                    choices = data.get("choices") if isinstance(data.get("choices"), list) else []
+                    reply = app.runner.request_answer(
+                        str(data.get("run", "")), str(data.get("secret", "")), str(data.get("question", "")), choices,
+                    )
+                    return self._json(200, reply)
+                except RunError as exc:
+                    return self._error(exc.status, exc.code)
             if not self._authorized({}):
                 return self._error(HTTPStatus.UNAUTHORIZED, "invalid_token")
             try:
                 data = self._body()
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/approvals/([0-9a-f]{8})", url.path):
                     return self._json(200, app.runner.decide(match.group(1), match.group(2), str(data.get("decision", ""))))
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/questions/([0-9a-f]{8})", url.path):
+                    answer = data.get("answer")
+                    return self._json(200, app.runner.answer(match.group(1), match.group(2),
+                                                             answer if isinstance(answer, str) else ""))
                 if url.path == "/api/runs":
                     session = data.get("session")
                     if session is not None and not (isinstance(session, str) and re.fullmatch(r"[0-9a-f-]{8,64}", session)):
@@ -295,6 +325,12 @@ def make_handler(app: App):
                         raise RunError("invalid_source")
                     run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session, source)
                     return self._json(201, run.summary())
+                if url.path == "/api/removal":
+                    # The GUI only names the picked records; dougle-remove makes every change to the store.
+                    sources, packages = app.store.removal_targets(_ids(data.get("sources", [])),
+                                                                  _ids(data.get("packages", [])))
+                    text, title = build_removal(str(data.get("action", "")), sources, packages)
+                    return self._json(201, app.runner.start("remove", text, title=title).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/cancel", url.path):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
@@ -328,6 +364,8 @@ def make_handler(app: App):
                 raise RunError("not_found", 404)
             except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)
+            except StoreError as exc:
+                self._error(HTTPStatus.BAD_REQUEST, str(exc))
             except (PluginError, GuiUpdateError) as exc:
                 self._json(exc.status, {"error": exc.code, "detail": exc.detail})
 

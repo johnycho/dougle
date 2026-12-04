@@ -19,6 +19,8 @@ Prepare merged notes and backups, reread active files, then apply only affected 
 
 Report added, enriched, unchanged, conflicts, withdrawals, unverified and unprocessed items. Explain any missing recipient source access: identify the affected original and the missing host reader, login or read permission supported by the observed error, and give the next connection/permission step. Do not merely say "unverified", invent a role name or require token issuance. Shared-repository access does not grant original-source access. Fetch never triggers publish and never replaces the whole memory directory. A later relevant question automatically checks the required original evidence through dougle-ask; importing alone does not make it current.
 
+To remove a previously fetched package from local knowledge, use dougle-remove; fetch itself never deletes local knowledge.
+
 ## Load task details before acting
 
 Read the [organization core](references/organization.md) and follow its conditional reference triggers. Before source or topic memory writes read [record rules](references/records.md); before verification or verification-record updates read [freshness rules](references/freshness.md). For publish/fetch also read [operation scope](references/operations.md). Do not load unrelated detail files or reread unchanged instructions still in active context. Never omit needed evidence or scope checks to reduce context.

@@ -1,5 +1,5 @@
 /* ---- colour tokens ---------------------------------------------------------
-   Light is the default. `data-theme="dark"` pins dark; without the attribute (the "system" choice) the operating
+   `data-theme="light"` or `"dark"` pins the theme; without the attribute (nothing chosen yet) the operating
    system decides. Every colour below comes from these tokens. */
 :root {
   --bg: #f5f6fa;
@@ -117,6 +117,10 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .side > a { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 8px 10px; border-radius: var(--radius-sm); font-weight: 500; transition: background .15s, color .15s; }
 .side > a:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
 .side > a.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+/* Sub-items of 지식 stay open under it, indented along a guide line, so each is still one click away. */
+.side > a.nav-sub { position: relative; margin-left: 19px; padding-top: 6px; padding-bottom: 6px; font-size: 14px; }
+.side > a.nav-sub::before { content: ''; position: absolute; left: -9px; top: 0; bottom: 0; border-left: 1px solid var(--line); }
+.side > a.nav-sub svg { width: 16px; height: 16px; }
 .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--muted); box-shadow: none; }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--line); }
 #menu-close { display: none; }
@@ -277,6 +281,12 @@ details summary:hover { color: var(--accent); }
 .steps .skip { color: var(--muted); font-style: italic; }
 .approval { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 12px 15px; margin: 10px 0; }
 .approval pre { margin: 6px 0; max-height: 200px; white-space: pre-wrap; word-break: break-all; }
+.approval.question .md { margin: 6px 0; }
+.approval .answer-form { margin-top: 8px; flex-wrap: nowrap; }
+.approval .answer-form input { flex: 1; min-width: 0; }
+.panel.follow textarea { min-height: 64px; }
+.panel.follow .quick { margin-bottom: 8px; }
+.panel.confirm ul { margin: 6px 0 10px; }
 .run .answer { max-height: min(60vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
 .run .answer:empty { display: none; }
 /* Each turn starts with a dot, terminal style; its content lines up after the dot. */

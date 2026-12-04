@@ -41,6 +41,8 @@ Report connection outcome and significant gaps briefly. Do not expose an interna
 
 After connection, ordinary questions automatically verify and update their relevant evidence through dougle-ask. Reconnecting an existing source reuses its identity and updates only the requested scope; do not send the user to a separate maintenance command.
 
+To disconnect a source or forget its Dougle records, use dougle-remove; connect does not delete records.
+
 ## Load task details before acting
 
 Read the [organization core](references/organization.md) and follow its conditional reference triggers. Before source or topic memory writes read [record rules](references/records.md); before verification or verification-record updates read [freshness rules](references/freshness.md). For publish/fetch also read [operation scope](references/operations.md). Do not load unrelated detail files or reread unchanged instructions still in active context. Never omit needed evidence or scope checks to reduce context.

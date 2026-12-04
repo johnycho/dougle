@@ -120,3 +120,49 @@ def test_runs_accept_an_automation_source(server):
     assert next(r for r in request(app, "GET", "/api/runs")[1] if r["id"] == run["id"])["source"] == "3qna 자동화"
     assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": "x", "source": 3})[:2] == (
         400, {"error": "invalid_source"})
+
+
+def test_removal_preview_and_start(server):
+    app, calls = server
+    status, preview, _ = request(app, "GET", "/api/removal?sources=S001,S002&packages=example")
+    assert status == 200 and preview["claims_only"] == 3 and preview["packages"][0]["id"] == "example"
+    assert request(app, "GET", "/api/removal")[1] == {"error": "empty_selection"}
+    assert request(app, "GET", "/api/removal?sources=S999")[:2] == (400, {"error": "unknown_source"})
+    assert request(app, "GET", "/api/removal?sources=..%2Fx")[1] == {"error": "invalid_selection"}
+    status, run, _ = request(app, "POST", "/api/removal",
+                             body={"action": "disconnect", "sources": ["S001"], "packages": ["example"]})
+    assert status == 201 and run["kind"] == "remove" and run["title"] == "연결 해제: 소스 S001 · 패키지 receiving"
+    for _ in range(200):
+        if request(app, "GET", f"/api/runs/{run['id']}")[1]["status"] != "running":
+            break
+        time.sleep(0.05)
+    prompt = calls()[0][calls()[0].index("-p") + 1]
+    assert prompt.startswith("/dougle:dougle-remove ") and "연결 해제(기록 보관)" in prompt
+    assert "S001 (S001 — Receiving service)" in prompt and "example = github.com/example/knowledge" in prompt
+
+
+def test_removal_start_validation(server):
+    app, calls = server
+    assert request(app, "POST", "/api/removal", body={"action": "delete"})[1] == {"error": "empty_selection"}
+    assert request(app, "POST", "/api/removal", body={"action": "wipe", "sources": ["S001"]})[1] == {
+        "error": "invalid_action"}
+    assert request(app, "POST", "/api/removal", body={"action": "delete", "packages": ["nope"]})[1] == {
+        "error": "unknown_package"}
+    assert request(app, "POST", "/api/removal", body={"action": "delete", "sources": "S001"})[1] == {
+        "error": "invalid_selection"}
+    assert request(app, "POST", "/api/removal", body={"action": "delete", "sources": ["S001"]},
+                   headers={"Origin": "http://evil.example"})[0] == 403
+    assert calls() == []
+
+
+def test_follow_up_over_http_continues_a_connect_run(server):
+    app, calls = server
+    status, run, _ = request(app, "POST", "/api/runs", body={"kind": "connect", "input": "FAIL ~/repo"})
+    for _ in range(200):
+        detail = request(app, "GET", f"/api/runs/{run['id']}")[1]
+        if detail["status"] != "running":
+            break
+        time.sleep(0.05)
+    status, follow, _ = request(app, "POST", "/api/runs",
+                                body={"kind": "connect", "input": "범위를 줄여 다시 시도해 주세요", "session": detail["session"]})
+    assert status == 201 and follow["parent"] == run["id"] and follow["root"] == run["id"]

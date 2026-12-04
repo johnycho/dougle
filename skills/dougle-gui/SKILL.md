@@ -1,6 +1,6 @@
 ---
 name: dougle-gui
-description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and run ask, connect, fetch and publish from a browser page on this PC. Checks Python 3.12+, the Claude CLI and the optional GitHub CLI first and walks the user through installing what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
+description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and run ask, connect, fetch, publish and cleanup (remove) from a browser page on this PC. Checks Python 3.12+, the Claude CLI and the optional GitHub CLI first and walks the user through installing what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
 ---
 
 # Dougle GUI
@@ -24,7 +24,7 @@ Report the address as a link. If 8765 is taken, the GUI picks another port and t
 | name | needed for | required |
 |---|---|---|
 | `python` | running the GUI (3.12 or newer) | yes |
-| `claude` | every ask, connect, fetch and publish run | yes |
+| `claude` | every ask, connect, fetch, publish and remove run | yes |
 | `gh` | fetch and publish, private GitHub sources, the new-version check | no — the GUI starts without it |
 | `brew` (macOS) | only as the installer for the others | no |
 
