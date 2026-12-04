@@ -30,8 +30,10 @@ export function runsTable(runs: Run[], view: { kind: string; page: number }) {
   const shown = roots.map((r, i) => [r, i] as const).filter(([r]) => view.kind === 'all' || r.kind === view.kind);
   const pages = Math.max(1, Math.ceil(shown.length / RUNS_PAGE_SIZE));
   view.page = Math.min(view.page, pages - 1);
-  const rows = shown.slice(view.page * RUNS_PAGE_SIZE, (view.page + 1) * RUNS_PAGE_SIZE)
-    .map(([r, i]) => ({ run: r, last: chainOf(r)[0], denied: denied[i] }));
+  // Rows are numbered in the filtered list, newest first, so page 2 goes on from 21.
+  const start = view.page * RUNS_PAGE_SIZE;
+  const rows = shown.slice(start, start + RUNS_PAGE_SIZE)
+    .map(([r, i], n) => ({ no: start + n + 1, run: r, last: chainOf(r)[0], denied: denied[i] }));
   const filters = [['all', '전체', roots.length] as const, ...kinds.map(k => [k, KIND_LABEL[k], roots.filter(r => r.kind === k).length] as const)];
   return { roots, rows, pages, page: view.page, filters, noted: denied.some(Boolean) };
 }
@@ -66,13 +68,13 @@ export function PageRuns() {
             <label key={k} className="pick seg"><input type="radio" name="runs-kind" value={k} checked={runsView.kind === k} onChange={() => { runsView.kind = k; runsView.page = 0; redraw(); }} />{` ${label} `}<span className="hint">{n}</span></label>
           ))}</div> : null}
         {t.roots.length ? <>
-          <div className="table-scroll"><table className="list runs-table"><thead><tr><th>시각</th><th>종류</th><th>내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ run: r, last, denied }) => {
+          <div className="table-scroll"><table className="list runs-table"><thead><tr><th className="num">#</th><th>시각</th><th>종류</th><th>내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
             const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
             const state = last.phase === 'prepare' && last.status === 'done'
               ? <UnpublishedChip />
               : <>{statusText(last.status)}{last.pending_approvals ? <WaitingChip /> : null}{last.pending_questions ? <AskingChip /> : null}</>;
             return (
-              <tr key={r.id}><td className="nowrap">{shortWhen(r.created)}</td><td className="nowrap">{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
+              <tr key={r.id}><td className="num hint">{no}</td><td className="nowrap">{shortWhen(r.created)}</td><td className="nowrap">{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
                 {t.noted ? <td>{denied ? <span className="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td className="nowrap">{state}</td></tr>
             );
           })}</tbody></table></div>

@@ -25,6 +25,8 @@ describe('작업 기록 filter and pager', () => {
     let t = runsTable(runs, view);
     expect(t.pages).toBe(3);
     expect(t.rows).toHaveLength(45 - 2 * RUNS_PAGE_SIZE);
+    // Numbers go on across pages: the third page starts at 41.
+    expect(t.rows.map(r => r.no)).toEqual([41, 42, 43, 44, 45]);
     view.kind = 'ask';
     t = runsTable(runs, view);
     expect(t.rows.every(r => r.run.kind === 'ask')).toBe(true);

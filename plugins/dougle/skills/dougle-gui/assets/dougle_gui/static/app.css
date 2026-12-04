@@ -337,6 +337,11 @@ details summary:hover { color: var(--accent); }
 .pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
 .pick.seg:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .pick.seg.disabled { opacity: .55; cursor: not-allowed; }
+/* A count or note inside a choice sits on the label's line, without the hint's own top margin. */
+.pick .hint { margin: 0; }
+/* The # column numbering the rows of a list table. */
+table.list .num { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.list td.num { margin: 0; font-size: inherit; }
 .dest-add { margin-top: 12px; }
 .sources-row { display: inline-flex; gap: 6px; align-items: center; }
 /* Slack-like preview of a message sent from the person's account. */

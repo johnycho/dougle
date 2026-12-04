@@ -341,8 +341,9 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
     <>
       <h2 style={{ marginTop: 0 }}>Slack으로 보낼 곳</h2>
       <p className="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 보내기"를 누르면 여기서 고른 곳으로 내 Slack 연결(Claude 의 Slack 커넥터)로 내 계정이 보냅니다.</p>
-      {list.length ? <ListTable className="dest-list"><tbody>{list.map(d => (
+      {list.length ? <ListTable className="dest-list"><tbody>{list.map((d, i) => (
         <tr key={d.id} data-id={d.id}>
+          <td className="num hint">{i + 1}</td>
           <td className="dest-name">{renaming === d.id ? (
             <form className="row" style={{ margin: 0 }} onSubmit={ev => { ev.preventDefault(); change({ action: 'rename', id: d.id, name: renameRef.current?.value }); }}><input type="text" name="name" ref={renameRef} defaultValue={d.name} maxLength={40} /><button className="mini primary">저장</button><button type="button" className="mini" data-cancel="" onClick={() => draw(state)}>취소</button></form>
           ) : <>{tok(d.name)}{state.default === d.id ? <>{' '}<span className="chip ok" title="보내기 창에서 처음 골라져 있는 곳입니다.">기본</span></> : null}</>}</td>
@@ -391,8 +392,8 @@ export function PageBot() {
       <BotPanel initial={data} />
       <SlackConnectorNotice />
       <div className="panel"><h2 style={{ marginTop: 0 }}>문의 채널 모니터링 (dougle-schedule)</h2>
-        {schedules.length ? <ListTable><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
-          <tr key={i}><td>{tok(s.id)}</td><td>{tok(s.channel)}</td><td>{tok(s.status)}</td><td>{Object.entries(s.inquiries as Record<string, number>).map(([k, v], j) => <Fragment key={k}>{j ? ' ' : ''}<span className={`chip ${k === 'awaiting_approval' ? 'warn' : ''}`}>{`${k} ${v}`}</span></Fragment>)}</td><td className="nowrap">{s.last_success}</td></tr>
+        {schedules.length ? <ListTable><thead><tr><th className="num">#</th><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
+          <tr key={i}><td className="num hint">{i + 1}</td><td>{tok(s.id)}</td><td>{tok(s.channel)}</td><td>{tok(s.status)}</td><td>{Object.entries(s.inquiries as Record<string, number>).map(([k, v], j) => <Fragment key={k}>{j ? ' ' : ''}<span className={`chip ${k === 'awaiting_approval' ? 'warn' : ''}`}>{`${k} ${v}`}</span></Fragment>)}</td><td className="nowrap">{s.last_success}</td></tr>
         ))}</tbody></ListTable> : <p className="empty">등록된 모니터링이 없습니다.</p>}</div>
       <DestPanel initial={dests} />
     </>
