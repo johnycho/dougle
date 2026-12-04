@@ -569,7 +569,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
 
 // A job and its steps (a publish preparation, then its confirmation, and any follow-up instructions), with the
 // confirm button under a finished preparation that was not confirmed yet and a follow-up box under the last run.
-async function renderChain(container, rootId) {
+async function renderChain(container, rootId, { onDone } = {}) {
   container.innerHTML = '';
   const wrap = h('<div class="chain"></div>');
   container.appendChild(wrap);
@@ -594,6 +594,7 @@ async function renderChain(container, rootId) {
     wrap.querySelectorAll(':scope > .panel.confirm, :scope > .panel.follow').forEach(el => el.remove());
     ids.push(run.id);
     const box = renderRun(wrap, run.id, { onState: drawStates, onFinish: done => {
+      if (onDone) onDone(done);
       if (ids[ids.length - 1] !== run.id) return;
       confirmBox(done);
       followBox(wrap, done, next => { refreshActive(); add(next); });
@@ -1175,6 +1176,21 @@ async function pageRemove() {
   sync();
 }
 
+// When a cleanup run (or a follow-up that continues it) finishes, the lists are drawn again from the store, with the
+// job kept under them. Runs already handled are skipped, so drawing the job again does not loop.
+function removalDone(rootId) {
+  const handled = new Set();
+  const onDone = async done => {
+    if (handled.has(done.id)) return;
+    handled.add(done.id);
+    if (done.status !== 'done' || !location.hash.startsWith('#/remove')) return;
+    await pageRemove();
+    const out = document.getElementById('out');
+    if (out) await renderChain(out, rootId, { onDone });
+  };
+  return onDone;
+}
+
 async function confirmRemoval(sources, packages) {
   const panel = document.getElementById('confirm');
   if (!sources.length && !packages.length) { panel.innerHTML = errorBox('empty_selection'); return; }
@@ -1208,7 +1224,7 @@ async function confirmRemoval(sources, packages) {
       const run = await api('/api/removal', { body: { action: 'delete', sources, packages } });
       refreshActive();
       panel.innerHTML = '';
-      await renderChain(out, rootOf(run));
+      await renderChain(out, rootOf(run), { onDone: removalDone(rootOf(run)) });
       out.scrollIntoView({ behavior: 'smooth' });
     } catch (e) { panel.insertAdjacentHTML('beforeend', errorBox(e)); go.disabled = false; }
   });
