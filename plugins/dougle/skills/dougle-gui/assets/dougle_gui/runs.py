@@ -30,7 +30,9 @@ from .runstore import FIELDS, RunStore
 KINDS = ("ask", "connect", "fetch", "publish", "remove")
 # Kinds whose finished run can be continued in its session; every kind can, a publish only as another preparation.
 FOLLOW_UP_KINDS = KINDS
-REMOVE_ACTIONS = ("disconnect", "delete")
+REMOVE_ACTIONS = ("delete",)
+# Events a Slack send leaves on its ask run: a confirmed post, or one whose outcome Slack left unknown.
+SEND_EVENTS = ("slack_send", "slack_send_uncertain")
 MAX_REMOVE_TARGETS = 100
 MAX_INPUT = 4000
 MAX_QUESTION = 2000
@@ -117,7 +119,6 @@ GUI_NOTE_NO_ASK = (
     "사용자의 결정이 필요하면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 선택지와 함께 보고한 뒤 멈추세요. "
     "사용자는 작업이 끝난 뒤 이어서 지시할 수 있습니다."
 )
-REMOVE_ACTION_LABEL = {"disconnect": "연결 해제(기록 보관)", "delete": "삭제(더글 기록에서 지우기)"}
 
 
 class RunError(Exception):
@@ -153,7 +154,7 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
     if len(sources) + len(packages) > MAX_REMOVE_TARGETS:
         raise RunError("too_many_targets")
     parts = [
-        f"사용자가 Dougle GUI의 정리 화면에서 아래 대상과 작업을 직접 고르고 확인했습니다. 작업: {REMOVE_ACTION_LABEL[action]}.",
+        "사용자가 Dougle GUI의 정리하기 화면에서 아래 대상을 직접 고르고 삭제를 확인했습니다. 작업: 삭제.",
     ]
     if sources:
         parts.append("연결한 소스(소스 기록 ID): " + "; ".join(f"{s['key']} ({s['title']})" for s in sources) + ".")
@@ -162,7 +163,7 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
             f"{p['id']} = {p['repository']} {p['branch'] or '-'} 브랜치 {p['package']} (프로젝트 {p['project']})"
             for p in packages) + ".")
     parts.append("이 목록 밖의 소스·패키지는 건드리지 마세요. 원본 자료와 원격 저장소는 바꾸지 마세요.")
-    label = "연결 해제" if action == "disconnect" else "삭제"
+    label = "삭제"
     names = [f"소스 {', '.join(s['key'] for s in sources)}"] if sources else []
     names += [f"패키지 {', '.join(p['project'] or p['id'] for p in packages)}"] if packages else []
     return " ".join(parts), f"{label}: {' · '.join(names)}"
@@ -233,6 +234,7 @@ class Run:
             "events": len(self.events),
             "pending_approvals": sum(a["status"] == "pending" for a in self.approvals.values()),
             "pending_questions": sum(q["status"] == "pending" for q in self.questions.values()),
+            "sends": [e for e in self.events if e.get("kind") in SEND_EVENTS],
         }
 
 
@@ -700,6 +702,14 @@ class Runner:
                 for approval in pending:
                     run.emit({"kind": "approval_done", "id": approval["id"], "decision": "allow", "reason": "auto"})
         return {"auto_approve": self.auto_approve}
+
+    def record(self, run_id: str, event: dict) -> None:
+        """Add an event to a run (finished ones included) and keep it in the run's record."""
+        run = self.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        run.emit(event)
+        self.store.save(run)
 
     def shutdown(self) -> None:
         for run in list(self.runs.values()):

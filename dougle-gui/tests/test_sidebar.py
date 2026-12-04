@@ -107,6 +107,20 @@ def test_aws_identity_reads_role_and_expiry(tmp_path, monkeypatch):
                                       "expires": "2026-11-27T18:00:00+09:00"}
 
 
+def test_aws_identity_reads_a_saml2aws_session_without_the_cli(tmp_path, monkeypatch):
+    creds = tmp_path / "credentials"
+    creds.write_text("[default]\nx_principal_arn = arn:aws:sts::123456789012:assumed-role/Dev/me@x\n"
+                     "x_security_token_expires = 2999-01-01T09:00:00+09:00\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(creds))
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    assert account.aws_identity() == {"account": "123456789012", "role": "Dev", "profile": "default",
+                                      "expires": "2999-01-01T09:00:00+09:00"}
+    creds.write_text("[default]\nx_principal_arn = arn:aws:sts::123456789012:assumed-role/Dev/me@x\n"
+                     "x_security_token_expires = 2001-01-01T09:00:00+09:00\n", encoding="utf-8")
+    assert account.aws_identity() is None
+
+
 def test_plugin_state_reads_install_and_marketplace(tmp_path):
     plugins = tmp_path / ".claude" / "plugins"
     plugins.mkdir(parents=True)

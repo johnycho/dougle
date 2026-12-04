@@ -2,7 +2,8 @@
 
 Skills read GitHub with the active `gh` account and reach databases or clusters
 with the current AWS credentials, so the sidebar shows both. Reading them runs
-`gh auth status`, `gh api user` and `aws sts get-caller-identity`; switching
+`gh auth status` and `gh api user`, and reads a saml2aws session from the
+credentials file or else runs `aws sts get-caller-identity`; switching
 runs `gh auth switch` for an account already logged in to gh. The AWS login
 needs a password and MFA, so it opens in a terminal window where the person
 types; the GUI only watches the caller identity change.
@@ -11,6 +12,7 @@ types; the GUI only watches the caller identity change.
 from __future__ import annotations
 
 import configparser
+import datetime
 import json
 import os
 import re
@@ -18,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 TIMEOUT = 15
@@ -75,20 +78,46 @@ def switch_gh(login: str) -> None:
         raise AccountError("gh_switch_failed", 502)
 
 
-def _aws_expiry() -> str | None:
-    """When the session of the active profile ends, as saml2aws records it next to the keys.
+def _saml2aws_session() -> tuple[str | None, str | None]:
+    """The principal ARN and session end that saml2aws records next to the keys of the active profile.
 
-    Only that one field is read from the credentials file.
+    Only these two fields are read from the credentials file.
     """
     parser = configparser.ConfigParser(interpolation=None)
+    profile = os.environ.get("AWS_PROFILE") or "default"
     try:
         parser.read(Path(os.environ.get("AWS_SHARED_CREDENTIALS_FILE") or Path.home() / ".aws" / "credentials"))
-        return parser.get(os.environ.get("AWS_PROFILE") or "default", "x_security_token_expires", fallback=None)
+        return (parser.get(profile, "x_principal_arn", fallback=None),
+                parser.get(profile, "x_security_token_expires", fallback=None))
     except (configparser.Error, OSError):
-        return None
+        return None, None
+
+
+def _identity(account: str | None, arn: str, expires: str | None) -> dict:
+    # arn:aws:sts::<account>:assumed-role/<role>/<session> -> <role>
+    role = arn.split(":assumed-role/", 1)[1].split("/", 1)[0] if ":assumed-role/" in arn else None
+    return {"account": account, "role": role, "profile": os.environ.get("AWS_PROFILE") or "default",
+            "expires": expires}
 
 
 def aws_identity() -> dict | None:
+    """The caller identity of the active profile.
+
+    A saml2aws session is read from the credentials file, which takes no network call and changes the moment a
+    login in any terminal rewrites the file; a session past its recorded end counts as logged out. Other
+    credentials are checked with `aws sts get-caller-identity`, which takes seconds.
+    """
+    arn, expires = _saml2aws_session()
+    if arn and expires:
+        try:
+            end = datetime.datetime.fromisoformat(expires)
+        except ValueError:
+            end = None
+        if end is not None and end.tzinfo is not None:
+            if end <= datetime.datetime.now(datetime.UTC):
+                return None
+            account = arn.split(":")[4] if arn.count(":") >= 5 else None
+            return _identity(account, arn, expires)
     done = _run(["aws", "sts", "get-caller-identity", "--output", "json"])
     if done is None or done.returncode != 0:
         return None
@@ -96,16 +125,15 @@ def aws_identity() -> dict | None:
         data = json.loads(done.stdout)
     except ValueError:
         return None
-    arn = str(data.get("Arn") or "")
-    # arn:aws:sts::<account>:assumed-role/<role>/<session> -> <role>
-    role = arn.split(":assumed-role/", 1)[1].split("/", 1)[0] if ":assumed-role/" in arn else None
-    return {"account": data.get("Account"), "role": role, "profile": os.environ.get("AWS_PROFILE") or "default",
-            "expires": _aws_expiry()}
+    return _identity(data.get("Account"), str(data.get("Arn") or ""), expires)
 
 
 def whoami() -> dict:
-    return {"gh": gh_user(), "gh_accounts": gh_accounts(), "aws": aws_identity(),
-            "aws_login": login_command()}
+    # The checks are independent and each waits on a CLI, so they run side by side.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        gh, accounts, aws = pool.submit(gh_user), pool.submit(gh_accounts), pool.submit(aws_identity)
+        return {"gh": gh.result(), "gh_accounts": accounts.result(), "aws": aws.result(),
+                "aws_login": login_command()}
 
 
 def login_command() -> str | None:

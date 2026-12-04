@@ -35,6 +35,7 @@ my ($bp, $lp, $rp, $fp, $stage) = @ARGV;
 my @raw = map { read_bytes($_) } ($bp, $lp, $rp, $fp);
 my @snap = map { eval { $json->decode($_) } // fail('invalid_json') } @raw;
 my @maps;
+my @removals;
 for my $s (@snap) {
     fail('invalid_snapshot') unless object($s) && ($s->{format}//'') eq 'dougle-publication/v1'
         && string($s->{project}) && array($s->{claims}) && object($s->{files});
@@ -58,12 +59,57 @@ for my $s (@snap) {
         $map{$c->{id}} = $c;
     }
     push @maps, \%map;
+    # Explicit removal list: the only deletion instruction. Omission never deletes.
+    my $removed = exists $s->{removed} ? $s->{removed} : [];
+    fail('invalid_removal_list') unless array($removed);
+    my %rm = (claim=>{}, source=>{});
+    for my $e (@$removed) {
+        fail('invalid_removal_entry') unless object($e) && string($e->{id}) && string($e->{reason})
+            && ($e->{kind}//'') =~ /\A(?:claim|source)\z/
+            && string($e->{removed_at}) && $e->{removed_at} =~ /\A\d{4}-\d{2}-\d{2}T/;
+        fail('removal_entry_unsafe') if length($e->{reason}) > 200
+            || $e->{reason} =~ m{(?:\A|\s)(?:/|~/|[A-Za-z]:\\)} || $e->{reason} =~ /[\r\n]/;
+        fail('duplicate_removal') if exists $rm{$e->{kind}}{$e->{id}};
+        $rm{$e->{kind}}{$e->{id}} = 1;
+    }
+    for my $id (keys %{$rm{claim}}) { fail('removed_claim_present') if exists $map{$id} }
+    push @removals, \%rm;
 }
 my ($b, $l, $r, $f) = @maps;
+my ($rb, $rl, $rr, $rf) = @removals;
+for my $c (values %$f) {
+    fail('removed_source_present') if grep { $rf->{source}{$_->{source}} } @{$c->{evidence}};
+}
+my %published_sources = map { $_->{source} => 1 } map { @{$_->{evidence}} } (values %$b, values %$r);
+for my $kind ('claim', 'source') {
+    for my $id (keys %{$rf->{$kind}}) {
+        my $carried = $rb->{$kind}{$id} || $rr->{$kind}{$id};
+        my $published = $kind eq 'claim' ? ($b->{$id} || $r->{$id}) : $published_sources{$id};
+        fail('untracked_removal') unless $carried || ($rl->{$kind}{$id} && $published);
+    }
+    for my $rmap ($rb, $rl, $rr) {
+        for my $id (keys %{$rmap->{$kind}}) {
+            next if $rf->{$kind}{$id};
+            my $back = $kind eq 'claim' ? exists $f->{$id}
+                : grep { $_->{source} eq $id } map { @{$_->{evidence}} } values %$f;
+            fail('removal_lost') unless $back;
+        }
+    }
+}
 my %ids = map { $_ => 1 } (keys %$b, keys %$l, keys %$r, keys %$f);
 my @decisions;
 for my $id (sort keys %ids) {
     my ($bc,$lc,$rc,$fc) = map { $_->{$id} } @maps;
+    if ($rf->{claim}{$id}) {
+        # A side without its own removal entry must not have changed the claim since B.
+        for my $pair ([$lc,$rl], [$rc,$rr]) {
+            my ($sc, $srm) = @$pair;
+            next unless $sc && !$srm->{claim}{$id};
+            fail('removal_conflicts_change') unless $bc && encoded($sc) eq encoded($bc);
+        }
+        push @decisions, {id=>$id, decision=>'REMOVE'};
+        next;
+    }
     fail('missing_claim') unless $fc;
     my @inputs = grep { defined } ($bc,$lc,$rc);
     fail('untracked_new_claim') unless @inputs;
@@ -82,7 +128,8 @@ for my $id (sort keys %ids) {
     elsif ($same->($lc,$bc)) { ($winner,$decision)=($rc,'REMOTE_CHANGE') }
     elsif ($same->($rc,$bc)) { ($winner,$decision)=($lc,'LOCAL_CHANGE') }
     else { $decision='CONFLICT' }
-    fail('evidence_lost') unless contains_all($fc->{evidence}, union_field(\@inputs,'evidence'));
+    fail('evidence_lost') unless contains_all($fc->{evidence},
+        [grep { !$rf->{source}{$_->{source}} } @{union_field(\@inputs,'evidence')}]);
     my $history = union_field(\@inputs, 'history');
     push @$history, map { $_->{core} } grep { encoded($_->{core}) ne encoded($fc->{core}) } @inputs;
     fail('history_lost') unless contains_all($fc->{history}, $history);
@@ -123,9 +170,16 @@ find({no_chdir=>1, wanted=>sub {
     $actual{$rel}=sha256_hex(read_bytes($p));
 }}, $stage);
 fail('package_bytes_mismatch') unless encoded(\%actual) eq encoded($snap[3]->{files});
+my $removed_final = exists $snap[3]->{removed} ? $snap[3]->{removed} : [];
+if (@$removed_final) {
+    fail('removal_list_mismatch') unless -f "$stage/removed.md" && !-l "$stage/removed.md"
+        && read_bytes("$stage/removed.md") eq "# Dougle removals\n\n```json\n" . encoded($removed_final) . "\n```\n";
+} else {
+    fail('removal_list_mismatch') if -e "$stage/removed.md";
+}
 fail('manifest_not_staged') unless read_bytes("$stage/publication.md") eq "# Dougle publication\n\n```json\n" . $raw[3] . "\n```\n";
 my $receipt={format=>'dougle-publication-ledger/v1', project=>$snap[3]->{project},
     inputs=>{base=>sha256_hex($raw[0]),local=>sha256_hex($raw[1]),remote=>sha256_hex($raw[2])},
-    final=>sha256_hex($raw[3]), decisions=>\@decisions, files=>\%actual,
+    final=>sha256_hex($raw[3]), decisions=>\@decisions, removed=>$removed_final, files=>\%actual,
     guarantee=>'structural_only; source meaning, authorized scope and sensitive scan required'};
 print "# Dougle publication ledger\n\n```json\n", encoded($receipt), "\n```\n";

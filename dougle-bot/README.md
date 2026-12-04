@@ -125,6 +125,8 @@ uv run --project dougle-bot dougle-bot status
 uv run --project dougle-bot dougle-bot stop
 ```
 
+`reply-mode automatic|review`는 `[slack] require_approval` 한 줄만 원자적으로 바꾸며 봇이 멈춰 있을 때만 실행합니다. `send --channel ID|URL` 또는 `send --user U…`는 표준 입력의 글을 봇 계정으로 한 번 게시합니다(실행 중인 봇 불필요, delivery ID로 중복 게시 방지, 불확실한 전송은 자동 재시도하지 않음). 자세한 동작과 오류는 [설정 안내](../skills/dougle-bot/references/setup.md#답변-방식-변경과-단건-보내기-0128)에 있습니다.
+
 비밀이 아닌 설정은 `~/.dougle-bot/config.toml`에 저장합니다. [설정 예시](config.example.toml)에서 Claude 명령·모델·읽기 도구·예산을 조정할 수 있습니다. `--home`과 `--config`는 하위 명령 앞에 넣습니다. 0.1.27의 기본 문의 동시 처리 수는 4입니다. 표식 없는 이전 `max_parallel = 1`은 설정을 읽을 때 메모리에서만 4로 적용하며 파일을 자동으로 다시 쓰지 않습니다. 한 문의씩 처리하려면 기존 `[engine]`에 `max_parallel = 1`과 `parallelism_version = 1`을 함께 명시하세요. 표식이 있는 명시적 1은 유지하며 정상 설정 저장 시 표식도 저장합니다. 같은 스레드는 순서를 지키고 지식 변경은 임시 저장 후 백그라운드에서 순차 반영합니다. 최종 검증 결과는 별도로 기록합니다.
 
 `approver_user_id`는 호환을 위해 유지한 내부 확인 담당자 설정입니다. 자동 모드 전환에 새 토큰이나 Slack 권한은 필요하지 않습니다. 조회 요청의 SQL은 런타임이 실행하지 않으며, 허용된 읽기 도구를 통한 AI 조회와 개발자 보고를 구분합니다. 환경을 고쳤다는 보고만으로 원본 확인을 대신하지 않습니다.
@@ -152,6 +154,15 @@ uv run --project dougle-bot ruff check dougle-bot
 </details>
 
 [실행 명세](SPEC.md) · [자동 답변과 개발자 확인](../docs/dougle-bot/internal-handoff.md) · [근거 확인](../docs/dougle-bot/research-verification.md) · [속도 측정 범위](../docs/skills/large-corpus.md)
+
+## 0.1.28 GUI용 명령: 답변 방식 변경과 단건 보내기
+
+Dougle GUI의 Slack 화면이 봇을 시작·중지·점검하고 질문 결과를 Slack으로 보낼 수 있도록 두 명령을 추가했습니다. 문의 답변·자동 게시 동작은 바뀌지 않았습니다.
+
+- `reply-mode automatic|review`: 설정 파일의 `require_approval` 한 줄만 바꿉니다. 실행 중이면 거부하고, 다음 시작부터 적용합니다.
+- `send --channel …|--user …`: 사람이 검토한 글을 봇 계정으로 게시합니다. 토큰은 키체인에서만 읽고, `parse=none`·링크 미리보기 없음, `<`·`>`·`&` 이스케이프, delivery ID 기준 한 번 게시, 긴 글은 스레드로 나눠 게시합니다. 기존 manifest의 `chat:write`·`im:write`로 동작하므로 앱 재설치가 필요하지 않습니다.
+
+새 명령을 쓰려면 플러그인 업데이트 후 새 실행 환경(0.1.28)을 준비해야 합니다. 이미 실행 중인 봇은 중지 후 다시 시작해야 새 버전이 적용됩니다.
 
 ## 0.1.26 실행별 진단과 범위 탐색
 

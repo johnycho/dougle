@@ -51,8 +51,9 @@ alone do not delete another person's evidence. Explicit evidence withdrawal is r
 with its reason and lineage, not erased. Old conclusions remain history, not current facts.
 
 For comparisons below, equality is true only when BOTH cores exist and are equal. `*`
-means irrelevant. A missing record means omission, not a deletion instruction. All rows are
-mutually exclusive. Apply one row per matched claim; keep original evidence/history in every
+means irrelevant. A missing record means omission, not a deletion instruction. Only an ID in
+the package's explicit removal list (sharing.md) is a deletion instruction; such IDs are decided
+by the removal table below instead of this one. All rows are mutually exclusive. Apply one row per matched claim; keep original evidence/history in every
 case. Additions outside authorized disclosure scope and unresolved identity are handled
 before this table, never widened automatically.
 
@@ -81,6 +82,39 @@ before this table, never widened automatically.
 - CONFLICT: retain B when present and BOTH alternatives under the stable claim ID, with
   their evidence, conditions and provenance. Mark unresolved, with no authoritative winner.
   Do not synthesize a third claim that combines possibly incompatible conditions.
+
+### Explicit removal list
+
+Apply this table to every claim ID that one side's removal list names and that side has not
+published again. The *removing side* is the side carrying the entry (L for an owner's pending
+removal note on publish, R for a fetched package removal list). The *other side* is the opposite
+claim set (R on publish, the recipient's L on fetch). Other=B is true only when the other side's
+whole record, core and evidence, equals B; an added evidence entry or a correction is a change.
+
+| B | Other | Other=B | Removal decision |
+|---|---|---|---|
+| 0 | 0 | * | RECORD_REMOVAL |
+| 0 | 1 | * | KEEP_OTHER |
+| 1 | 0 | * | REMOVE |
+| 1 | 1 | 1 | REMOVE |
+| 1 | 1 | 0 | KEEP_OTHER |
+
+- RECORD_REMOVAL: nothing to delete; carry the entry forward.
+- REMOVE: delete the claim (and on fetch, its imported-only notes, topic sections and links) and
+  carry the entry forward. On fetch, back up affected notes and keep the interruption record
+  first; replace incoming links with a plain note that the target was removed.
+- KEEP_OTHER: keep the other side's claim, dropping only evidence from sources the removal list
+  names. On fetch this keeps the recipient's own independently connected evidence and reported
+  corrections; mark the claim `needs_recheck` when the dropped evidence was part of what
+  established it. On publish a teammate's change since B wins over the owner's removal; drop
+  the claim entry from the removal list and report the kept claim.
+
+A `source` entry deletes that source's package record and lets its evidence be dropped from
+every claim; on fetch, delete the imported source record only when no recipient-connected
+source with the same identity uses it. Claims left with no evidence fall under REMOVE. A
+removal is never inferred from omission, a smaller scope, a missing file or a missing B.
+When the claim ID appears again as a claim and leaves the removal list, it is an ordinary
+addition under the table above.
 
 ## 3. Preserve uncertainty and stable output
 

@@ -12,7 +12,16 @@ from pathlib import Path
 
 from . import __version__
 from .cards import RESEARCH_ERRORS
-from .config import Config, EngineConfig, SlackConfig, channel_id, load, private_dir, save
+from .config import (
+    Config,
+    EngineConfig,
+    SlackConfig,
+    channel_id,
+    load,
+    private_dir,
+    save,
+    set_require_approval,
+)
 from .evidence import safe_failure_summary, safe_verification_diagnostics
 from .images import IMAGE_ERRORS
 from .monitor import recent_activity
@@ -21,7 +30,7 @@ from .recovery import reconcile
 from .runtime import apple_silicon, running, serve
 from .safety import BotError
 from .secrets import SERVICES, KeychainSecretStore
-from .slack_gateway import BoltSlackGateway
+from .slack_gateway import BoltSlackGateway, SlackFailure
 from .startup import latest_report
 from .store import Store
 
@@ -421,6 +430,13 @@ def parser():
     r.add_argument("inquiry_id", type=int)
     a = sub.add_parser("ask")
     a.add_argument("question", nargs="?")
+    send = sub.add_parser("send")
+    where = send.add_mutually_exclusive_group(required=True)
+    where.add_argument("--channel")
+    where.add_argument("--user")
+    send.add_argument("--delivery-id")
+    mode = sub.add_parser("reply-mode")
+    mode.add_argument("mode", choices=("automatic", "review"))
     sub.add_parser("index-build")
     sub.add_parser("query-plans-check")
     graph = sub.add_parser("graph-build")
@@ -430,12 +446,23 @@ def parser():
     return p
 
 
-def execute(args, secrets=None):
+def execute(args, secrets=None, *, stdin=None, slack_factory=None):
     secrets = secrets or KeychainSecretStore()
     home = args.home.expanduser().absolute()
     path = args.config or home / "config.toml"
     if args.command == "version":
         return {"version": __version__}
+    if args.command == "send":
+        # A reviewed one-off post; it needs the bot token, not a running runtime or config.
+        from . import sender
+
+        kind, value = sender.target(args.channel, args.user)
+        text = sender.read_text(stdin if stdin is not None else sys.stdin.buffer)
+        send_home = load(path).home if path.exists() else home
+        return sender.send(
+            send_home, secrets, kind, value, text, args.delivery_id,
+            gateway_factory=slack_factory or BoltSlackGateway,
+        )
     if args.command == "status":
         return status(home, path)
     if args.command == "usage":
@@ -525,6 +552,14 @@ def execute(args, secrets=None):
         return {
             "channels": cfg.slack.allowed_channel_ids,
             "next": "해당 Slack 채널에서 /invite @dougle을 실행한 뒤 doctor --online으로 확인해 주세요. 기존 키체인 토큰은 재사용합니다.",
+        }
+    if args.command == "reply-mode":
+        if running(cfg.home):
+            raise BotError("stop_before_config_change")
+        updated = set_require_approval(path, args.mode == "review")
+        return {
+            "reply_mode": "review" if updated.slack.require_approval else "automatic",
+            "next": "다음 시작부터 적용됩니다. 이미 승인 대기 중인 답변은 자동으로 게시하지 않습니다.",
         }
     if args.command == "doctor":
         return doctor(cfg, secrets, args.online)
@@ -616,12 +651,10 @@ def cli():
         result = execute(parser().parse_args())
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except BotError as exc:
-        print(
-            json.dumps(
-                {"error": exc.code, "message": "설정 또는 연결 상태를 확인해 주세요."},
-                ensure_ascii=False,
-            )
-        )
+        failure = {"error": exc.code, "message": "설정 또는 연결 상태를 확인해 주세요."}
+        if isinstance(exc, SlackFailure) and exc.needed:
+            failure["needed"] = exc.needed
+        print(json.dumps(failure, ensure_ascii=False))
         raise SystemExit(1) from None
     except KeyboardInterrupt:
         raise SystemExit(130) from None

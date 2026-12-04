@@ -11,6 +11,10 @@ Run the bundled `scripts/bot.sh status` using its absolute path first. Resolve p
 
 If the user explicitly asks to prepare Graphify code navigation, read setup and use `scripts/bot.sh graph-build` for the requested registered GitHub repository/ref after the optional CLI is installed. Report the returned commit. This is an explicit preparation action, not part of start or routine inquiries. The graph only finds candidates; the bot still reads exact remote code for evidence. Keep the four-item entry menu unchanged.
 
+## GUI and explicit one-off commands
+
+The optional Dougle GUI's Slack screen drives the same runtime through `dougle-bot` subcommands; it never edits config, the DB or Keychain and never collects tokens. Two subcommands exist for it and for explicit requests here. `scripts/bot.sh reply-mode automatic|review` changes only `[slack] require_approval` atomically, refuses while running (`stop_before_config_change`) and applies from the next start; existing review drafts are never auto-published. Run it only when the user explicitly asks to change the reply mode. `scripts/bot.sh send --channel ID|URL` or `--user U…` posts text read from stdin once as the bot (no running runtime needed). Use it only for text the user reviewed and explicitly asked to send; never to answer inquiries or to post on the runtime's behalf. Read setup for its errors and limits. Keep the four-item menu unchanged.
+
 ## Entry menu
 
 When invoked without an explicit action and configured, present exactly:

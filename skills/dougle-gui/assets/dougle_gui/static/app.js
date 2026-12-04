@@ -53,6 +53,59 @@ const ERRORS = {
   too_many_targets: '한 번에 100개까지 정리할 수 있습니다. 나눠서 실행해 주세요.',
   unknown_source: '고른 소스를 찾지 못했습니다. 이미 지워졌을 수 있으니 화면을 새로고침해 주세요.',
   unknown_package: '고른 지식 패키지를 찾지 못했습니다. 이미 정리됐을 수 있으니 화면을 새로고침해 주세요.',
+  body_too_large: '보낼 내용이 너무 깁니다. 줄여서 다시 시도해 주세요.',
+  // Slack bot and sending
+  bot_not_installed: 'dougle-bot 을 찾지 못했습니다. Claude Code 에서 /dougle:dougle-bot 으로 실행 환경을 준비해 주세요.',
+  bot_timeout: 'dougle-bot 이 제한 시간 안에 답하지 않았습니다. 잠시 뒤 상태를 다시 확인해 주세요.',
+  bot_failed: 'dougle-bot 명령을 완료하지 못했습니다. 상태를 다시 확인해 주세요.',
+  invalid_bot_output: 'dougle-bot 의 응답을 읽지 못했습니다. 봇 실행 환경 버전을 확인해 주세요.',
+  bot_busy: '다른 봇 작업이 진행 중입니다. 끝난 뒤 다시 눌러 주세요.',
+  bot_still_stopping: '봇이 아직 멈추는 중입니다. 잠시 뒤 다시 시도해 주세요.',
+  status_timeout: '상태 확인이 제한 시간을 넘겼습니다.',
+  setup_required: '봇 설정이 아직 없습니다. 처음 설정부터 진행해 주세요.',
+  already_configured_use_channel_add: '이미 설정돼 있습니다. 채널은 "채널 추가"로 넣어 주세요.',
+  invalid_config: '봇 설정 파일을 읽지 못했습니다. Claude Code 의 /dougle:dougle-bot 에서 확인해 주세요.',
+  config_edit_unsupported: '설정 파일 형식이 예상과 달라 자동으로 바꾸지 않았습니다. config.toml 의 [slack] require_approval 을 직접 확인해 주세요.',
+  stop_before_channel_change: '채널을 바꾸려면 먼저 봇을 중지해야 합니다.',
+  stop_before_config_change: '답변 방식을 바꾸려면 먼저 봇을 중지해야 합니다.',
+  invalid_reply_mode: '답변 방식 값이 올바르지 않습니다.',
+  invalid_approver: '내부 확인 담당자는 U 로 시작하는 Slack 사용자 ID 여야 합니다.',
+  invalid_channel: '채널은 C/G 로 시작하는 채널 ID 나 https://….slack.com/archives/… 채널 URL 이어야 합니다.',
+  duplicate_channel: '같은 채널이 두 번 들어 있습니다.',
+  invalid_claude_command: 'Claude 명령은 claude-work 같은 이름이나 절대 경로여야 합니다.',
+  invalid_user: '사용자 DM 은 U 또는 W 로 시작하는 Slack 사용자 ID 여야 합니다.',
+  invalid_destination_name: '이름은 1~40자 한 줄로 적어 주세요.',
+  invalid_destination_type: '종류는 사용자 DM 또는 채널이어야 합니다.',
+  duplicate_destination_name: '같은 이름의 보낼 곳이 이미 있습니다.',
+  duplicate_destination: '같은 대상이 이미 목록에 있습니다.',
+  too_many_destinations: '보낼 곳은 50개까지 저장할 수 있습니다.',
+  unknown_destination: '보낼 곳을 찾지 못했습니다. 목록에서 다시 골라 주세요.',
+  unsafe_settings_file: 'GUI 설정 파일이 안전하지 않아 읽지 않았습니다(심볼릭 링크 또는 다른 사용자 소유).',
+  invalid_settings_file: 'GUI 설정 파일(slack-destinations.json)을 읽지 못했습니다.',
+  send_not_available: '끝난 질문하기 결과만 보낼 수 있습니다.',
+  send_in_progress: '이 답변을 보내는 중입니다. 끝날 때까지 기다려 주세요.',
+  already_sent: '이미 이 대상에 보냈습니다. 다시 보내려면 "그래도 다시 보내기"를 선택해 주세요.',
+  delivery_uncertain: 'Slack 에 올라갔는지 확인하지 못했습니다. 중복 게시를 막기 위해 자동으로 다시 보내지 않습니다. Slack 에서 확인한 뒤 필요하면 "다시 보내기"로 보내 주세요.',
+  delivery_id_conflict: '이전 시도에서 일부가 이미 게시됐습니다. 같은 내용으로 다시 보내면 남은 부분만 이어서 보냅니다. 고친 내용으로 보내려면 "다시 보내기"를 선택해 주세요.',
+  empty_message: '보낼 내용이 비어 있습니다.',
+  invalid_text: '보낼 내용에 쓸 수 없는 문자가 있습니다.',
+  message_too_long: '내용이 너무 깁니다(약 28,000자까지, 8개 메시지로 나눠 보냄). 줄여서 다시 시도해 주세요.',
+  slack_tokens_required: '키체인에 봇 토큰이 없습니다. Slack 화면의 "토큰 등록 안내"대로 터미널에서 등록해 주세요.',
+  not_in_channel: '봇이 이 채널에 없습니다. 그 채널에서 /invite @dougle 을 실행한 뒤 다시 보내 주세요.',
+  channel_not_found: '채널을 찾지 못했습니다. 비공개 채널이면 먼저 /invite @dougle 로 봇을 초대해 주세요.',
+  is_archived: '보관된 채널이라 보낼 수 없습니다.',
+  missing_scope: 'Slack 앱에 필요한 권한이 없습니다. 앱 설정의 OAuth & Permissions 에서 권한을 추가하고 워크스페이스에 다시 설치해 주세요.',
+  user_not_found: 'Slack 사용자를 찾지 못했습니다. 사용자 ID 를 확인해 주세요.',
+  cannot_dm_bot: '봇 계정에는 DM 을 보낼 수 없습니다.',
+  invalid_auth: '봇 토큰이 유효하지 않습니다. 터미널에서 토큰을 다시 등록해 주세요.',
+  token_revoked: '봇 토큰이 취소됐습니다. 앱을 다시 설치하고 터미널에서 토큰을 다시 등록해 주세요.',
+  ratelimited: 'Slack 요청 한도에 걸렸습니다. 잠시 뒤 다시 보내 주세요. 이미 올라간 부분은 다시 보내지 않습니다.',
+  slack_connection_failed: 'Slack 에 연결하지 못했습니다. 네트워크를 확인해 주세요.',
+  slack_failed: 'Slack 이 요청을 처리하지 못했습니다.',
+  keychain_access_failed: '키체인을 읽지 못했습니다. 터미널에서 키체인 등록과 접근 권한을 확인해 주세요.',
+  wrong_token_type: '키체인의 토큰 종류가 다릅니다(봇은 xoxb-, 앱은 xapp-). 터미널에서 다시 등록해 주세요.',
+  macos_keychain_required: 'macOS 키체인이 필요합니다.',
+  unknown_command: '이 dougle-bot 버전에는 없는 명령입니다. 새 실행 환경을 준비해 주세요.',
 };
 function message(code) { return ERRORS[code] || `요청을 처리하지 못했습니다 (${code}).`; }
 
@@ -68,7 +121,11 @@ async function api(path, options = {}) {
   }
   const response = await fetch(path, init);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || String(response.status));
+  if (!response.ok) {
+    const err = new Error(data.error || String(response.status));
+    if (typeof data.needed === 'string') err.needed = data.needed;
+    throw err;
+  }
   return data;
 }
 
@@ -282,7 +339,7 @@ function jobStateHtml(last) {
 function renderRun(container, runId, { onFinish, onState, showPrompt = true } = {}) {
   const box = h(`<div class="run"><div class="head"><div class="title"></div><div class="row"><span class="state"></span><button class="danger cancel" hidden>취소</button></div></div>
     <div class="progress"></div>
-    <details class="log" open><summary>진행 과정</summary><div class="steps"></div></details><div class="approvals"></div><div class="questions"></div><div class="denials"></div><div class="answer"></div></div>`);
+    <details class="log" open><summary>진행 과정</summary><div class="steps"></div></details><div class="approvals"></div><div class="questions"></div><div class="denials"></div><div class="answer"></div><div class="slack-send"></div></div>`);
   container.appendChild(box);
   const steps = box.querySelector('.steps');
   const answer = box.querySelector('.answer');
@@ -361,6 +418,22 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
   const turns = [];
   let live = '';
   let answerMeta = '';
+  // A finished ask can be sent to Slack; what was sent (from the run record and its events) shows under the answer.
+  const slack = box.querySelector('.slack-send');
+  let runKind = '';
+  const sends = [];
+  const seenSends = new Set();
+  const addSend = e => {
+    const key = `${e.kind}:${e.delivery_id}:${e.at}`;
+    if (!seenSends.has(key)) { seenSends.add(key); sends.push(e); }
+  };
+  const drawSlack = () => {
+    const last = turns[turns.length - 1];
+    if (runKind !== 'ask' || timing.status !== 'done' || !last || !last.text) { slack.innerHTML = ''; return; }
+    if (slack.querySelector('.slack-panel')) return;
+    slackBar(slack, runId, sends, last.text, refreshSends);
+  };
+  const refreshSends = () => api(`/api/runs/${runId}`).then(run => { (run.sends || []).forEach(addSend); slack.innerHTML = ''; drawSlack(); }).catch(() => {});
   const clock = at => at ? new Date(at * 1000).toLocaleTimeString('ko-KR', { hour12: false }) : '';
   const drawAnswer = () => {
     const atBottom = answer.scrollHeight - answer.scrollTop - answer.clientHeight < 40;
@@ -414,9 +487,12 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
     if (status === 'running' && !ticker) ticker = setInterval(() => { if (!box.isConnected) { clearInterval(ticker); return; } drawProgress(); }, 1000);
     if (status !== 'running' && ticker) { clearInterval(ticker); ticker = null; }
     drawProgress();
+    drawSlack();
   }
   api(`/api/runs/${runId}`).then(run => {
     box.dataset.phase = run.phase;
+    runKind = run.kind;
+    (run.sends || []).forEach(addSend);
     // A publish confirmation repeats the first step's input, so it shows only its step name; a follow-up question or
     // instruction shows itself.
     const label = `<strong>${esc(KIND_LABEL[run.kind] || run.kind)}${PHASE_LABEL[run.phase] || ''}</strong>`;
@@ -447,6 +523,7 @@ function renderRun(container, runId, { onFinish, onState, showPrompt = true } = 
     else if (event.kind === 'question_done') { questionDone(event); report(); drawProgress(); refreshActive(); }
     else if (event.kind === 'approval_auto') steps.appendChild(h(`<div class="skip">- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${esc(event.tool)} ${esc(event.detail)}</div>`));
     else if (event.kind === 'text') { live = { text: event.text, at: event.at }; drawAnswer(); }
+    else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') { addSend(event); drawSlack(); }
     else if (event.kind === 'result') {
       const text = event.text || (live && live.text) || '';
       if (text) turns.push({ text, at: event.at || (live && live.at) });
@@ -938,34 +1015,41 @@ async function pagePublish() {
 }
 
 // Cleanup: pick connected sources and fetched packages, see what the choice touches (counted read-only by the
-// server), then hand the exact IDs and the action to dougle-remove. The GUI itself never changes ~/.dougle.
-const REMOVE_ACTION = {
-  disconnect: ['연결 해제(기록 보관)', '기록은 남기고, 고른 소스에 기댄 내용은 현재 근거로 쓰지 않습니다. 지식 패키지는 팀 저장소와의 동기화만 끊고 가져온 지식은 재확인 필요 상태로 남깁니다. 나중에 다시 연결하거나 가져올 수 있습니다.'],
-  delete: ['삭제(더글 기록에서 지우기)', '고른 대상에서만 온 더글 기록(소스 기록, 그 소스나 패키지에만 기댄 claim)을 지웁니다. 다른 근거가 있는 claim과 내가 남긴 정정은 남기고, 지우기 전에 백업을 만듭니다.'],
-};
+// server), then hand the exact IDs to dougle-remove for deletion. The GUI itself never changes ~/.dougle.
+const REMOVE_NOTES = [
+  '고른 소스와 지식 패키지, 그리고 그것에만 기댄 지식을 더글에서 지웁니다.',
+  '지우기 전에 백업을 남기므로 필요하면 되살릴 수 있습니다.',
+  '다른 근거가 있는 지식과 내가 남긴 정정은 남깁니다.',
+  '다음 공유하기 때 팀 저장소의 지식 패키지에서도 빠지고, 팀원의 더글은 다음 가져오기 뒤부터 그 지식을 쓰지 않습니다.',
+  '원본 자료(코드, 문서, DB)는 건드리지 않습니다.',
+];
 async function pageRemove() {
-  setView('<h1>정리</h1><p class="sub">불러오는 중입니다…</p>');
+  setView('<h1>정리하기</h1><p class="sub">불러오는 중입니다…</p>');
   let sources, overview;
   try { [sources, overview] = await Promise.all([api('/api/sources'), api('/api/overview')]); }
-  catch (e) { return setView('<h1>정리</h1>' + errorBox(e)); }
+  catch (e) { return setView('<h1>정리하기</h1>' + errorBox(e)); }
   const bindings = overview.bindings || [];
   const box = (group, value) => `<input type="checkbox" name="${group}" value="${esc(value)}" aria-label="${esc(value)} 선택">`;
   const all = group => `<input type="checkbox" data-all="${group}" aria-label="모두 선택">`;
-  setView(`<h1>정리</h1><p class="sub">더 이상 쓰지 않는 소스나 가져온 팀 지식 패키지를 정리합니다. GUI 는 고른 대상을 dougle-remove 스킬에 넘길 뿐이며, 원본 자료와 팀 저장소는 바꾸지 않습니다.</p>
-    <div class="notice ok"><ul style="margin:0;padding-left:18px">${Object.values(REMOVE_ACTION).map(([label, text]) => `<li><strong>${esc(label)}</strong>: ${esc(text)}</li>`).join('')}</ul></div>
-    <form class="panel" id="remove">
-      <h2 style="margin-top:0">연결한 소스 ${sources.length}개</h2>
-      ${sources.length ? `<table class="list"><thead><tr><th>${all('source')}</th><th>ID</th><th>대상</th><th>상태</th><th>출처</th></tr></thead><tbody>
-        ${sources.map(s => `<tr><td>${box('source', s.key)}</td><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${chip(s.imported ? MARKS.imported : MARKS.local)}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="empty">연결한 소스가 없습니다.</p>'}
-      <h2>가져온 팀 지식 패키지 ${bindings.length}개</h2>
+  // The selection and the delete button sit on top and stay in view while a long source list scrolls;
+  // the confirmation opens right under them. Packages come first: there are usually far fewer of them.
+  setView(`<h1>정리하기</h1><p class="sub">더 이상 쓰지 않는 소스나 가져온 팀 지식 패키지를 삭제합니다. GUI 는 고른 대상을 dougle-remove 스킬에 넘길 뿐입니다.</p>
+    <div class="notice ok"><ul style="margin:0;padding-left:18px">${REMOVE_NOTES.map(text => `<li>${esc(text)}</li>`).join('')}</ul></div>
+    <form id="remove">
+      <div class="panel remove-bar"><div class="row" style="justify-content:flex-end;margin:0"><span class="hint" id="picked" style="margin-right:auto"></span>
+        <button type="button" class="danger" data-action="delete" disabled>삭제</button></div></div>
+      <div id="confirm"></div><div id="out"></div>
+      <div class="panel">
+      <h2 style="margin-top:0">가져온 팀 지식 패키지 ${bindings.length}개</h2>
       ${bindings.length ? `<table class="list"><thead><tr><th>${all('package')}</th><th>저장소</th><th>지식 패키지</th><th>가져온 버전</th><th>상태</th></tr></thead><tbody>
         ${bindings.map(b => `<tr><td>${box('package', b.id)}</td><td>${esc(b.repository.replace(/^github\.com\//, ''))}</td><td>${esc(b.project)}</td><td>${commitLink(b.repository, b.merged) || '아직 없음'}</td><td>${b.pending ? '<span class="chip warn">작업 미완료</span>' : '<span class="chip ok">정상</span>'}</td></tr>`).join('')}
         </tbody></table>` : '<p class="empty">가져온 팀 지식 패키지가 없습니다.</p>'}
-      <div class="row" style="justify-content:flex-end;margin-top:10px"><span class="hint" id="picked" style="margin-right:auto"></span>
-        <button type="button" data-action="disconnect">${esc(REMOVE_ACTION.disconnect[0])}</button><button type="button" class="danger" data-action="delete">${esc(REMOVE_ACTION.delete[0])}</button></div>
-    </form>
-    <div id="confirm"></div><div id="out"></div>`);
+      <h2>연결한 소스 ${sources.length}개</h2>
+      ${sources.length ? `<table class="list"><thead><tr><th>${all('source')}</th><th>ID</th><th>대상</th><th>상태</th><th>출처</th></tr></thead><tbody>
+        ${sources.map(s => `<tr><td>${box('source', s.key)}</td><td><a href="#/source/${encodeURIComponent(s.key)}">${esc(s.key)}</a></td><td class="msg">${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))}</td><td>${stateChip(s.state)}</td><td>${chip(s.imported ? MARKS.imported : MARKS.local)}</td></tr>`).join('')}
+        </tbody></table>` : '<p class="empty">연결한 소스가 없습니다.</p>'}
+      </div>
+    </form>`);
   const form = document.getElementById('remove');
   const picked = group => [...form.querySelectorAll(`input[name=${group}]:checked`)].map(i => i.value);
   // Each group's header box selects all of it, and shows a partial selection as indeterminate.
@@ -978,49 +1062,49 @@ async function pageRemove() {
     });
     const s = picked('source').length;
     const p = picked('package').length;
-    document.getElementById('picked').textContent = s || p ? `소스 ${s}개, 지식 패키지 ${p}개 선택` : '';
+    document.getElementById('picked').textContent = s || p ? `지식 패키지 ${p}개, 소스 ${s}개 선택` : '정리할 대상을 아래 목록에서 고르세요.';
+    form.querySelectorAll('[data-action]').forEach(button => { button.disabled = !(s || p); });
   };
   form.querySelectorAll('[data-all]').forEach(head => head.addEventListener('change', () => {
     form.querySelectorAll(`input[name=${head.dataset.all}]`).forEach(b => { b.checked = head.checked; });
     sync();
   }));
   form.querySelectorAll('input[name=source], input[name=package]').forEach(b => b.addEventListener('change', sync));
-  form.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => confirmRemoval(button.dataset.action, picked('source'), picked('package'))));
+  form.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => confirmRemoval(picked('source'), picked('package'))));
+  sync();
 }
 
-async function confirmRemoval(action, sources, packages) {
+async function confirmRemoval(sources, packages) {
   const panel = document.getElementById('confirm');
   if (!sources.length && !packages.length) { panel.innerHTML = errorBox('empty_selection'); return; }
   panel.innerHTML = '<p class="sub">영향 범위를 세는 중입니다…</p>';
   let preview;
   try { preview = await api(`/api/removal?sources=${encodeURIComponent(sources.join(','))}&packages=${encodeURIComponent(packages.join(','))}`); }
   catch (e) { panel.innerHTML = errorBox(e); return; }
-  const [label, meaning] = REMOVE_ACTION[action];
-  const del = action === 'delete';
   const targets = [
     ...preview.sources.map(s => `<li>소스 <code>${esc(s.key)}</code> ${esc(s.title.replace(/^S\d+\s*[—-]\s*/, ''))} ${stateChip(s.state)}</li>`),
     ...preview.packages.map(b => `<li>지식 패키지 <strong>${esc(b.project)}</strong> <span class="hint">${esc(b.repository)} ${esc(b.package)}</span></li>`),
   ];
   const rows = [
     ['영향 받는 토픽', `${preview.topics}개`],
-    [del ? '지울 claim (고른 대상에만 기댐)' : '현재 근거로 쓰지 않을 claim (고른 대상에만 기댐)', `${preview.claims_only}개`],
+    ['지울 claim (고른 대상에만 기댐)', `${preview.claims_only}개`],
     ['남길 claim (다른 소스도 근거로 둠)', `${preview.claims_shared}개`],
-    [del ? '모든 claim이 고른 대상에만 기댄 토픽 (토픽째 지울 수 있음)' : '모든 claim이 고른 대상에만 기댄 토픽', `${preview.topics_emptied}개`],
+    ['모든 claim이 고른 대상에만 기댄 토픽 (토픽째 지울 수 있음)', `${preview.topics_emptied}개`],
   ];
   if (preview.packages.length) rows.push(['함께 정리할 가져온 소스 기록', `${preview.imported_sources}개`]);
-  panel.innerHTML = `<div class="panel confirm"><h2 style="margin-top:0">${esc(label)} 확인</h2><p>${esc(meaning)}</p>
+  panel.innerHTML = `<div class="panel confirm"><h2 style="margin-top:0">삭제 확인</h2><p>${esc(REMOVE_NOTES.slice(0, 3).join(' '))}</p>
     <ul>${targets.join('')}</ul>
     <table class="list pkg-info"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
     ${preview.topic_list.length ? `<details><summary>영향 받는 토픽 ${preview.topics}개 보기</summary><table class="list"><thead><tr><th>토픽</th><th>고른 대상에만 기댄 claim</th><th>남길 claim</th></tr></thead><tbody>${preview.topic_list.map(t => `<tr><td><a href="#/topic/${encodeURIComponent(t.key)}">${esc(t.title)}</a>${t.imported ? ' ' + chip(MARKS.imported) : ''}</td><td>${t.claims_only}</td><td>${t.claims_shared}</td></tr>`).join('')}</tbody></table></details>` : ''}
-    <div class="notice warn">다른 소스도 근거로 둔 claim은 남깁니다. 내가 남긴 정정(전달받음)은 ${del ? '삭제해도 내 메모로 남깁니다' : '그대로 둡니다'}. 숫자는 노트에 적힌 근거 표시로 센 추정치이며, 실제 정리는 스킬이 근거를 다시 읽고 판단해 결과를 보고합니다. 원본 자료와 팀 저장소는 바꾸지 않습니다.</div>
-    <div class="row" style="justify-content:flex-end"><button type="button" data-cancel>취소</button><button type="button" class="${del ? 'danger' : 'primary'}" data-go>${esc(label)} 실행</button></div></div>`;
+    <div class="notice warn">숫자는 노트에 적힌 근거 표시로 센 추정치이며, 실제 삭제는 스킬이 근거를 다시 읽고 판단해 결과를 보고합니다. ${esc(REMOVE_NOTES[3])} ${esc(REMOVE_NOTES[4])}</div>
+    <div class="row" style="justify-content:flex-end"><button type="button" data-cancel>취소</button><button type="button" class="danger" data-go>삭제 실행</button></div></div>`;
   panel.querySelector('[data-cancel]').addEventListener('click', () => { panel.innerHTML = ''; });
   const go = panel.querySelector('[data-go]');
   go.addEventListener('click', async () => {
     go.disabled = true;
     const out = document.getElementById('out');
     try {
-      const run = await api('/api/removal', { body: { action, sources, packages } });
+      const run = await api('/api/removal', { body: { action: 'delete', sources, packages } });
       refreshActive();
       panel.innerHTML = '';
       await renderChain(out, rootOf(run));
@@ -1029,24 +1113,424 @@ async function confirmRemoval(action, sources, packages) {
   });
 }
 
+// ---- Slack: the optional dougle-bot, saved destinations, sending ask results ------
+// Every bot action runs one `dougle-bot` subcommand on the server. Tokens are never asked for here: the page only
+// shows the terminal commands for the Keychain.
+const CHECK_LABEL = {
+  config: '설정', macos: 'macOS', apple_silicon: 'Apple Silicon', channels: '채널', engine: 'Claude 명령',
+  bot_token: '봇 토큰(xoxb)', app_token: '앱 토큰(xapp)', slack_connection: 'Slack 연결', skill_execution: '스킬 실행',
+  workspace: '워크스페이스',
+};
+const CHECK_VALUE = {
+  ok: ['ok', '정상'], present: ['ok', '등록됨'], found: ['ok', '찾음'], read_verified: ['ok', '채널 읽기 확인'],
+  missing: ['bad', '없음'], none: ['bad', '없음'], unsupported: ['bad', '지원 안 함'], not_checked: ['', '확인 안 함(온라인 점검에서 확인)'],
+  checked_on_start: ['', '시작할 때 확인'], keychain_access_failed: ['bad', '키체인 접근 실패'], wrong_token_type: ['bad', '토큰 종류가 다름'],
+  keychain_unavailable: ['bad', '키체인 사용 불가'], macos_keychain_required: ['bad', 'macOS 키체인 필요'],
+};
+const CONNECTION_LABEL = { connected: '연결됨', failed: '실패', 'needs-auth': '로그인 필요', pending: '미확인(대기)', disabled: '꺼짐', unknown: '알 수 없음' };
+const KEYCHAIN_COMMANDS = [
+  'security add-generic-password -U -a dougle-bot -s dougle-bot.slack-bot-token -w',
+  'security add-generic-password -U -a dougle-bot -s dougle-bot.slack-app-token -w',
+];
+const START_WAIT_SECONDS = 110;
+
+function checksTable(checks) {
+  const rows = Object.entries(checks || {}).map(([k, v]) => {
+    const [cls, label] = CHECK_VALUE[v] || ['', v];
+    return `<tr><th>${esc(CHECK_LABEL[k] || k)}</th><td><span class="chip ${cls}">${esc(label)}</span></td></tr>`;
+  });
+  return rows.length ? `<table class="list pkg-info"><tbody>${rows.join('')}</tbody></table>` : '';
+}
+function botStateChip(s) {
+  if (s.configured === false) return '<span class="chip warn">설정 전</span>';
+  if (s.healthy) return '<span class="chip ok">실행 중 · Slack 연결됨</span>';
+  if (s.state === 'checking' || s.state === 'starting') return `<span class="chip warn">${runningIcon()} 시작 점검 중</span>`;
+  if (s.state === 'blocked') return '<span class="chip bad">시작하지 못함</span>';
+  if (s.running) return '<span class="chip warn">실행 중 · 연결 확인 필요</span>';
+  return '<span class="chip">중지됨</span>';
+}
+function tokenGuideHtml(commands) {
+  return `<div class="notice warn">이 화면에서는 토큰을 받지 않습니다. <strong>Mac 터미널</strong>에서 아래 명령을 실행하고, macOS 가 묻는 보이지 않는 입력창에 xoxb 봇 토큰과 xapp 앱 토큰을 각각 직접 입력해 주세요. 토큰을 명령 뒤에 붙이거나 대화창·이 화면에 붙여 넣지 마세요.</div>
+    <pre>${esc((commands && commands.length ? commands : KEYCHAIN_COMMANDS).join('\n'))}</pre>
+    <p class="hint">다시 등록할 때는 설치한 dougle-bot 스킬 폴더의 <code>scripts/bot.sh secrets set bot</code> (또는 <code>app</code>)을 터미널에서 실행하면 토큰 종류까지 확인합니다. 등록한 뒤 이 화면에서 "점검"을 누르면 등록 여부를 보여 줍니다.</p>`;
+}
+
 async function pageBot() {
   setView('<h1>Slack</h1><p class="sub">불러오는 중입니다…</p>');
-  let data;
-  try { data = await api('/api/bot'); } catch (e) { return setView('<h1>Slack</h1>' + errorBox(e)); }
-  const bot = data.bot;
-  let botHtml;
-  if (!bot.installed) botHtml = '<p>dougle-bot 이 설치되어 있지 않습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 으로 설치하고 설정할 수 있습니다.</p>';
-  else if (bot.error) botHtml = `<div class="notice bad">상태를 읽지 못했습니다 (${esc(bot.error)}).</div>${bot.detail ? `<pre>${esc(bot.detail)}</pre>` : ''}`;
-  else if (bot.status) {
-    const s = bot.status;
-    botHtml = `<div class="chips" style="margin-bottom:8px"><span class="chip ${s.running ? 'ok' : ''}">${s.running ? '실행 중' : '중지됨'}</span>${s.version ? `<span class="chip">v${esc(s.version)}</span>` : ''}${s.configured === false ? '<span class="chip warn">설정 전</span>' : ''}</div>
-      <details><summary>전체 상태</summary><pre>${esc(JSON.stringify(s, null, 2))}</pre></details>`;
-  } else botHtml = `<pre>${esc(bot.raw || '')}</pre>`;
+  let data, dests;
+  try { [data, dests] = await Promise.all([api('/api/bot'), api('/api/slack/destinations')]); }
+  catch (e) { return setView('<h1>Slack</h1>' + errorBox(e)); }
   const schedules = data.schedules || [];
-  setView(`<h1>Slack</h1><p class="sub">상태만 보여줍니다. 봇 시작, 중지와 답변 승인은 Claude Code 대화에서 진행해 주세요.</p>
-    <div class="panel"><h2 style="margin-top:0">dougle-bot</h2>${botHtml}</div>
-    <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2>
+  setView(`<h1 id="slack-page">Slack</h1><p class="sub">더글 Slack 봇을 시작·중지하고 점검합니다. 질문하기 결과를 보낼 Slack 대상도 여기서 관리합니다. 모든 동작은 이 PC의 <code>dougle-bot</code> 명령으로 실행합니다.</p>
+    <div class="panel" id="bot-panel"></div>
+    <div class="panel" id="dest-panel"></div>
+    <div class="panel"><h2 style="margin-top:0">문의 채널 모니터링 (dougle-schedule)</h2><p class="hint" style="margin-top:-4px">채널을 읽는 데 Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 필요합니다. 연결되지 않았다면 Claude Code 에서 <code>/mcp</code> 로 Slack 을 연결해 주세요.</p>
     ${schedules.length ? `<table class="list"><thead><tr><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>${schedules.map(s => `<tr><td>${esc(s.id)}</td><td>${esc(s.channel)}</td><td>${esc(s.status)}</td><td>${Object.entries(s.inquiries).map(([k, v]) => `<span class="chip ${k === 'awaiting_approval' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join(' ')}</td><td class="nowrap">${esc(s.last_success)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">등록된 모니터링이 없습니다.</p>'}</div>`);
+  drawBot(data);
+  drawDestinations(dests);
+}
+
+// The bot panel: state, settings and actions. `note` is the message of the last action, kept across redraws.
+let botNote = '';
+async function refreshBot(note) {
+  if (note !== undefined) botNote = note;
+  try { drawBot(await api('/api/bot')); } catch (e) { botNote = errorBox(e); drawBot(null); }
+}
+function drawBot(data) {
+  const panel = document.getElementById('bot-panel');
+  if (!panel) return;
+  const head = '<h2 style="margin-top:0">dougle-bot</h2>';
+  const note = `<div id="bot-note">${botNote}</div>`;
+  if (!data) { panel.innerHTML = head + note; return; }
+  const b = data.bot;
+  // The GUI finds the bot runner of the same plugin; a runtime it has not prepared yet reports runtime_installed false.
+  if (!b.installed || (b.status && b.status.runtime_installed === false)) {
+    panel.innerHTML = `${head}<p>Slack 봇 실행 환경이 아직 없습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 을 실행하면 실행 환경 준비, Slack 앱 토큰 등록(터미널에서 키체인으로), 채널 등록을 차례로 안내합니다. 준비한 뒤 아래 버튼을 눌러 주세요.</p>${note}<div class="row"><button type="button" data-bot="refresh">다시 확인</button></div>`;
+    panel.querySelector('[data-bot=refresh]').addEventListener('click', () => refreshBot(''));
+    return;
+  }
+  if (b.error) {
+    panel.innerHTML = `${head}<div class="notice bad">상태를 읽지 못했습니다. ${esc(message(b.error))}</div>${note}<div class="row"><button type="button" data-bot="refresh">다시 확인</button></div>`;
+    panel.querySelector('[data-bot=refresh]').addEventListener('click', () => refreshBot(''));
+    return;
+  }
+  const s = b.status;
+  if (s.configured === false) return drawBotSetup(panel, head, note);
+  const doctor = data.doctor;
+  const startup = s.startup;
+  const optional = startup && startup.phase === 'optional_connections' && !s.running;
+  const activity = new Map((s.recent_activity || []).map(a => [a.inquiry_id, a]));
+  const active = (s.active_inquiries || []).slice(0, 5).map(q => {
+    const a = activity.get(q.id);
+    return `<li>문의 #${esc(q.id)} · ${esc(q.status)}${a ? ` · ${esc(a.label)} (관측 ${esc(a.observed_clock)})` : ''}</li>`;
+  }).join('');
+  const failures = (s.recent_inquiry_failures || []).length;
+  const tokens = doctor && doctor.checks ? ['bot_token', 'app_token'].map(k => {
+    const [cls, label] = CHECK_VALUE[doctor.checks[k]] || ['', doctor.checks[k] || '확인 안 함'];
+    return `<span class="chip ${cls}">${esc(CHECK_LABEL[k])} ${esc(label)}</span>`;
+  }).join(' ') : '<span class="hint">"점검"을 누르면 키체인에 등록됐는지 보여 줍니다.</span>';
+  const review = s.reply_mode === 'review';
+  const rows = [
+    ['상태', `${botStateChip(s)}${s.version ? ` <span class="chip">v${esc(s.version)}</span>` : ''}${s.running_version && s.running_version !== s.version ? ` <span class="chip">실행 중 v${esc(s.running_version)}</span>` : ''}`],
+    ['받는 채널', (s.channels || []).length ? s.channels.map(c => `<code>${esc(c)}</code>`).join(' ') : '<span class="chip bad">없음</span>'],
+    ['내부 확인 담당자', s.approver ? `<code>${esc(s.approver)}</code>` : '-'],
+    ['답변 방식', `${review ? '<span class="chip warn">검토 모드</span> 답변을 담당자가 승인한 뒤 게시' : '<span class="chip ok">자동 답변</span> 확인된 답변을 원래 스레드에 바로 게시'} <button type="button" class="mini" data-bot="mode">${review ? '자동 답변으로 바꾸기' : '검토 모드로 바꾸기'}</button>`],
+    ['토큰', tokens],
+  ];
+  if (s.running) rows.push(['처리 중 문의', active ? `<ul>${active}</ul>` : '없음']);
+  if (failures) rows.push(['최근 실패·확인 필요', `${failures}건 <span class="hint">아래 전체 상태에서 오류 코드를 볼 수 있습니다.</span>`]);
+  if (s.heartbeat && s.running) rows.push(['마지막 신호', esc(new Date(s.heartbeat * 1000).toLocaleTimeString('ko-KR', { hour12: false }))]);
+  panel.innerHTML = `${head}
+    ${s.update_required ? '<div class="notice warn">새 버전 실행 환경이 준비됐지만 이전 버전이 실행 중입니다. 중지한 뒤 다시 시작해야 새 버전이 적용됩니다.</div>' : ''}
+    ${startup && !s.healthy ? `<div class="notice ${s.state === 'blocked' ? 'bad' : 'warn'}">${esc(startup.message)}</div>` : ''}
+    ${optional ? optionalHtml(startup) : ''}
+    <table class="list pkg-info"><tbody>${rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')}</tbody></table>
+    <div class="row actions" style="margin-top:10px;flex-wrap:wrap">
+      <button type="button" class="primary" data-bot="start"${s.running ? ' disabled' : ''}>시작</button>
+      <button type="button" class="danger" data-bot="stop"${s.running ? '' : ' disabled'}>중지</button>
+      <button type="button" data-bot="doctor">점검</button>
+      <label class="hint" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="doctor-online"> 온라인(Slack 채널 읽기까지)</label>
+      <button type="button" data-bot="refresh">상태 새로 고침</button>
+    </div>
+    ${note}
+    ${doctor ? `<details${doctor.checks && Object.values(doctor.checks).some(v => (CHECK_VALUE[v] || [])[0] === 'bad') ? ' open' : ''}><summary>마지막 점검 결과 (${doctor.online ? '온라인' : '로컬'}, ${esc(new Date(doctor.at * 1000).toLocaleTimeString('ko-KR', { hour12: false }))})</summary>${checksTable(doctor.checks)}</details>` : ''}
+    <form class="row" id="channel-add" style="margin-top:12px;flex-wrap:wrap"><input type="text" name="channel" placeholder="채널 URL 또는 ID (C… / G…)" autocomplete="off" style="flex:1 1 200px;min-width:0"><button>채널 추가</button></form>
+    <details id="token-guide"><summary>토큰 등록 안내 (터미널에서 직접 입력)</summary><div class="guide-body"><p class="hint">불러오는 중입니다…</p></div></details>
+    <details><summary>전체 상태 (JSON)</summary><pre>${esc(JSON.stringify(s, null, 2))}</pre></details>`;
+  bindBot(panel, s, startup);
+}
+function optionalHtml(startup) {
+  const list = startup.connections === null ? '<li>이번 Claude 실행이 연결 상태를 보고하지 않았습니다(미확인).</li>'
+    : (startup.connections || []).map(c => `<li><code>${esc(c.name)}</code> ${esc(CONNECTION_LABEL[c.status] || c.status)}</li>`).join('');
+  return `<div class="panel confirm"><strong>확인이 필요한 자료 연결</strong><ul>${list}</ul>
+    <p class="hint">${esc(startup.scope || '')} "미확인(대기)"은 실패가 확인된 것이 아니라 아직 확인되지 않은 상태입니다.</p>
+    <div class="row"><button type="button" data-bot="repair">연결 복구 후 시작</button><button type="button" data-bot="unverified">미확인 연결을 둔 채 시작</button></div>
+    <div id="repair-guide"></div></div>`;
+}
+function bindBot(panel, s, startup) {
+  const on = (name, fn) => panel.querySelectorAll(`[data-bot="${name}"]`).forEach(b => b.addEventListener('click', fn));
+  on('refresh', () => refreshBot(''));
+  on('start', () => botStart(false));
+  on('unverified', () => {
+    if (confirm('미확인 자료 연결을 둔 채 이번 한 번만 시작할까요? 그 연결이 필요한 질문은 개발자 확인으로 넘어갈 수 있습니다. 이 선택은 다음 시작에 남지 않습니다.')) botStart(true);
+  });
+  on('repair', () => {
+    panel.querySelector('#repair-guide').innerHTML = '<p class="hint">봇이 쓰는 Claude 명령과 작업 폴더에서 Claude 를 열어 <code>/mcp</code>로 표시된 연결을 복구하거나, 해당 서비스의 기존 로그인 화면에서 다시 로그인해 주세요. 복구한 뒤 "시작"을 누르면 처음부터 다시 점검합니다.</p>';
+  });
+  on('stop', async () => {
+    if (!confirm('봇을 중지할까요?\n진행 중인 문의 처리를 마무리하며 종료합니다. 이미 Slack 에 보낸 요청은 되돌리지 않습니다.\n중지된 동안 올라온 새 멘션은 다시 시작해도 가져오지 않습니다. 설정·토큰·기록은 그대로 둡니다.')) return;
+    await botAction('stop', {}, r => r.result.state === 'stopped' ? '<div class="notice ok">중지했습니다.</div>'
+      : '<div class="notice warn">진행 중 작업을 마무리하는 중입니다. 잠시 뒤 상태를 다시 확인해 주세요.</div>');
+  });
+  on('doctor', () => {
+    const online = panel.querySelector('#doctor-online').checked;
+    botAction('doctor', { online }, () => `<div class="notice ok">점검을 마쳤습니다. 아래 결과를 확인해 주세요.${online ? '' : ' Slack 채널 읽기까지 보려면 "온라인"을 켜고 다시 점검해 주세요.'} 점검은 AI 를 실행하거나 Slack 에 글을 쓰지 않습니다.</div>`);
+  });
+  on('mode', () => {
+    const to = s.reply_mode === 'review' ? 'automatic' : 'review';
+    const text = to === 'review'
+      ? '검토 모드로 바꿀까요? 다음 시작부터 답변은 담당자가 DM 카드에서 승인한 뒤에만 게시됩니다.'
+      : '자동 답변으로 바꿀까요? 다음 시작부터 확인된 답변을 원래 스레드에 바로 게시합니다. 이미 승인 대기 중인 답변은 자동으로 게시하지 않습니다.';
+    if (confirm(text)) changeWithStop('reply-mode', { mode: to }, s.running);
+  });
+  const form = panel.querySelector('#channel-add');
+  form.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const channel = form.channel.value.trim();
+    if (channel) changeWithStop('channel', { channel }, s.running);
+  });
+  const guide = panel.querySelector('#token-guide');
+  guide.addEventListener('toggle', async () => {
+    if (!guide.open || guide.dataset.loaded) return;
+    guide.dataset.loaded = '1';
+    let commands = null;
+    try { commands = (await api('/api/bot/secrets-guide')).commands; } catch (_) { /* the fixed commands below */ }
+    guide.querySelector('.guide-body').innerHTML = tokenGuideHtml(commands);
+  });
+}
+// Runs one action with the buttons disabled; `done` turns the result into the message shown above the panel's details.
+async function botAction(name, body, done) {
+  const panel = document.getElementById('bot-panel');
+  panel.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  const note = panel.querySelector('#bot-note');
+  if (note) note.innerHTML = `<p class="hint">${runningIcon()} 실행 중입니다…</p>`;
+  try { const r = await api(`/api/bot/${name}`, { body }); await refreshBot(done(r)); return r; }
+  catch (e) { await refreshBot(errorBox(e)); return null; }
+}
+// Channel and reply mode changes need a stopped bot; the person decides whether to stop it now.
+async function changeWithStop(name, body, running) {
+  const what = name === 'channel' ? '채널 추가' : '답변 방식 변경';
+  const ok = r => {
+    const stopped = r.stopped ? ' 적용하려고 봇을 중지했습니다. 준비되면 "시작"을 눌러 주세요.' : '';
+    return name === 'channel'
+      ? `<div class="notice ok">채널을 추가했습니다.${stopped} 그 채널에서 <code>/invite @dougle</code> 을 실행한 뒤 "온라인" 점검으로 읽기 권한을 확인해 주세요. 기존 키체인 토큰을 그대로 씁니다.</div>`
+      : `<div class="notice ok">답변 방식을 바꿨습니다. 다음 시작부터 적용됩니다.${stopped}</div>`;
+  };
+  if (!running) return botAction(name, body, ok);
+  if (!confirm(`봇이 실행 중입니다. ${what}은 봇이 멈춰 있을 때만 할 수 있습니다.\n지금 중지하고 진행할까요? 진행 중인 문의 처리는 마무리하며 종료하고, 다시 시작은 직접 눌러야 합니다.`)) return;
+  return botAction(name, { ...body, stop_first: true }, ok);
+}
+// Start, then follow the startup checks for up to START_WAIT_SECONDS, as the bot skill does.
+async function botStart(allowUnverified) {
+  const r = await botAction('start', { allow_unverified: allowUnverified }, () => `<p class="hint">${runningIcon()} 시작 점검 중입니다…</p>`);
+  if (!r) return;
+  const res = r.result || {};
+  if (res.started === false && res.checks) {
+    return refreshBot(`<div class="notice bad">시작 전 점검을 통과하지 못했습니다. 아래 항목을 고친 뒤 다시 시작해 주세요.</div>${checksTable(res.checks)}${res.checks.bot_token !== 'present' || res.checks.app_token !== 'present' ? tokenGuideHtml(null) : ''}`);
+  }
+  const begin = Date.now();
+  for (;;) {
+    let data;
+    try { data = await api('/api/bot'); } catch (e) { return refreshBot(errorBox(e)); }
+    const s = (data.bot && data.bot.status) || {};
+    const elapsed = Math.round((Date.now() - begin) / 1000);
+    if (s.healthy && !s.update_required) return refreshBot('<div class="notice ok">시작했습니다. 등록한 채널의 새 멘션을 받습니다. 기본은 자동 답변이며, 검토 모드로 설정했다면 담당자 승인 뒤 게시합니다.</div>');
+    if (s.healthy && s.update_required) return refreshBot('<div class="notice warn">이전 버전이 실행 중입니다. 새 버전을 쓰려면 중지 후 다시 시작해 주세요.</div>');
+    if (!s.running && (s.state === 'blocked' || s.state === 'stopped')) return refreshBot('');
+    if (elapsed >= START_WAIT_SECONDS) return refreshBot('<div class="notice warn">아직 시작 점검 중입니다. 잠시 뒤 "상태 새로 고침"으로 확인해 주세요. 점검이 끝나기 전에는 시작이 완료된 것이 아닙니다.</div>');
+    botNote = `<p class="hint">${runningIcon()} ${esc((s.startup && s.startup.message) || '시작 점검 중입니다.')} (${elapsed}초 경과, 최대 ${START_WAIT_SECONDS}초 확인)</p>`;
+    drawBot(data);
+    await new Promise(done => setTimeout(done, 2000));
+    if (!document.getElementById('bot-panel')) return;
+  }
+}
+function drawBotSetup(panel, head, note) {
+  panel.innerHTML = `${head}<p>처음 한 번 설정합니다. 토큰은 여기서 받지 않습니다. 아래 값은 비밀이 아닌 설정이며 <code>dougle-bot setup</code> 으로 저장합니다. 설정만으로 봇을 시작하지 않습니다.</p>
+    <form id="bot-setup" class="panel">
+      <label>내부 확인 담당자 Slack 사용자 ID (U…)</label><input type="text" name="approver" placeholder="U0123ABCD" autocomplete="off">
+      <label>받을 채널 URL 또는 ID (한 줄에 하나)</label><textarea name="channels" placeholder="https://회사.slack.com/archives/C0123ABCD"></textarea>
+      <label>평소 쓰는 Claude 실행 명령</label><input type="text" name="claude" value="claude" autocomplete="off">
+      <p class="hint">채널마다 <code>/invite @dougle</code> 로 봇을 초대해야 합니다. 비공개 채널도 같습니다.</p>
+      <div class="row" style="justify-content:flex-end"><button class="primary">설정 저장</button></div>
+    </form>
+    ${note}
+    <details open><summary>토큰 등록 안내 (터미널에서 직접 입력)</summary>${tokenGuideHtml(null)}</details>`;
+  const form = panel.querySelector('#bot-setup');
+  form.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const channels = form.channels.value.split(/[\s,]+/).filter(Boolean);
+    botAction('setup', { approver: form.approver.value.trim(), channels, claude: form.claude.value.trim() },
+      () => '<div class="notice ok">설정을 저장했습니다. 토큰을 등록했다면 "점검"으로 확인한 뒤 "시작"을 눌러 주세요.</div>');
+  });
+}
+
+// ---- saved Slack destinations for ask results (stored in the GUI home) ------
+function destLabel(d) { return `${d.name} (${d.type === 'user' ? (d.self ? '내 DM' : 'DM') : '채널'} ${d.target})`; }
+function drawDestinations(state, note = '') {
+  const panel = document.getElementById('dest-panel');
+  if (!panel) return;
+  const list = state.destinations || [];
+  panel.innerHTML = `<h2 style="margin-top:0">질문 결과 보낼 곳</h2>
+    <p class="hint">질문하기 답변 아래 "Slack으로 보내기"에서 고를 대상입니다. 사용자 DM(U…/W…)은 봇이 그 사용자와 DM 을 열어 보내고, 채널(C…/G…)은 봇이 초대된 채널에만 보낼 수 있습니다. 목록은 이 PC 의 <code>~/.dougle-gui/slack-destinations.json</code> 에 저장합니다.</p>
+    ${list.length ? `<table class="list"><thead><tr><th>이름</th><th>종류</th><th>ID</th><th>기본</th><th></th></tr></thead><tbody>${list.map(d => `<tr data-id="${esc(d.id)}">
+      <td class="dest-name">${esc(d.name)}</td><td class="nowrap">${d.type === 'user' ? (d.self ? '내 DM' : '사용자 DM') : '채널'}</td><td><code>${esc(d.target)}</code></td>
+      <td>${state.default === d.id ? '<span class="chip ok">기본</span>' : `<button type="button" class="mini" data-dest="default">기본으로</button>`}</td>
+      <td class="nowrap"><button type="button" class="mini" data-dest="rename">이름 바꾸기</button> <button type="button" class="mini danger" data-dest="remove">삭제</button></td></tr>`).join('')}</tbody></table>` : '<p class="empty">아직 보낼 곳이 없습니다.</p>'}
+    <form id="dest-add" class="row" style="margin-top:10px;flex-wrap:wrap">
+      <input type="text" name="name" placeholder="이름 (예: 내 DM, #문의)" maxlength="40" autocomplete="off" style="flex:1 1 140px;min-width:0">
+      <select name="type"><option value="user">사용자 DM</option><option value="channel">채널</option></select>
+      <input type="text" name="target" placeholder="U… 사용자 ID" autocomplete="off" style="flex:2 1 200px;min-width:0">
+      <label class="hint self-row" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="self"> 나에게 보내는 DM</label>
+      <label class="hint" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="default"> 기본으로</label>
+      <button>추가</button>
+    </form>
+    <div id="dest-note">${note}</div>`;
+  const change = async body => {
+    try { drawDestinations(await api('/api/slack/destinations', { body })); }
+    catch (e) { drawDestinations(state, errorBox(e)); }
+  };
+  panel.querySelectorAll('[data-dest]').forEach(button => button.addEventListener('click', () => {
+    const row = button.closest('tr');
+    const id = row.dataset.id;
+    const d = list.find(x => x.id === id);
+    if (button.dataset.dest === 'default') return change({ action: 'default', id });
+    if (button.dataset.dest === 'remove') { if (confirm(`보낼 곳 "${d.name}" 을 목록에서 지울까요? 이미 보낸 메시지는 그대로 남습니다.`)) change({ action: 'remove', id }); return; }
+    const cell = row.querySelector('.dest-name');
+    cell.innerHTML = `<form class="row" style="margin:0"><input type="text" name="name" value="${esc(d.name)}" maxlength="40"><button class="mini primary">저장</button><button type="button" class="mini" data-cancel>취소</button></form>`;
+    const f = cell.querySelector('form');
+    f.name.focus();
+    f.querySelector('[data-cancel]').addEventListener('click', () => drawDestinations(state));
+    f.addEventListener('submit', ev => { ev.preventDefault(); change({ action: 'rename', id, name: f.name.value }); });
+  }));
+  const form = panel.querySelector('#dest-add');
+  const syncType = () => {
+    const user = form.type.value === 'user';
+    form.target.placeholder = user ? 'U… 또는 W… 사용자 ID' : 'C… / G… 채널 ID 또는 채널 URL';
+    form.querySelector('.self-row').hidden = !user;
+  };
+  form.type.addEventListener('change', syncType);
+  syncType();
+  form.addEventListener('submit', ev => {
+    ev.preventDefault();
+    change({ action: 'add', name: form.name.value, type: form.type.value, target: form.target.value.trim(),
+      self: form.type.value === 'user' && form.self.checked, default: form.default.checked });
+  });
+}
+
+// ---- sending an ask result ---------------------------------------------------
+// The preview is the exact text the bot posts: Markdown is turned into Slack's own marks, and the sources list (with
+// its [1] markers) can be left out. The bot escapes <, > and &, so nothing in it becomes a mention or a link markup.
+const SOURCES_HEAD = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?\s*(출처|근거|참고 자료|Sources?|References?)\s*(?:\*\*|__)?\s*:?\s*$/i;
+function withoutSources(text) {
+  const lines = text.split('\n');
+  const at = lines.findIndex(line => SOURCES_HEAD.test(line));
+  const body = at === -1 ? lines : lines.slice(0, at);
+  return body.join('\n').replace(/[ \t]?\[\d+(?:\s*[,–-]\s*\d+)*\](?!\()/g, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+function slackText(markdownText, includeSources) {
+  const src = includeSources ? markdownText.trim() : withoutSources(markdownText);
+  let fenced = false;
+  return src.split('\n').map(line => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
+    if (fenced) return line;
+    let out = line;
+    const heading = out.match(/^\s*#{1,6}\s+(.*)$/);
+    if (heading) out = `*${heading[1].replace(/\*\*/g, '')}*`;
+    else {
+      out = out.replace(/^(\s*)[-*+]\s+/, '$1• ');
+      out = out.replace(/\*\*(.+?)\*\*/g, '\u0001$1\u0001').replace(/__(.+?)__/g, '\u0001$1\u0001');
+      out = out.replace(/(^|[^*\w])\*(?!\s)([^*\n]+?)\*(?!\w)/g, '$1_$2_').replace(/\u0001/g, '*');
+    }
+    return out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)').replace(/~~(.+?)~~/g, '~$1~');
+  }).join('\n').trim();
+}
+function sendLine(e) {
+  const at = e.at ? new Date(e.at * 1000).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  const d = e.destination || {};
+  if (e.kind === 'slack_send_uncertain') {
+    return `<div class="notice warn">⚠️ 전송 여부 확인 필요: ${esc(d.name || '')} · ${esc(at)}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "다시 보내기"를 선택해 보낼 수 있습니다.</div>`;
+  }
+  return `<div class="sent-line">📤 보냄: <strong>${esc(d.name || '')}</strong> <span class="hint">${d.type === 'user' ? 'DM' : '채널'} · ${esc(at)}${e.parts > 1 ? ` · ${e.parts}개로 나눠 보냄` : ''}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}</span>${e.permalink ? ` <a href="${esc(e.permalink)}" target="_blank" rel="noopener noreferrer">Slack 에서 보기</a>` : ''}</div>`;
+}
+// Under a finished ask: what was sent where, and the button that opens the send panel.
+function slackBar(container, runId, sends, answerText, refresh) {
+  container.innerHTML = `${sends.map(sendLine).join('')}<div class="row" style="justify-content:flex-end;margin-top:6px"><button type="button" class="mini" data-slack-open>Slack으로 보내기</button></div><div class="slack-compose"></div>`;
+  container.querySelector('[data-slack-open]').addEventListener('click', ev => {
+    ev.target.disabled = true;
+    openSendPanel(container.querySelector('.slack-compose'), runId, sends, answerText, refresh);
+  });
+}
+async function openSendPanel(box, runId, sends, answerText, onClose) {
+  let state;
+  try { state = await api('/api/slack/destinations'); } catch (e) { box.innerHTML = errorBox(e); onClose(); return; }
+  const list = state.destinations || [];
+  if (!list.length) {
+    box.innerHTML = '<div class="notice warn">보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a>의 "질문 결과 보낼 곳"에서 DM 이나 채널을 먼저 추가해 주세요.</div>';
+    onClose();
+    return;
+  }
+  box.innerHTML = `<div class="panel confirm slack-panel">
+    <label style="margin-top:0">보낼 곳</label>
+    <select name="dest">${list.map(d => `<option value="${esc(d.id)}"${d.id === state.default ? ' selected' : ''}>${esc(destLabel(d))}</option>`).join('')}</select>
+    <label class="hint" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" name="sources"> 출처 목록 포함</label>
+    <p class="hint" data-sources-hint></p>
+    <label>보낼 내용 (여기 보이는 그대로 게시합니다. 고쳐도 됩니다)</label>
+    <textarea name="text" rows="12"></textarea>
+    <p class="hint" data-count></p>
+    <div data-dup></div>
+    <div data-warn></div>
+    <div class="row" style="justify-content:flex-end"><button type="button" data-cancel>취소</button><button type="button" class="primary" data-send>보내기</button></div>
+    <div data-result></div></div>`;
+  const panel = box.firstElementChild;
+  const q = sel => panel.querySelector(sel);
+  const text = q('[name=text]');
+  const sourcesBox = q('[name=sources]');
+  let generated = '';
+  const dest = () => list.find(d => d.id === q('[name=dest]').value);
+  const regenerate = force => {
+    if (!force && text.value !== generated && !confirm('편집한 내용을 버리고 다시 만들까요?')) return false;
+    generated = slackText(answerText, sourcesBox.checked);
+    text.value = generated;
+    count();
+    return true;
+  };
+  const count = () => {
+    const n = text.value.length;
+    q('[data-count]').textContent = `${n.toLocaleString('ko-KR')}자${n > 3500 ? ` · Slack 메시지 하나에 약 3,500자씩 나눠 첫 메시지의 스레드에 이어 보냅니다(최대 8개)` : ''}`;
+  };
+  const sync = () => {
+    const d = dest();
+    sourcesBox.checked = d.type === 'user';
+    q('[data-sources-hint]').textContent = d.type === 'user'
+      ? 'DM 은 확인용이라 출처를 포함하는 것이 기본입니다. 근거 파일·문서 위치를 함께 볼 수 있습니다.'
+      : '채널 게시는 더글 봇 답변처럼 출처 목록과 인용 번호를 빼는 것이 기본입니다. 내부 파일 경로·문서 위치가 여러 사람에게 보이지 않게 하기 위해서입니다.';
+    const earlier = sends.filter(e => (e.destination || {}).id === d.id);
+    q('[data-dup]').innerHTML = earlier.length ? `<div class="notice warn">이미 이 대상에 보낸 기록이 있습니다(${earlier.length}건). 다시 보내면 Slack 에 한 번 더 게시됩니다.
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="resend"> 그래도 다시 보내기</label></div>` : '';
+    q('[data-warn]').innerHTML = d.type === 'user' && d.self ? '' : `<div class="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 보내기 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" name="ack"> 내용을 확인했고, ${d.type === 'channel' ? '이 채널에' : '이 사용자에게'} 보내도 되는 내용입니다</label></div>`;
+    panel.querySelectorAll('[name=resend], [name=ack]').forEach(c => c.addEventListener('change', ready));
+    ready();
+  };
+  const ready = () => {
+    const ack = q('[name=ack]');
+    const resend = q('[name=resend]');
+    q('[data-send]').disabled = !text.value.trim() || (ack && !ack.checked) || (resend && !resend.checked);
+  };
+  q('[name=dest]').addEventListener('change', () => { const before = sourcesBox.checked; sync(); if (sourcesBox.checked !== before && !regenerate(false)) sourcesBox.checked = before; });
+  sourcesBox.addEventListener('change', () => { if (!regenerate(false)) sourcesBox.checked = !sourcesBox.checked; });
+  text.addEventListener('input', () => { count(); ready(); });
+  q('[data-cancel]').addEventListener('click', () => { box.innerHTML = ''; onClose(); });
+  q('[data-send]').addEventListener('click', async () => {
+    const button = q('[data-send]');
+    button.disabled = true;
+    button.innerHTML = `${runningIcon()} 보내는 중…`;
+    const d = dest();
+    const resend = q('[name=resend]');
+    try {
+      const sent = await api(`/api/runs/${runId}/slack-send`, { body: { destination: d.id, text: text.value, sources: sourcesBox.checked, resend: !!(resend && resend.checked) } });
+      box.innerHTML = '';
+      onClose(sent);
+    } catch (e) {
+      const code = e.message || String(e);
+      button.textContent = '보내기';
+      ready();
+      q('[data-result]').innerHTML = errorBox(e) + (e.needed ? `<p class="hint">필요한 권한: <code>${esc(e.needed)}</code></p>` : '')
+        + (code === 'delivery_uncertain' || code === 'bot_timeout' ? '<p class="hint">이 시도는 작업 기록에 "전송 여부 확인 필요"로 남습니다. 취소를 누르면 기록이 보입니다.</p>' : '');
+    }
+  });
+  sync();
+  regenerate(true);
 }
 
 const runsSignature = runs => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}:${r.pending_questions || 0}`).join(',');
@@ -1110,8 +1594,8 @@ let awsExpiryTimer = null;
 // What the one-line summary shows; filled by whoami(), the expiry timer and the plugin check.
 const foot = { gh: null, aws: null, awsLeft: null, update: null, plugin: true, claude: true, gui: null, open: false };
 const CHEVRON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-function summaryRows(ghSw) {
-  return ['GitHub', 'AWS', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v"></span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
+function summaryRows(ghSw, placeholder = '') {
+  return ['GitHub', 'AWS', '버전', 'Claude'].map(k => `<div class="srow" data-k="${k}"><i class="dot"></i><span class="k">${k}</span><span class="v">${placeholder}</span>${k === 'GitHub' ? ghSw : ''}</div>`).join('');
 }
 // Collapsed rows: who or which version when fine, otherwise what needs attention.
 function drawSummary() {
@@ -1182,10 +1666,23 @@ function showAwsExpiry() {
   awsExpiryTimer = setInterval(draw, 60000);
 }
 
+// The status card shows right away with "확인 중…" rows and fills in when the server answers. It is checked again
+// when the window comes back (a login done in a terminal shows up), at most every 15 seconds, and every minute.
+let whoamiBusy = false;
+let whoamiAt = 0;
+let awsPolling = false;
 async function whoami() {
   const el = document.getElementById('whoami');
+  if (!el.innerHTML.trim()) {
+    el.innerHTML = `<div class="status-wrap"><div class="status-summary"><div class="status-items" id="status-items">${summaryRows('', '확인 중…')}</div></div></div>`;
+  }
+  if (whoamiBusy) return;
+  whoamiBusy = true;
+  whoamiAt = Date.now();
   let who, cfg;
-  try { [who, cfg] = await Promise.all([api('/api/whoami'), api('/api/config')]); } catch (_) { el.textContent = ''; return; }
+  try { [who, cfg] = await Promise.all([api('/api/whoami'), api('/api/config')]); }
+  catch (_) { if (!document.getElementById('status-panel')) el.textContent = ''; return; }
+  finally { whoamiBusy = false; }
   const aws = who.aws;
   const awsLabel = aws ? esc(aws.role ? `${aws.account} · ${aws.role}` : aws.account) : '로그인 안 됨';
   const accounts = who.gh_accounts || [];
@@ -1345,15 +1842,20 @@ async function awsLogin(before) {
   button.disabled = true;
   button.textContent = '터미널에서 로그인 중…';
   const was = before ? before.account : '';
+  const wasExpires = before ? before.expires || '' : '';
   const started = Date.now();
   clearInterval(awsPoll);
+  awsPolling = true;
   awsPoll = setInterval(async () => {
     let who, login;
     try { [who, login] = await Promise.all([api('/api/whoami'), api('/api/aws/login')]); } catch (_) { return; }
     const now = who.aws ? who.aws.account : '';
-    if (login.login !== 'running' || (now && now !== was) || Date.now() - started > 11 * 60 * 1000) {
+    // A re-login to the same account only moves the session's expiry, which counts as done too.
+    const renewed = who.aws && who.aws.expires && who.aws.expires !== wasExpires;
+    if (login.login !== 'running' || (now && now !== was) || renewed || Date.now() - started > 11 * 60 * 1000) {
       if (login.login === 'kept') alert('AWS 로그인이 실패해 터미널 창을 열어 두었습니다. 창의 오류를 확인해 주세요.');
       clearInterval(awsPoll);
+      awsPolling = false;
       whoami();
     }
   }, 4000);
@@ -1396,6 +1898,28 @@ document.getElementById('scrim').addEventListener('click', () => setMenu(false))
 document.querySelectorAll('.side a[data-nav], .side .brand').forEach(a => a.addEventListener('click', () => setMenu(false)));
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && document.body.classList.contains('menu-open')) setMenu(false); });
 
+// A menu with sub-items folds and unfolds with its toggle; the choice is remembered per browser.
+const NAV_FOLD_KEY = 'dougle-nav-folded';
+const foldedGroups = () => { try { return JSON.parse(localStorage.getItem(NAV_FOLD_KEY)) || []; } catch (_) { return []; } };
+function setNavGroup(id, open, remember) {
+  const group = document.getElementById(id);
+  const toggle = document.querySelector(`[data-nav-toggle="${id}"]`);
+  if (!group || !toggle) return;
+  group.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  const name = toggle.previousElementSibling ? toggle.previousElementSibling.textContent.trim() : '';
+  toggle.setAttribute('aria-label', `${name} 하위 메뉴 ${open ? '접기' : '펼치기'}`);
+  if (!remember) return;
+  const folded = foldedGroups().filter(g => g !== id);
+  if (!open) folded.push(id);
+  try { localStorage.setItem(NAV_FOLD_KEY, JSON.stringify(folded)); } catch (_) { /* private mode: lasts until reload */ }
+}
+document.querySelectorAll('[data-nav-toggle]').forEach(toggle => {
+  const id = toggle.dataset.navToggle;
+  setNavGroup(id, !foldedGroups().includes(id), false);
+  toggle.addEventListener('click', () => setNavGroup(id, toggle.getAttribute('aria-expanded') !== 'true', true));
+});
+
 // ---- router --------------------------------------------------------------
 function route() {
   closeStreams();
@@ -1405,6 +1929,9 @@ function route() {
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const section = { topic: 'knowledge', source: 'sources', run: 'runs' }[parts[0]] || parts[0] || 'knowledge';
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === section));
+  // Opening a sub-item (from a link or the address bar) unfolds its group for this visit without changing the choice.
+  const active = document.querySelector('.nav-group a.on');
+  if (active && active.closest('.nav-group').hidden) setNavGroup(active.closest('.nav-group').id, true, false);
   switch (parts[0]) {
     case undefined: return pageKnowledge();
     case 'topic': return pageTopic(parts[1], parts[2]);
@@ -1421,6 +1948,17 @@ function route() {
     default: return setView('<p class="empty">페이지를 찾을 수 없습니다.</p>');
   }
 }
+// Refresh the account status on return to the window and every minute while visible, unless a menu inside it is open
+// (the redraw would close it) or an AWS login is being watched.
+function refreshWhoami(force) {
+  if (document.hidden || awsPolling || whoamiBusy) return;
+  if (document.querySelector('#whoami .switch-menu:not([hidden])')) return;
+  if (!force && Date.now() - whoamiAt < 15000) return;
+  whoami();
+}
+document.addEventListener('visibilitychange', () => refreshWhoami(false));
+window.addEventListener('focus', () => refreshWhoami(false));
+setInterval(() => refreshWhoami(true), 60000);
 window.addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshActive(); });
 route();

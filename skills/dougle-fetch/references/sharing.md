@@ -17,6 +17,7 @@ knowledge/<project-id>/
   manifest.md           format, project ID, source/topic file index, export scope
   publication.md        optional exact JSON projection in a Markdown code fence
   publication-ledger.md optional structural receipt in a Markdown code fence
+  removed.md            optional explicit removal list (see below)
   sources/<source-id>.md
   topics/<topic-id>.md
 ```
@@ -39,6 +40,47 @@ Sensitive-data findings/suspicions or incomplete scans block the ENTIRE publish 
 
 Summaries can themselves contain confidential information. Do not rely on filename checks alone. If redaction removes required evidence, omit the affected claim or explicitly record that evidence was withheld; never create a falsely verified claim. Do not silently drop contradictory evidence to make a cleaner export. Report exclusions and actual size/file count. Large original artifacts stay at authorized original sources; do not auto-upload them or introduce LFS/install dependencies. If a genuine curated-text package is too large for host/provider limits, narrow or batch scope with the user; no hardcoded invented GitHub size guarantee.
 
+## Removed knowledge and the package removal list
+
+Local deletion through dougle-remove changes what the package should hold. Plain omission never deletes anything from a package, because a scoped publish may leave material out for many reasons. Only an ID listed in the package's explicit removal list is a deletion instruction.
+
+The removal list is the optional package file `removed.md`: exactly `# Dougle removals\n\n` followed by a json code fence holding the canonical JSON array of entries, a newline, the closing fence and a final newline (the same array appears as `removed` in publication.md). Each entry is `{"id":"<portable claim or source ID>","kind":"claim|source","removed_at":"<ISO-8601 date-time>","reason":"<short neutral reason>"}`. Use only portable IDs and a short neutral reason such as `source deleted by the publisher` or `only supporting source deleted`; never personal paths, note contents, names or other sensitive text. The list is cumulative: keep earlier entries so a recipient who skipped revisions still removes the same material. Remove an ID from the list only when the claim or source is published again.
+
+Before staging a publish, read this binding's local removal notes (`~/.dougle/sharing/<binding-id>/removals.md`, written by dougle-remove), the state of every source the selected claims cite, and the claims' evidence. Support is *removed* when its evidence comes from a source named in a pending removal note. A legacy source already marked `disconnected` is not a removal instruction, but its evidence supports nothing current. *Previously published* means the claim or source is present in this binding's common base B or in the pinned remote projection R. A local publication receipt alone does not prove what the remote holds. *Other valid support* is evidence within the authorized export scope that is neither removed nor disconnected and alone establishes the claim's core: an observation from a connected source, a reported user correction, or imported evidence from another publisher. Unclear support counts as 0.
+
+Apply exactly one row to each claim that cites a removed or disconnected source or is named in a pending removal note; other claims follow the normal export. The *Removal note* column is 1 when the claim itself, or a removed source that was its only support, is named in a pending removal note.
+
+| Published | Removal note | Other valid support | Export action |
+|---|---|---|---|
+| 0 | * | 0 | EXCLUDE |
+| 1 | 0 | 0 | EXCLUDE |
+| 1 | 1 | 0 | REMOVE |
+| * | * | 1 | CURRENT_WITHOUT_REMOVED |
+
+- EXCLUDE: do not export it as a current claim and list it under excluded material with its reason (for example `only supported by disconnected source S003`). A previously published claim without a removal note stays in the package as it was, because omission is not deletion; say so, and that deleting its source through dougle-remove would remove it from the package on the next publish. Dependents follow the dependency-closure rule above.
+- REMOVE: delete the claim from the package files and projection and add a `claim` entry to the removal list. A source named in a removal note that was previously published gets a `source` entry, and its `sources/<source-id>.md` file is deleted from the package. Apply the removal decisions in merge.md against R before deleting: a claim a teammate changed since B is kept, not removed.
+- CURRENT_WITHOUT_REMOVED: export the claim on its remaining evidence. Drop evidence from removed sources; a previously published removed source gets a `source` entry so its package evidence may be dropped. Omit unpublished evidence from a disconnected source; disconnected evidence already in the package stays as published, because omission is not deletion. Mark the claim `needs_recheck` when the dropped evidence was part of what established it.
+
+The preparation summary shown before the write lists what will be removed from the package (claim and source IDs with short statements and reasons, and the count) and the excluded claims with reasons. These are part of the concrete scope the user sees; nothing is removed from the package without being listed. Removals pass through the same semantic review, sensitive-data scan and structural gate as the rest of the package.
+
+Removing an imported package never puts that package's own claims into its removal list: other people's published knowledge stays published, and its local absence is an omission. Removal entries apply only to the user's own publish bindings that previously published claims or sources the user deleted.
+
+Removal notes are local-only records written by dougle-remove under `~/.dougle/sharing/<binding-id>/removals.md`, one file per binding that previously published deleted material. They survive deletion of the claim body and are never exported. Each entry:
+
+```text
+## R-<removal-operation-id>-<n>
+- ID: <portable claim or source ID as published, e.g. S003/C04 or S003>
+- Kind: claim | source
+- Last-Published: <commit of B or pinned R where it was seen>
+- Action: delete-source <source-id> | delete-package <repository>/<project-id>
+- Reason: <short neutral reason to export>
+- Recorded-At: <ISO-8601 time>
+- Operation: <removal operation record path inside the store>
+- State: pending | published <commit> | kept-by-remote <commit> | cancelled <ISO-8601 time> <why>
+```
+
+After the publication carrying a removal is read back and the common base has advanced, mark its entries `published <commit>`. When merge.md keeps a teammate's changed claim instead, mark the entry `kept-by-remote <commit>` and report it. An unpublished removal stays `pending`. Connecting the same source again or fetching the package again re-creates local knowledge; if that happens before the removal is published, mark the entry `cancelled`. After publication, a re-verified claim or source is published as current again by the normal export, and its ID leaves the removal list.
+
 ## Fetch is conservative claim merge, not replacement
 
 Read [ordered merge decisions](merge.md) before reconciliation. Its exact identity/equality and ordered decision table govern the summary below. Semantic similarity may suggest relationships, never authorize dropping an alternative.
@@ -60,7 +102,8 @@ Resolve a repository, branch and project package using a saved binding or the us
 | Both changed to the same core | Merge the nonconflicting additions, preserving provenance |
 | Both changed incompatibly, or meaning uncertain | Preserve both alternatives and base, create an explicit unresolved conflict; do not select by timestamp |
 | Local user correction conflicts with remote | Preserve the user's statement and source evidence separately; no silent override |
-| Remote omitted/deleted a claim or file | Do not delete local knowledge; record remote withdrawal only when explicit and retain local provenance/corrections |
+| Remote omitted a claim or file without a removal-list entry | Do not delete local knowledge; record remote withdrawal only when explicit and retain local provenance/corrections |
+| Remote removal list names a claim or source | Apply the removal decisions in merge.md: remove imported-only copies with backups and the interruption record; keep the recipient's own evidence and corrections, dropping only the removed package evidence; report what was removed |
 | Remote has no usable source evidence | Keep as reported/inferred/unverified context as appropriate, never promote to observed truth |
 
 A successful fetch does not mean the source systems were accessed, the document is current, or the remote author's observations were independently verified. Imported time and original observed time are separate. Conflicting claims must be surfaced when relevant to an answer, not silently treated as authoritative by ask.

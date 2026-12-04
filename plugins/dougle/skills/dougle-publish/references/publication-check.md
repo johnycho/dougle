@@ -16,9 +16,15 @@ core에는 사실의 모든 조건·예외·부정·순서·범위·철회 상�
 
 status는 `needs_recheck`, `verified`, `unresolved`, `withdrawn`입니다. `verified`는 출처 검증을 완료한 동일 입력 레코드가 있는 경우만 유지할 수 있습니다. 새 결론을 게시 성공만으로 verified로 올리지 않습니다. 철회에는 core.withdrawal_reason이 필요하며 근거와 과거 결론은 삭제하지 않습니다. 기존 충돌의 자동 해결은 지원하지 않습니다. 별도의 원문 재검증·정정과 충돌 이력을 갖춘 수동 해결 절차가 필요합니다.
 
+## 명시적 제거 목록
+
+누락은 삭제 지시가 아닙니다. 패키지에서 지운다는 뜻은 `removed` 목록에 적힌 ID뿐입니다. 각 snapshot은 선택 필드 `removed`(없으면 빈 배열)를 가질 수 있으며 항목은 `{"id","kind":"claim|source","removed_at","reason"}`입니다. L의 `removed`는 이전 목록 중 다시 게시하지 않는 항목과 dougle-remove가 남긴 대기 제거 기록입니다. F의 `removed`가 비어 있지 않으면 stage에 `removed.md`를 `# Dougle removals\n\n` 뒤 json 코드 펜스에 F `removed`의 canonical JSON을 넣어 만들고, 비어 있으면 만들지 않습니다. reason은 짧은 중립 문구만 쓰고 경로·개인정보·노트 내용을 넣지 않습니다.
+
+검사기는 다음을 차단합니다. 제거 목록의 claim이 F에 남아 있음(`removed_claim_present`), B·R에 게시된 적도 이전 목록에도 없는 ID의 제거(`untracked_removal`), L·B·R 어느 쪽에도 제거 의도가 없는 제거, 제거 항목이 없는 쪽이 B 이후 바꾼 claim의 제거(`removal_conflicts_change`, merge.md의 KEEP_OTHER), 다시 게시하지 않았는데 이전 제거 항목이 사라짐(`removal_lost`), 제거한 source의 근거가 F에 남음(`removed_source_present`), `removed.md`와 F `removed` 불일치(`removal_list_mismatch`), 절대경로처럼 보이는 reason(`removal_entry_unsafe`). 제거한 source의 근거만 근거 유실 검사에서 제외합니다. 제거된 claim에 의존하는 claim은 기존 의존관계 검사로 차단되므로 함께 제외하거나 의존관계를 고쳐야 합니다. 다시 연결·재검증한 claim을 다시 게시하면 그 ID는 F `removed`에서 빠지고 일반 추가로 판정됩니다.
+
 ## 실행과 게시
 
-F는 로컬 JSON 입력입니다. stage/publication.md는 정확히 `# Dougle publication\n\n` 뒤에 json 코드 펜스를 열고 F의 원래 바이트를 넣은 다음 `\n`과 닫는 코드 펜스, 마지막 `\n`을 붙여 만듭니다. F의 공백/개행까지 보존합니다. 이 Markdown 포장으로 기존 Markdown-only 민감정보 검사와 fetch 경계를 유지합니다. files에는 stage의 모든 일반 파일의 상대경로와 SHA256을 넣되 `publication.md`과 `publication-ledger.md`만 제외합니다. 비밀정보·절대 로컬 경로는 projection에도 담지 않습니다.
+F는 로컬 JSON 입력입니다. stage/publication.md는 정확히 `# Dougle publication\n\n` 뒤에 json 코드 펜스를 열고 F의 원래 바이트를 넣은 다음 `\n`과 닫는 코드 펜스, 마지막 `\n`을 붙여 만듭니다. F의 공백/개행까지 보존합니다. 이 Markdown 포장으로 기존 Markdown-only 민감정보 검사와 fetch 경계를 유지합니다. files에는 stage의 모든 일반 파일(`removed.md` 포함)의 상대경로와 SHA256을 넣되 `publication.md`과 `publication-ledger.md`만 제외합니다. 비밀정보·절대 로컬 경로는 projection에도 담지 않습니다.
 
 ```sh
 perl <installed-skill>/scripts/check-publication.pl B.json L.json R.json F.json <stage> > <temporary-receipt>
@@ -28,4 +34,4 @@ perl <installed-skill>/scripts/check-publication.pl B.json L.json R.json F.json 
 
 그다음 전체 stage의 의미·공개 범위 검토와 민감정보 검사를 수행하고, R의 원격 head를 expected head로 사용하는 원자적 commit/정상 fast-forward push를 합니다. 원격이 이동하면 보존한 L과 새 R로 다시 병합·검사합니다. 개별 파일 SHA 검사만으로 패키지를 게시하지 않습니다. 원격 read-back과 로컬 병합 완료 뒤에만 공통 B를 전진시킵니다.
 
-검사는 누락 ID, 범위 충돌, 근거/과거 결론/충돌 대안 유실, 틀린 3-way 결과, 빠진 의존관계, 부당한 verified 승격, 검사 대상과 stage 바이트 불일치를 차단합니다. 원문의 진실성·의미 동등성·원격 head 일치·민감정보는 이 검사만으로 증명되지 않습니다. 주변 조건·의존 원본이 바뀌면 해당 사실도 재확인해야 하며, 발췌 해시가 같다고 최신성을 자동 연장하지 않습니다.
+검사는 제거 목록 없는 누락 ID, 제거 목록 위반, 범위 충돌, 근거/과거 결론/충돌 대안 유실, 틀린 3-way 결과, 빠진 의존관계, 부당한 verified 승격, 검사 대상과 stage 바이트 불일치를 차단합니다. 원문의 진실성·의미 동등성·원격 head 일치·민감정보는 이 검사만으로 증명되지 않습니다. 주변 조건·의존 원본이 바뀌면 해당 사실도 재확인해야 하며, 발췌 해시가 같다고 최신성을 자동 연장하지 않습니다.
