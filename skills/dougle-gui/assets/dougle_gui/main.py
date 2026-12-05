@@ -26,7 +26,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--token", action="store_true", help="접속 토큰 요구 (같은 PC의 다른 프로그램 차단, 토큰은 저장해 재사용)")
     p.add_argument("--new-token", action="store_true", help="접속 토큰을 새로 만들어 이전 주소를 무효화 (--token 포함)")
     p.add_argument("--tailscale", action="store_true",
-                   help="Tailscale Serve 로 이 PC의 tailnet 주소 /dougle 에서도 열기 (같은 tailnet의 내 휴대폰에서 열기)")
+                   help="Tailscale Serve 로 이 PC의 tailnet 주소 /dougle 에서도 열기 (같은 tailnet의 내 휴대폰에서 열기, Tailscale 을 쓸 수 없으면 이 PC 에서만 열기)")
     p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록, Slack 보낼 곳 목록 slack-destinations.json)")
     p.add_argument("--store", type=Path, default=Path.home() / ".dougle", help="지식 저장소 위치")
     p.add_argument("--claude-bin", default="claude", help="Claude CLI 이름 또는 경로")
@@ -57,13 +57,13 @@ def cli(argv: list[str] | None = None) -> int:
         store=RunStore(args.home / "runs"),
         plan_dir=args.home / "plans",
     )
-    tailnet = None
+    # Without a usable Tailscale the GUI still opens on this PC; the reason is printed after the address.
+    tailnet, unavailable = None, None
     if args.tailscale:
         try:
             tailnet = tailscale.discover()
         except tailscale.TailnetError as exc:
-            print(f"Tailscale 주소를 찾지 못했습니다({exc}). Tailscale 을 켜고 다시 시작해 주세요.", file=sys.stderr)
-            return 1
+            unavailable = str(exc)
     token = None
     if args.token or args.new_token:
         try:
@@ -89,14 +89,17 @@ def cli(argv: list[str] | None = None) -> int:
             if https and tailnet.name:
                 app.remote_https = tailnet.name
         except tailscale.TailnetError as exc:
-            print(f"Tailscale Serve 를 켜지 못했습니다({exc}).", file=sys.stderr)
-            return 1
+            tailscale.unserve()
+            tailnet, unavailable = None, str(exc)
+            app.remote_hosts, app.remote_path = (), ""
     address = url(app)
     print(f"✦ dougle GUI: {address}", flush=True)
     if tailnet:
         print(f"✦ dougle GUI (Tailscale): {url(app, tailnet.name or tailnet.ip, 'https' if app.remote_https else 'http')}", flush=True)
         # gui.sh stop sends SIGTERM; end through the same path as Ctrl+C so Serve is turned off.
         signal.signal(signal.SIGTERM, _interrupt)
+    elif unavailable:
+        print(f"✦ dougle GUI (Tailscale 없음): {unavailable}", flush=True)
     if token:
         print("이 주소는 즐겨찾기해 두고 계속 쓸 수 있습니다. 다른 사람에게 공유하지 마세요.", flush=True)
     print("종료하려면 Ctrl+C 를 누르세요.", flush=True)

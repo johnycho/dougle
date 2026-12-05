@@ -127,11 +127,15 @@ address() {
   grep -a "✦ dougle GUI: " "$log" 2>/dev/null | tail -1 | sed 's/.*✦ dougle GUI: //'
 }
 
-# The phone address of a GUI started with --tailscale: the last GUI line, printed right after the local address.
+# The phone address of a GUI started with --tailscale, or why it has none: the last GUI line, printed right after the
+# local address.
 tailnet_note() {
   local line
-  line="$(grep -a "✦ dougle GUI" "$log" 2>/dev/null | tail -1 | grep -a "✦ dougle GUI (Tailscale): " || true)"
-  [[ -n "$line" ]] && echo "tailscale_url=${line#*✦ dougle GUI (Tailscale): }"
+  line="$(grep -a "✦ dougle GUI" "$log" 2>/dev/null | tail -1 || true)"
+  case "$line" in
+    *"✦ dougle GUI (Tailscale): "*) echo "tailscale_url=${line#*✦ dougle GUI (Tailscale): }" ;;
+    *"✦ dougle GUI (Tailscale 없음): "*) echo "note=Tailscale 을 쓸 수 없어 휴대폰 주소 없이 이 PC 에서만 열었습니다 (${line#*✦ dougle GUI (Tailscale 없음): })." ;;
+  esac
   return 0
 }
 
