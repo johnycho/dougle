@@ -288,11 +288,11 @@ table.list th, table.list td, .md th, .md td { word-break: keep-all; overflow-wr
 td.nowrap, .nowrap { white-space: nowrap; }
 td .long { overflow-wrap: anywhere; }
 table.list td.msg { min-width: 10em; }
-/* The sources page's columns: ID and state as wide as their content, the rest shared about evenly by target and observed. */
-table.list .fit { width: 1%; white-space: nowrap; }
-table.list .target { width: 44%; }
+/* The sources page's columns: ID and state a little wider than their content, target the widest, observed narrower. */
+table.list .fit { width: 9%; white-space: nowrap; }
+table.list .target { width: 50%; }
 /* The sources page's observed note as a timeline: the observation date first, then the note's later dates in a quieter tone. */
-table.list .observed { width: 40%; min-width: 9em; }
+table.list .observed { width: 30%; min-width: 9em; }
 ul.obs { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
 ul.obs li { position: relative; color: var(--muted); font-size: 13px; line-height: 1.45; }
 ul.obs li + li { margin-top: 4px; }

@@ -127,10 +127,19 @@ address() {
   grep -a "✦ dougle GUI: " "$log" 2>/dev/null | tail -1 | sed 's/.*✦ dougle GUI: //'
 }
 
+# The phone address of a GUI started with --tailscale: the last GUI line, printed right after the local address.
+tailnet_note() {
+  local line
+  line="$(grep -a "✦ dougle GUI" "$log" 2>/dev/null | tail -1 | grep -a "✦ dougle GUI (Tailscale): " || true)"
+  [[ -n "$line" ]] && echo "tailscale_url=${line#*✦ dougle GUI (Tailscale): }"
+  return 0
+}
+
 start() {
   mkdir -p "$state"
   if pid="$(running_pid)"; then
     echo "status=running pid=$pid url=$(address)"
+    tailnet_note
     optional_notes
     return 0
   fi
@@ -178,6 +187,7 @@ start() {
     return 1
   fi
   echo "status=started pid=$(cat "$pidfile") url=$url"
+  tailnet_note
   optional_notes
   if [[ "$open_browser" == 1 ]]; then
     if command -v open >/dev/null 2>&1; then open "$url"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1; fi
@@ -207,6 +217,7 @@ stop() {
 status() {
   if pid="$(running_pid)"; then
     echo "status=running pid=$pid url=$(address)"
+    tailnet_note
   else
     echo "status=stopped"
   fi

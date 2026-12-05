@@ -127,6 +127,10 @@ export class ApiError extends Error {
 export type Err = { message?: string; needed?: string } | string;
 export const errorCode = (err: Err): string => (typeof err === 'string' ? err : err.message || String(err));
 
+// Paths are resolved against the page's <base>, so the GUI also works under a path such as /dougle/ when Tailscale
+// Serve forwards the phone's address to it.
+export const local = (path: string) => `.${path}`;
+
 export async function api<T = any>(path: string, options: { body?: unknown; method?: string } = {}): Promise<T> {
   const init: RequestInit & { headers: Record<string, string> } = { headers: {} };
   if (token()) init.headers['X-Dougle-Token'] = token();
@@ -137,7 +141,7 @@ export async function api<T = any>(path: string, options: { body?: unknown; meth
   } else if (options.method) {
     init.method = options.method;
   }
-  const response = await fetch(path, init);
+  const response = await fetch(local(path), init);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const err = new ApiError(data.error || String(response.status));

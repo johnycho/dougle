@@ -4,7 +4,8 @@ import { vi } from 'vitest';
 export type Route = (body: unknown, url: string) => unknown;
 export function stubFetch(routes: Record<string, Route | object>) {
   const calls: { url: string; method: string; body: unknown }[] = [];
-  const fetch = vi.fn(async (url: string, init: RequestInit = {}) => {
+  const fetch = vi.fn(async (relative: string, init: RequestInit = {}) => {
+    const url = relative.replace(/^\.\//, '/');
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ url, method: init.method || 'GET', body });
     const path = url.split('?')[0];

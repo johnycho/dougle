@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { api, token, type Err } from '../lib/api';
+import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
 import { refreshActive } from '../lib/runs';
@@ -142,7 +142,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       setStatus(run.status);
     }).catch(() => {});
 
-    const source = new EventSource(`/api/runs/${runId}/events` + (token() ? `?token=${encodeURIComponent(token())}` : ''));
+    const source = new EventSource(local(`/api/runs/${runId}/events`) + (token() ? `?token=${encodeURIComponent(token())}` : ''));
     const step = (s: Step) => { m.steps.push(s); };
     source.onmessage = ev => {
       const event: RunEvent = JSON.parse(ev.data);
