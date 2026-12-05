@@ -115,6 +115,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
 
+0.8.53 소스 관찰 칸 일자별 행: 관찰 칸의 각 행이 항상 일자로 시작하고 내용은 그 뒤에 옵니다. 메모를 쉼표뿐 아니라 세미콜론·마침표에서도, 바로 뒤 몇 단어 안에 날짜가 있으면 새 행으로 나눕니다. 괄호 뒤에 이어지는 메모도 나누고, 날짜가 없는 부분은 앞 행에 붙입니다. GitHub 소스의 관찰 칸에 나오는 커밋 해시는 그 저장소의 커밋 페이지로 연결합니다.
+
 0.8.52 GUI 시작 시 Tailscale 기본: `/dougle:dougle-gui`로 시작하면 항상 `--tailscale`을 붙여 휴대폰 주소도 엽니다. Tailscale이 없거나 꺼져 있거나 Serve를 켤 수 없으면 에러 없이 이 PC에서만 열고, 이유를 `note=`로 알려 줍니다(전에는 `--tailscale`이면 시작이 실패했음).
 
 0.8.51 휴대폰에서 GUI 열기, 소스 표 칸 폭: `gui.sh start --tailscale`로 시작하면 Tailscale Serve가 이 PC의 tailnet 주소 아래 `/dougle`(예: `http://my-pc/dougle/`, tailnet에서 HTTPS 인증서를 켰으면 `https://my-pc.<tailnet>.ts.net/dougle/`, 이때 HTTP 주소는 이 주소로 넘어감)을 GUI로 전달해, 같은 tailnet의 내 휴대폰 브라우저에서 GUI를 열 수 있습니다. GUI는 그대로 127.0.0.1에서만 듣고, 멈출 때 Serve도 끕니다. 휴대폰용 주소(`tailscale_url=`)를 함께 알려 주고, 토큰 없이 열립니다(같은 tailnet의 기기만 접속할 수 있고, `--token`을 함께 주면 토큰을 요구). LAN이나 인터넷에서는 접속할 수 없습니다. 소스 화면은 관찰 칸을 줄이고(표의 약 30%) ID·상태·대상 칸에 폭을 조금씩 더 줍니다.
