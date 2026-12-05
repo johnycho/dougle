@@ -10,11 +10,11 @@ import webbrowser
 from pathlib import Path
 
 from . import __version__
+from . import tailnet as tailscale
 from .runs import DEFAULT_ALLOWED_TOOLS, Runner
 from .runstore import RunStore
 from .server import App, serve, url, wait_forever
 from .store import Store
-from . import tailnet as tailscale
 from .token import TokenError, load_or_create
 
 DEFAULT_PORT = 8765
