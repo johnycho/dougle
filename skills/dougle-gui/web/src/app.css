@@ -291,13 +291,13 @@ table.list td.msg { min-width: 10em; }
 /* The sources page's columns: ID and state a little wider than their content, target the widest, observed narrower. */
 table.list .fit { width: 9%; white-space: nowrap; }
 table.list .target { width: 50%; }
-/* The sources page's observed note as a timeline: the observation date first, then the note's later dates in a quieter tone. */
+/* The sources page's observed note as a timeline, one dot per line even for a single line: the observation date first, then the note's later dates in a quieter tone, all in one size. */
 table.list .observed { width: 30%; min-width: 9em; }
 ul.obs { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
 ul.obs li { position: relative; color: var(--muted); font-size: 13px; line-height: 1.45; }
 ul.obs li + li { margin-top: 4px; }
 ul.obs li::before { content: ''; position: absolute; left: -19px; top: .45em; width: 8px; height: 8px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line-strong); box-sizing: border-box; }
-ul.obs li:first-child { color: var(--text); font-size: 14px; }
+ul.obs li:first-child { color: var(--text); }
 ul.obs li:first-child::before { background: var(--accent); border-color: var(--accent); }
 .obs-date { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .table-scroll { overflow-x: auto; scrollbar-width: thin; }

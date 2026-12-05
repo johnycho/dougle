@@ -142,7 +142,7 @@ function ObservedList({ observed, location }: { observed: string; location?: str
     ? text.split(COMMIT).map((part, k) => k % 2 ? <CommitLink key={k} repository={repository} sha={part} /> : tok(part))
     : tok(text);
   const dated = (line: string) => line.split(/(\d{4}-\d{2}-\d{2})/).map((part, k) => k % 2 ? <span key={k} className="obs-date">{part}</span> : <span key={k}>{commits(part)}</span>);
-  if (lines.length < 2) return <>{dated(lines[0] ?? '')}</>;
+  if (!lines.length) return null;
   return <ul className="obs">{lines.map((line, n) => <li key={n}>{dated(line)}</li>)}</ul>;
 }
 
