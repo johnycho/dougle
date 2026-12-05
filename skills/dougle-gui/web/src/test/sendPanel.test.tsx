@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hasTarget, SendPanel } from '../components/SlackSend';
+import { hasTarget, SendPanel, SlackBar } from '../components/SlackSend';
 import { stubFetch } from './fetchStub';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -75,5 +75,25 @@ describe('Slack send panel targets', () => {
     expect(shown).toContain('답변');
     expect(shown).not.toContain('기존과 달라진 점');
     expect(shown).toContain('✦ dougle');
+  });
+});
+
+describe('Slack send button', () => {
+  it('opens the send panel and closes it again on a second press', async () => {
+    stubFetch({
+      '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done', result: COMPOSED },
+    });
+    const onRefresh = vi.fn();
+    render(<SlackBar runId={RUN} sends={() => []} answerText="답변" onRefresh={onRefresh} />);
+    const button = q<HTMLButtonElement>('[data-slack-open]');
+    await act(async () => { fireEvent.click(button); });
+    expect(q('.slack-panel')).not.toBeNull();
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => { fireEvent.click(button); });
+    expect(q('.slack-panel')).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(onRefresh).toHaveBeenCalled();
   });
 });

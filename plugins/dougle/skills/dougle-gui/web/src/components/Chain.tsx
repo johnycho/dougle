@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, useState } fr
 import { api, type Err } from '../lib/api';
 import { onRuns, refreshActive, startRun } from '../lib/runs';
 import { rootOf, type Run } from '../lib/types';
+import { sendOnEnter } from '../lib/view';
 import { RunBox, type RunReport } from './RunBox';
 import { ErrorBox, JobState, RunState } from './ui';
 
@@ -143,7 +144,7 @@ function FollowBox({ done, onStart }: { done: Run; onStart: (run: Run) => void }
           if (text.current) { text.current.value = instruction; text.current.focus(); }
         }}>{label}{fill ? ' …' : ''}</button>
       ))}</div> : null}
-      <textarea name="text" ref={text} disabled={busy} placeholder="같은 세션에서 이어서 할 일을 적어 주세요." />
+      <textarea name="text" ref={text} disabled={busy} onKeyDown={sendOnEnter} placeholder="같은 세션에서 이어서 할 일을 적어 주세요. (Enter 보내기, Shift+Enter 줄바꿈)" />
       <p className="hint">{publish ? '이어서 지시해도 게시 준비 단계로 실행되어 원격 저장소에는 쓰지 않습니다. 실제 반영은 위의 확인 버튼으로만 합니다.' : '같은 작업의 대화를 이어 갑니다. 앞에서 읽은 내용과 진행 기록을 그대로 씁니다.'}</p>
       <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}>보내기</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}

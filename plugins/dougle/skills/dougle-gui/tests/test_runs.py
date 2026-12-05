@@ -354,6 +354,21 @@ def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_c
         runner.compose_slack(publish.id)
 
 
+def test_a_slack_message_is_written_from_its_own_answer_not_the_last_one(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    first = wait(runner.start("ask", "회송 조건"))
+    first.result = "회송은 입고 후 7일 안에 신청합니다."
+    wait(runner.start("ask", "폐기 조건", first.session))
+    compose = wait(runner.compose_slack(first.id))
+    prompt = calls()[-1][calls()[-1].index("-p") + 1]
+    assert "### 질문\n회송 조건" in prompt and "회송은 입고 후 7일 안에 신청합니다." in prompt
+    assert "폐기 조건" not in prompt and compose.quotes_answer
+    # A message written the old way (from "the last answer") is written again instead of being reused.
+    compose.quotes_answer = False
+    assert runner.compose_slack(first.id).id != compose.id
+
+
 def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_path):
     from dougle_gui.runs import SLACK_SEND_TOOL
     binary, calls = fake_claude

@@ -113,7 +113,8 @@ PUBLISH_PLAN_NOTE = (
 # Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it. The run
 # only writes the text; posting stays with the send panel and the bot.
 SLACK_COMPOSE_TEXT = (
-    "이 대화의 마지막 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 다시 조사하지 말고 지금까지 확인한 "
+    "아래에 붙인 질문과 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 이 대화에 다른 질문과 답변이 있어도 "
+    "아래 답변만 정리하고, 그 뒤에 나온 질문·답변의 내용은 섞지 마세요. 다시 조사하지 말고 지금까지 확인한 "
     "내용만 쓰세요. 쓰기 전에 dougle:plain-language 스킬을 호출해 그 규칙(질문자의 관심사부터, 구현 세부 대신 실제 영향, "
     "필요한 조건·불확실성·다음 조치는 유지)을 따르세요. 조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
     "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르고, 질문에 Slack 원문 링크가 있었으면 첫 줄에 "
@@ -222,6 +223,8 @@ class Run:
     root: str = ""
     # Who started the run when it was not a person in the GUI (an automation that posts questions); None otherwise.
     source: str | None = None
+    # A Slack message step written from the answer quoted in its request (not from "the last answer" of the session).
+    quotes_answer: bool = False
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -602,12 +605,19 @@ class Runner:
             raise RunError("run_not_found", 404)
         if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("compose_not_available", 409)
+        # A message written before the answer was quoted in the request may hold a later answer, so it is not reused.
         earlier = [run for run in self.runs.values() if run.parent == parent.id and run.phase == "compose"
-                   and run.status in ("running", "done")]
+                   and run.status in ("running", "done") and run.quotes_answer]
         if earlier:
             return max(earlier, key=lambda run: run.created)
-        return self._launch("ask", "Slack 답변 정리", "compose", SLACK_COMPOSE_TEXT, session=parent.session,
-                            blocked=SLACK_WRITE_TOOLS, parent=parent)
+        # The session holds every question of the conversation, so the answer to write is quoted, not "the last one".
+        prompt = (f"{SLACK_COMPOSE_TEXT}\n\n### 질문\n{parent.title}\n\n### 답변\n--- 답변 시작 ---\n"
+                  f"{parent.result.strip()}\n--- 답변 끝 ---")
+        run = self._launch("ask", "Slack 답변 정리", "compose", prompt, session=parent.session,
+                           blocked=SLACK_WRITE_TOOLS, parent=parent)
+        run.quotes_answer = True
+        self.store.save(run)
+        return run
 
     def send_slack(self, run_id: str, targets: list[dict]) -> Run:
         """Send reviewed messages to Slack through the person's connector, in the ask's session, in one run.

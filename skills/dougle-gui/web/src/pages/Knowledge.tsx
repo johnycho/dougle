@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CommitLink, ErrorBox, FreshChip, Legend, ListTable, Markdown, MarkChip, ProvenanceChip, StateChip, Chip, tok, Loading } from '../components/ui';
 import { api, type Err } from '../lib/api';
-import { sourceTitle, when } from '../lib/format';
+import { observedLines, sourceTitle, when } from '../lib/format';
 import { MARKS } from '../lib/labels';
 import type { Binding } from '../lib/types';
 import { useFocusView } from '../lib/view';
@@ -131,6 +131,17 @@ export function PageTopic({ topicKey, claimId }: { topicKey: string; claimId?: s
 
 interface Source { key: string; title: string; state: string; observed: string; imported?: boolean; package?: string }
 
+// The observed note as a short timeline: one item per date, with the dates set apart.
+function ObservedList({ observed }: { observed: string }) {
+  const lines = observedLines(observed);
+  if (lines.length < 2) return <>{tok(lines[0] ?? '')}</>;
+  return (
+    <ul className="obs">{lines.map((line, n) => (
+      <li key={n}>{line.split(/(\d{4}-\d{2}-\d{2})/).map((part, k) => k % 2 ? <span key={k} className="obs-date">{part}</span> : tok(part))}</li>
+    ))}</ul>
+  );
+}
+
 export function PageSources() {
   const load = useLoad(() => api<Source[]>('/api/sources'));
   if (load.state === 'loading') return <><h1>소스</h1><Loading /></>;
@@ -140,8 +151,8 @@ export function PageSources() {
     <>
       <h1>소스</h1><p className="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
       <Legend kind="source" />
-      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th>ID</th><th>대상</th><th>상태</th><th>관찰</th></tr></thead><tbody>
-        {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="msg">{tok(String(s.observed ?? ''))}</td></tr>)}
+      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th>ID</th><th>대상</th><th>상태</th><th className="observed">관찰</th></tr></thead><tbody>
+        {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="observed"><ObservedList observed={s.observed} /></td></tr>)}
       </tbody></ListTable>
         {sources.length ? null : <p className="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>}</div>
     </>

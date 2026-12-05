@@ -230,6 +230,7 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: var(--rin
 /* Slack: what was sent under an ask answer, the send panel, the bot panel's inline forms */
 .slack-send:empty { display: none; }
 .slack-send { margin-top: 10px; }
+.slack-compose { margin-top: 10px; }
 .slack-send .sent-line { font-size: .92em; margin: 4px 0; overflow-wrap: anywhere; }
 .slack-panel textarea { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
 .slack-panel select { width: 100%; }
@@ -277,6 +278,15 @@ table.list th, table.list td, .md th, .md td { word-break: keep-all; overflow-wr
 td.nowrap, .nowrap { white-space: nowrap; }
 td .long { overflow-wrap: anywhere; }
 table.list td.msg { min-width: 10em; }
+/* The sources page's observed note as a timeline: the observation date first, then the note's later dates in a quieter tone. */
+table.list .observed { width: 26%; min-width: 9em; }
+ul.obs { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+ul.obs li { position: relative; color: var(--muted); font-size: 13px; line-height: 1.45; }
+ul.obs li + li { margin-top: 4px; }
+ul.obs li::before { content: ''; position: absolute; left: -19px; top: .45em; width: 8px; height: 8px; border-radius: 50%; background: var(--panel); border: 2px solid var(--line-strong); box-sizing: border-box; }
+ul.obs li:first-child { color: var(--text); font-size: 14px; }
+ul.obs li:first-child::before { background: var(--accent); border-color: var(--accent); }
+.obs-date { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .table-scroll { overflow-x: auto; scrollbar-width: thin; }
 .empty { color: var(--muted); padding: 36px 0; text-align: center; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }

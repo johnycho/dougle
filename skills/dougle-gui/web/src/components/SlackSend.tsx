@@ -19,22 +19,22 @@ export function SendLine({ e }: { e: SendRecord }) {
   );
 }
 
-// Under a finished ask: what was sent where, and the button that opens the send panel. While the panel is open the
-// sent lines stay as they were when it opened; closing the panel draws everything again from the run record.
+// Under a finished ask: what was sent where, and the button that opens and closes the send panel. While the panel is
+// open the sent lines stay as they were when it opened; closing the panel draws everything again from the run record.
 export function SlackBar({ runId, sends, answerText, onRefresh }: { runId: string; sends: () => SendRecord[]; answerText: string; onRefresh: () => void }) {
   const [opened, setOpened] = useState<SendRecord[] | null>(null);
-  const [panel, setPanel] = useState(false);
   const lines = opened || sends();
+  const close = () => { setOpened(null); onRefresh(); };
   return (
     <>
       {lines.map((e, i) => <SendLine key={i} e={e} />)}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
-        <button type="button" className="mini" data-slack-open="" disabled={!!opened} onClick={() => { setOpened([...sends()]); setPanel(true); }}>Slack으로 보내기</button>
+        <button type="button" className="mini" data-slack-open="" aria-expanded={!!opened}
+          onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 보내기 닫기' : 'Slack으로 보내기'}</button>
       </div>
-      <div className="slack-compose">
-        {panel ? <SendPanel runId={runId} sends={sends} answerText={answerText}
-          onClose={() => { setPanel(false); onRefresh(); }} onFail={onRefresh} /> : null}
-      </div>
+      {opened ? <div className="slack-compose">
+        <SendPanel runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
+      </div> : null}
     </>
   );
 }

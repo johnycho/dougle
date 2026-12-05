@@ -15,3 +15,12 @@ export function sameRepo(a: string, b: string): boolean {
 }
 // A source's title without its "S001 — " prefix.
 export const sourceTitle = (title: string) => title.replace(/^S\d+\s*[—-]\s*/, '');
+// A source's observed note, one line per date: "2026-11-04 (reload 2026-11-05 a1, 2026-11-06 b2)" gives the
+// observation date, then the note in brackets split before each later full date.
+export function observedLines(observed: string): string[] {
+  const text = String(observed ?? '').trim();
+  const m = /^([^(]*?)\s*\((.*)\)$/.exec(text);
+  if (!m) return text ? [text] : [];
+  const note = m[2].split(/[,;]\s*(?=\d{4}-\d{2}-\d{2})/).map(s => s.trim()).filter(Boolean);
+  return [m[1], ...note].filter(Boolean);
+}
