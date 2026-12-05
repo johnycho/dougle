@@ -330,13 +330,13 @@ export function StatusFoot() {
           <div className="kv" title={`DB 조회·인프라 확인은 현재 AWS 자격증명으로 실행됩니다. 프로필: ${aws ? aws.profile ?? '' : ''}`}><span className="k">AWS</span><span className="v"><i className={`dot ${awsDot}`} id="aws-dot"></i>{awsLabel}</span></div>
           {aws && aws.expires ? <div className={`kv-sub${awsExpiry?.bad ? ' bad' : ''}`} id="aws-expiry" data-expires={aws.expires}>{awsExpiry?.text ?? ''}</div> : null}
           {who.aws_login ? <button className="mini end" id="aws-login" disabled={awsBusy} onClick={awsLogin}
-            title={`터미널 창에서 ${who.aws_login} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>{awsBusy ? '터미널에서 로그인 중…' : aws ? '재로그인' : '로그인'}</button> : null}
+            title={`터미널 창에서 ${who.aws_login} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>{awsBusy ? <><RunningIcon /> 터미널에서 로그인 중…</> : aws ? '재로그인' : '로그인'}</button> : null}
         </div>
         {who.slack && who.slack !== 'unknown' && slackState ? (
           <div className="foot-card">
             <div className="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
             <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
-              title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인). 계정을 바꿀 때도 재연결을 누릅니다.">{slackBusy ? '터미널에서 연결 중…' : who.slack === 'ok' ? '재연결' : '연결'}</button>
+              title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인). 계정을 바꿀 때도 재연결을 누릅니다.">{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>
           </div>
         ) : null}
         <div className="foot-card" id="plugin">{st ? (

@@ -61,7 +61,7 @@ describe('Slack send panel targets', () => {
 
   it('sends the answer as it is without its sources, signed, in raw mode', async () => {
     await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
-    await act(async () => { fireEvent.click(q('input[name=mode][value=raw]')); });
+    await act(async () => { fireEvent.click(q('input[data-mode=raw]')); });
     expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('답변\n\n**✦ dougle**');
     expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(false);
   });
@@ -70,7 +70,7 @@ describe('Slack send panel targets', () => {
     await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
     fireEvent.click(q('[data-view=preview]'));
     expect(q('[data-preview] .slack-text').textContent).toContain('기존과 달라진 점');
-    await act(async () => { fireEvent.click(q('input[name=mode][value=raw]')); });
+    await act(async () => { fireEvent.click(q('input[data-mode=raw]')); });
     const shown = q('[data-preview] .slack-text').textContent || '';
     expect(shown).toContain('답변');
     expect(shown).not.toContain('기존과 달라진 점');
@@ -95,5 +95,39 @@ describe('Slack send button', () => {
     expect(q('.slack-panel')).toBeNull();
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(onRefresh).toHaveBeenCalled();
+  });
+});
+
+describe('Slack message being written', () => {
+  it('shows the turning hourglass in the middle of the empty message box', async () => {
+    stubFetch({
+      '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'running', result: '' },
+      '/api/runs/ffffffffffff': { id: 'ffffffffffff', status: 'running', result: '' },
+    });
+    await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
+    const shown = q('.slack-edit [data-composing]');
+    expect(shown?.textContent).toContain('정리하는 중');
+    expect(shown?.querySelector('.spin')).not.toBeNull();
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').placeholder).toBe('');
+  });
+});
+
+describe('what to send', () => {
+  it('keeps each open panel\'s pick when another panel picks', async () => {
+    stubFetch({
+      '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done', result: COMPOSED },
+    });
+    await act(async () => { render(<><SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />
+      <SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} /></>); });
+    const radios = (value: string) => [...document.querySelectorAll<HTMLInputElement>(`input[data-mode=${value}]`)];
+    expect(radios('compose').map(r => r.checked)).toEqual([true, true]);
+    await act(async () => { fireEvent.click(radios('raw')[1]); });
+    expect(radios('compose').map(r => r.checked)).toEqual([true, false]);
+    expect(radios('raw').map(r => r.checked)).toEqual([false, true]);
+    // Picking back in the same panel moves its pick and leaves none unticked.
+    await act(async () => { fireEvent.click(radios('compose')[1]); });
+    expect(radios('compose').map(r => r.checked)).toEqual([true, true]);
   });
 });

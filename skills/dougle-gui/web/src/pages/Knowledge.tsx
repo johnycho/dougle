@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CommitLink, ErrorBox, FreshChip, Legend, ListTable, Markdown, MarkChip, ProvenanceChip, StateChip, Chip, tok, Loading } from '../components/ui';
+import { CommitLink, ErrorBox, FreshChip, HintList, Legend, ListTable, Markdown, MarkChip, ProvenanceChip, StateChip, Chip, tok, Loading } from '../components/ui';
 import { api, type Err } from '../lib/api';
 import { observedLines, sourceTitle, when } from '../lib/format';
 import { MARKS } from '../lib/labels';
@@ -41,7 +41,7 @@ function Search() {
   return (
     <>
       <form className="search" id="search" onSubmit={submit}><input type="text" name="q" value={q} onChange={ev => setQ(ev.target.value)} placeholder="토픽, claim, 소스 검색 (예: 회송 메일)" autoComplete="off" /><button className="primary">검색</button></form>
-      <div id="results">{results === 'none' ? null : results === 'busy' ? <p className="sub">검색 중입니다…</p> : 'err' in results ? <ErrorBox err={results.err} /> : (
+      <div id="results">{results === 'none' ? null : results === 'busy' ? <Loading text="검색 중입니다…" /> : 'err' in results ? <ErrorBox err={results.err} /> : (
         <div className="panel"><div className="row" style={{ justifyContent: 'space-between' }}><strong>{`검색 결과 ${results.hits.length}건`}</strong><a href={`#/ask?q=${encodeURIComponent(results.q)}`}>이 내용으로 질문하기 →</a></div>
           {results.hits.length ? results.hits.map((hit, i) => {
             const href = hit.type === 'source' ? `#/source/${encodeURIComponent(hit.key)}` : `#/topic/${encodeURIComponent(hit.key)}${hit.claim ? '/' + encodeURIComponent(hit.claim) : ''}`;
@@ -87,7 +87,7 @@ export function PageKnowledge() {
             <td>{b.published ? <CommitLink repository={b.repository} sha={b.published} /> : '없음'}</td>
             <td>{b.pending ? <span className="chip warn">작업 미완료</span> : <span className="chip ok">정상</span>}</td></tr>
         ))}</tbody></ListTable>
-        <p className="hint">지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving). 저장소 하나에 여러 패키지가 있을 수 있습니다. 팀 지식 저장소에서 가져온 내용은 이 PC에서 원본을 직접 확인한 것이 아니라 모두 '재확인 필요'로 표시됩니다. 관련 질문을 하면 그때 원본을 다시 확인하고 답합니다.</p></div> : null}
+        <HintList summary="지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving)." points={['저장소 하나에 여러 패키지가 있을 수 있습니다.', "팀 지식 저장소에서 가져온 내용은 이 PC에서 원본을 직접 확인한 것이 아니라 모두 '재확인 필요'로 표시됩니다.", '관련 질문을 하면 그때 원본을 다시 확인하고 답합니다.']} /></div> : null}
       <Search />
       <h2>{`토픽 ${topics.length}개`}</h2>
       <div className="grid">{topics.map(t => (
@@ -151,7 +151,7 @@ export function PageSources() {
     <>
       <h1>소스</h1><p className="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
       <Legend kind="source" />
-      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th>ID</th><th>대상</th><th>상태</th><th className="observed">관찰</th></tr></thead><tbody>
+      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th className="fit">ID</th><th className="target">대상</th><th className="fit">상태</th><th className="observed">관찰</th></tr></thead><tbody>
         {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="observed"><ObservedList observed={s.observed} /></td></tr>)}
       </tbody></ListTable>
         {sources.length ? null : <p className="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>}</div>

@@ -82,7 +82,7 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
   };
 
   let confirmNode: ReactNode = null;
-  if (confirm === 'busy') confirmNode = <p className="sub">영향 범위를 세는 중입니다…</p>;
+  if (confirm === 'busy') confirmNode = <Loading text="영향 범위를 세는 중입니다…" />;
   else if (confirm && 'err' in confirm) confirmNode = <ErrorBox err={confirm.err} />;
   else if (confirm) {
     const c = confirm;
@@ -141,7 +141,7 @@ function ConfirmBody({ preview }: { preview: Preview }) {
   if (preview.packages.length) rows.push(['함께 정리할 가져온 소스 기록', `${preview.imported_sources}개`]);
   return (
     <>
-      <h2 style={{ marginTop: 0 }}>삭제 확인</h2><p>{REMOVE_NOTES.slice(0, 3).join(' ')}</p>
+      <h2 style={{ marginTop: 0 }}>삭제 확인</h2><ul className="hint hint-list">{REMOVE_NOTES.slice(0, 3).map(note => <li key={note}>{note}</li>)}</ul>
       <ul>
         {preview.sources.map(x => <li key={`s${x.key}`}>소스 <code>{x.key}</code>{` ${sourceTitle(x.title)} `}<StateChip value={x.state} /></li>)}
         {preview.packages.map((b, i) => <li key={`p${i}`}>지식 패키지 <strong>{b.project}</strong> <span className="hint">{`${b.repository} ${b.package ?? ''}`}</span></li>)}

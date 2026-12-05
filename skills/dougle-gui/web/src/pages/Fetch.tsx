@@ -96,7 +96,7 @@ export function PageFetch() {
             <strong>{p.project}</strong> <span className="chip">{`토픽 ${p.topics}`}</span>
             {p.exported ? <>{' '}<span className="chip">{`공유일 ${p.exported}`}</span></> : null}
             {p.branch !== data.default_branch ? <>{' '}<span className="chip">{`${p.branch} 브랜치`}</span></> : null}
-            {linked ? <>{' '}<span className="chip accent" title="이전에 가져온 적이 있습니다. 다시 가져오면 바뀐 부분만 합칩니다.">{`가져온 적 있음 (${(linked.merged || '').slice(0, 7)})`}</span></> : null}
+            {linked ? <>{' '}<span className="chip accent" title="이전에 가져온 적이 있습니다. 다시 가져오면 바뀐 부분만 합칩니다.">{linked.merged ? `가져온 적 있음 (${linked.merged.slice(0, 7)})` : '가져온 적 있음'}</span></> : null}
             {linked && p.changed === true ? <>{' '}<span className="chip warn" title={`${p.latest_message || ''}\n${p.latest_at ? when(p.latest_at) : ''}`.trim()}>{`새 변경 있음 (${(p.latest || '').slice(0, 7)})`}</span></> : null}
             {linked && p.changed === false ? <>{' '}<span className="chip ok" title="가져온 뒤 팀 저장소에서 이 지식 패키지가 바뀌지 않았습니다.">최신</span></> : null}
             {p.format && p.format !== 'dougle-knowledge/v1' ? <>{' '}<span className="chip bad">{`지원하지 않는 형식 ${p.format}`}</span></> : null}

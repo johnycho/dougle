@@ -65,6 +65,10 @@ export const RunningText = () => <><RunningIcon />{` ${STATUS_LABEL.running}`}</
 export const CheckingText = () => <><RunningIcon /> 확인 중…</>;
 // A page or section still loading: the same turning hourglass, so a slow load does not look stuck.
 export const Loading = ({ text = '불러오는 중입니다…' }: { text?: string }) => <p className="sub"><RunningIcon /> {text}</p>;
+// A longer explanation: a summary line, then its points as a short list, so it does not run on as one paragraph.
+export const HintList = ({ summary, points }: { summary: string; points: string[] }) => (
+  <div className="hint hint-list" data-hint-list=""><p>{summary}</p><ul>{points.map(point => <li key={point}>{point}</li>)}</ul></div>
+);
 
 // A run an automation started (server `source`, e.g. a Slack relay) rather than a person in this GUI.
 export const SourceChip = ({ run }: { run: Pick<Run, 'source'> }) =>

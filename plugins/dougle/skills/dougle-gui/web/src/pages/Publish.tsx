@@ -5,7 +5,7 @@ import { startRun } from '../lib/runs';
 import type { Binding } from '../lib/types';
 import { focusView } from '../lib/view';
 import { FlowGuide, sharingDefaults, useRunOut } from './common';
-import { Loading } from '../components/ui';
+import { HintList, Loading } from '../components/ui';
 
 interface Topic { title: string; claims: number; imported?: boolean }
 
@@ -54,14 +54,14 @@ export function PagePublish() {
         <input type="text" id="publish-repo" name="repo" value={repo} onChange={ev => setRepo(ev.target.value)} placeholder="https://github.com/org/knowledge" />
         <label htmlFor="publish-scope">공유할 지식 패키지</label>
         <input type="text" id="publish-scope" name="scope" value={scope} onChange={ev => setScope(ev.target.value)} placeholder="지식 패키지 이름 (예: receiving)" />
-        <p className="hint">지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving). 저장소 하나에 여러 패키지가 있을 수 있습니다. 새 이름을 적으면 새 패키지로 올라가고, 기존 이름을 적으면 그 패키지에 합쳐집니다. 저장소만 적으면 내 지식 전체를 올리지 않습니다. 준비 단계에서는 원격 쓰기(git push 등)를 막고, 읽기와 쓰기 모두 가능한 gh api는 실행 전에 승인 카드로 묻습니다.</p>
+        <HintList summary="지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving). 저장소 하나에 여러 패키지가 있을 수 있습니다." points={['새 이름을 적으면 새 패키지로 올라가고, 기존 이름을 적으면 그 패키지에 합쳐집니다.', '저장소만 적으면 내 지식 전체를 올리지 않습니다.', '준비 단계에서는 원격 쓰기(git push 등)를 막고, 읽기와 쓰기 모두 가능한 gh api는 실행 전에 승인 카드로 묻습니다.']} />
         <div id="existing">{match ? (
           <div className="notice ok">이 저장소에는 이미 <strong>{match.project}</strong> 지식 패키지가 있습니다. 덮어쓰지 않고 원격 내용과 합쳐 올립니다.
             <ul><li>팀원이 추가한 내용은 그대로 둡니다.</li><li>같은 항목을 양쪽에서 다르게 바꿨으면 둘 다 남기고 충돌로 표시합니다.</li><li>합친 결과가 원격과 같으면 아무것도 올리지 않습니다.</li></ul></div>
         ) : null}</div>
         <label>공유할 토픽 (선택)</label>
         {local.length ? <>
-          <p className="hint" style={{ marginTop: 0 }}>내 PC에서 직접 연결한 토픽입니다. 고르면 그 토픽만 올리고, 고르지 않으면 패키지 이름에 해당하는 지식을 올립니다. 이미 공유한 토픽도 여기 보일 수 있으며, 다시 공유하면 바뀐 부분만 올라갑니다.</p>
+          <HintList summary="내 PC에서 직접 연결한 토픽입니다." points={['고르면 그 토픽만 올리고, 고르지 않으면 패키지 이름에 해당하는 지식을 올립니다.', '이미 공유한 토픽도 여기 보일 수 있으며, 다시 공유하면 바뀐 부분만 올라갑니다.']} />
           <div className="picks">{local.map((t, i) => (
             <label className="pick" key={i}><input type="checkbox" name="topic" value={t.title} checked={picked.includes(t.title)}
               onChange={ev => setPicked(ev.target.checked ? [...picked, t.title] : picked.filter(x => x !== t.title))} />{` ${t.title} `}<span className="chip">{`claim ${t.claims}`}</span></label>

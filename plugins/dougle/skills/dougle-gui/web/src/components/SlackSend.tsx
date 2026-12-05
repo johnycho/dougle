@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useReducer, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react';
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { markdown } from '../lib/markdown';
 import { threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
-import { ErrorBox, Markdown, RunningIcon } from './ui';
+import { ErrorBox, HintList, Markdown, RunningIcon } from './ui';
 
 export const destKind = (d: Partial<Destination>) => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
 
@@ -61,6 +61,14 @@ async function waitRun(id: string): Promise<Run> {
 export const hasTarget = (picked: number, threadLink: string) => !!(picked || threadLink);
 const TARGET_HINT = '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.';
 const COPY_LABEL = 'Slack에 붙여 넣기용 복사';
+const COMPOSING = 'Dougle이 질문자용 답변으로 정리하는 중입니다…';
+// What each choice of "보낼 내용" sends: a one-line summary and its rules.
+const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
+  compose: { summary: '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다. 채널 문의 DM 답변과 같은 방식입니다.',
+    points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문에 원문 링크가 있으면 첫 줄에 넣습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
+  raw: { summary: '질문하기 답변을 그대로 보냅니다.',
+    points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '채널에는 출처 목록을 빼는 것이 기본입니다.'] },
+};
 type Result = { d: Partial<Destination>; ok: boolean; e?: Err & { needed?: string } };
 
 export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
@@ -68,6 +76,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
 }) {
   const [state, setState] = useState<DestinationsState | null>(null);
   const [loadError, setLoadError] = useState<Err | null>(null);
+  // Each open panel has its own radio group, so a pick in one panel never unticks another panel's pick.
+  const modeGroup = `mode-${useId()}`;
   // The panel's working values live in one record, read and written by the async steps (compose, send) as the
   // original panel did with its form fields; each change redraws.
   const m = useRef({
@@ -92,14 +102,12 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     if (!force && m.text !== m.generated && !confirm('편집한 내용을 버리고 다시 만들까요?')) return false;
     const raw = m.mode === 'raw';
     m.sourcesHidden = !raw;
-    m.modeHint = raw
-      ? '질문하기 답변을 그대로 보냅니다(마지막 줄 ✦ dougle). 채널에는 출처 목록을 빼는 것이 기본입니다.'
-      : '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다(존댓말, 내부 근거 제외, 원문 링크가 있으면 첫 줄, 마지막 줄 ✦ dougle). 채널 문의 DM 답변과 같은 방식입니다.';
+    m.modeHint = raw ? 'raw' : 'compose';
     if (raw) { fill(withSignature(m.sources ? answerText.trim() : withoutSources(answerText))); return true; }
     if (m.composed !== null) { fill(m.composed); return true; }
     m.busy = true;
     m.text = '';
-    m.placeholder = '정리하는 중입니다…';
+    m.placeholder = '';
     m.count = 'running';
     redraw();
     try { m.composed = toStandardMarkdown(await composeSlack(runId)); m.busy = false; fill(m.composed); }
@@ -196,6 +204,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   // including a switch of what to send while the preview is open.
   const showView = (view: string) => { m.view = view; redraw(); };
   const previewBody = m.text.trim();
+  const composing = m.count === 'running';
   const previewThread = !!threadLink() && threadText(previewBody) !== previewBody;
   const failed = (m.results || []).filter(r => !r.ok);
 
@@ -223,7 +232,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       <label>보낼 내용</label>
       <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }} role="radiogroup">
         {[['compose', '질문자용 답변으로 정리'], ['raw', '답변 그대로']].map(([value, label]) => (
-          <label key={value} className="pick seg"><input type="radio" name="mode" value={value} checked={m.mode === value} onChange={async () => {
+          <label key={value} className="pick seg"><input type="radio" name={modeGroup} data-mode={value} value={value} checked={m.mode === value} onChange={async () => {
             const before = m.mode;
             m.mode = value;
             redraw();
@@ -236,24 +245,27 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
           if (!(await regenerate(false))) { m.sources = !m.sources; redraw(); }
         }} /> 출처 목록 포함</label>
       </div>
-      <p className="hint" data-mode-hint="">{m.modeHint}</p>
+      {MODE_HINT[m.modeHint] ? <div data-mode-hint=""><HintList {...MODE_HINT[m.modeHint]} /></div> : null}
       <div className="row" style={{ margin: '6px 0 10px', gap: 6, flexWrap: 'wrap' }} role="tablist">
         <button type="button" className={`mini${m.view === 'edit' ? ' primary' : ''}`} data-view="edit" role="tab" aria-selected={m.view === 'edit'} onClick={() => showView('edit')}>편집</button>
         <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>Slack 미리보기</button>
         <button type="button" className="mini" data-copy="" style={{ marginLeft: 'auto' }} title="서식이 입혀진 글로 복사합니다. Slack 입력창에 붙여 넣으면 굵게·목록·링크가 그대로 나옵니다." onClick={copy}>{m.copy}</button>
       </div>
-      <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder} hidden={m.view === 'preview'}
-        onChange={ev => { m.text = ev.target.value; m.count = 'count'; redraw(); }} />
+      <div className="slack-edit" hidden={m.view === 'preview'}>
+        <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder}
+          onChange={ev => { m.text = ev.target.value; m.count = 'count'; redraw(); }} />
+        {composing ? <div className="slack-composing" data-composing=""><RunningIcon /> {COMPOSING}</div> : null}
+      </div>
       <div className="slack-preview" data-preview="" hidden={m.view !== 'preview'} style={{ marginTop: 0 }}>
         {previewThread ? <p className="hint" style={{ margin: '0 0 8px' }}>스레드 답글에는 첫 줄의 원문 링크를 빼고 보냅니다.</p> : null}
         <div className="slack-msg"><div className="slack-avatar" aria-hidden="true">나</div><div className="slack-body">
           <div className="slack-head"><b>내 계정</b> <span className="hint">지금</span></div>
-          <div className="slack-text">{previewBody ? <Markdown text={previewBody} /> : <p className="hint">보낼 내용이 없습니다.</p>}</div>
+          <div className="slack-text">{previewBody ? <Markdown text={previewBody} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
           <div className="slack-foot">다음을 사용하여 보냄 <b>Claude</b></div></div></div>
       </div>
       <p className="hint" data-count="">
         {m.count === 'count' ? `${n.toLocaleString('ko-KR')}자${n > 5000 ? ' · Slack 메시지 하나는 5,000자까지라 보내지 못할 수 있습니다. 줄여 주세요.' : ''}`
-          : m.count === 'running' ? <><RunningIcon /> Dougle이 질문자용 답변으로 정리하는 중입니다.</>
+          : m.count === 'running' ? null
           : <><ErrorBox err={m.count.error} /><p className="hint">"답변 그대로"를 골라 보낼 수 있습니다.</p></>}
       </p>
       <div data-dup="" key={`dup${m.syncSeq}`}>

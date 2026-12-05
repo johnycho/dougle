@@ -231,6 +231,16 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: var(--rin
 .slack-send:empty { display: none; }
 .slack-send { margin-top: 10px; }
 .slack-compose { margin-top: 10px; }
+/* A longer explanation: a summary line, then its points as a short list. */
+.hint-list, .hint.hint-list { margin: 8px 0 12px; }
+.hint-list p { margin: 0 0 4px; }
+.hint-list ul, ul.hint-list { padding-left: 18px; }
+.hint-list ul { margin: 0; }
+.hint-list li + li { margin-top: 2px; }
+/* While the message for the asker is being written, the turning hourglass sits in the middle of the empty message box. */
+.slack-edit { position: relative; }
+.slack-edit[hidden] { display: none; }
+.slack-composing { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px; color: var(--muted); text-align: center; pointer-events: none; }
 .slack-send .sent-line { font-size: .92em; margin: 4px 0; overflow-wrap: anywhere; }
 .slack-panel textarea { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
 .slack-panel select { width: 100%; }
@@ -278,8 +288,11 @@ table.list th, table.list td, .md th, .md td { word-break: keep-all; overflow-wr
 td.nowrap, .nowrap { white-space: nowrap; }
 td .long { overflow-wrap: anywhere; }
 table.list td.msg { min-width: 10em; }
+/* The sources page's columns: ID and state as wide as their content, the rest shared about evenly by target and observed. */
+table.list .fit { width: 1%; white-space: nowrap; }
+table.list .target { width: 44%; }
 /* The sources page's observed note as a timeline: the observation date first, then the note's later dates in a quieter tone. */
-table.list .observed { width: 26%; min-width: 9em; }
+table.list .observed { width: 40%; min-width: 9em; }
 ul.obs { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
 ul.obs li { position: relative; color: var(--muted); font-size: 13px; line-height: 1.45; }
 ul.obs li + li { margin-top: 4px; }

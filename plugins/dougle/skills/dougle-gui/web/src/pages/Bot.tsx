@@ -180,7 +180,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
       {optional ? (
         <div className="panel confirm"><strong>확인이 필요한 자료 연결</strong><ul>{connections}</ul>
           <p className="hint">{`${startup.scope || ''} "미확인(대기)"은 실패가 확인된 것이 아니라 아직 확인되지 않은 상태입니다.`}</p>
-          <div className="row"><button type="button" data-bot="repair" disabled={busy} onClick={() => setRepair(true)}>연결 복구 후 시작</button><button type="button" data-bot="unverified" disabled={busy} onClick={() => {
+          <div className="row"><button type="button" data-bot="repair" disabled={busy} aria-expanded={repair} onClick={() => setRepair(!repair)}>연결 복구 후 시작</button><button type="button" data-bot="unverified" disabled={busy} onClick={() => {
             if (confirm('미확인 자료 연결을 둔 채 이번 한 번만 시작할까요? 그 연결이 필요한 질문은 개발자 확인으로 넘어갈 수 있습니다. 이 선택은 다음 시작에 남지 않습니다.')) actions.botStart(true);
           }}>미확인 연결을 둔 채 시작</button></div>
           <div id="repair-guide">{repair ? <p className="hint">봇이 쓰는 Claude 명령과 작업 폴더에서 Claude 를 열어 <code>/mcp</code>로 표시된 연결을 복구하거나, 해당 서비스의 기존 로그인 화면에서 다시 로그인해 주세요. 복구한 뒤 "시작"을 누르면 처음부터 다시 점검합니다.</p> : null}</div></div>
@@ -194,7 +194,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
         <button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>상태 새로 고침</button>
       </div>
       {noteBox}
-      {doctor ? <details open={!!doctorBad}><summary>{`마지막 점검 결과 (${doctor.online ? '온라인' : '로컬'}, ${new Date(doctor.at * 1000).toLocaleTimeString('ko-KR', { hour12: false })})`}</summary><ChecksTable checks={doctor.checks} /></details> : null}
+      {doctor ? <details open={!!doctorBad} style={{ marginTop: 12 }}><summary>{`마지막 점검 결과 (${doctor.online ? '온라인' : '로컬'}, ${new Date(doctor.at * 1000).toLocaleTimeString('ko-KR', { hour12: false })})`}</summary><ChecksTable checks={doctor.checks} /></details> : null}
       <form className="row" id="channel-add" style={{ marginTop: 12, flexWrap: 'wrap' }} onSubmit={ev => {
         ev.preventDefault();
         const value = (channel.current?.value || '').trim();
