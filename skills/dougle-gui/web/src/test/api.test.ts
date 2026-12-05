@@ -22,6 +22,8 @@ describe('api', () => {
     const fetch = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     expect(await api('/api/runs', { body: { kind: 'ask' } })).toEqual({ id: 'r' });
     expect(calls[0]).toEqual({ url: '/api/runs', method: 'POST', body: { kind: 'ask' } });
+    // Relative to the page's <base>, so the same build works at / and under /dougle/.
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('./api/runs');
     const init = fetch.mock.calls[0][1];
     expect(init.headers).toEqual({ 'X-Dougle-Token': 'abc_DEF-1', 'Content-Type': 'application/json' });
   });

@@ -194,3 +194,54 @@ def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
     assert status == 400 and data["error"] == "invalid_selection"
     status, confirm, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"add": ["S001/C01"]}})
     assert status == 201 and confirm["phase"] == "confirm"
+
+
+
+def test_tailscale_serve_names_are_accepted_only_when_given(server):
+    app, _ = server
+    phone = "pc.tail1234.ts.net"
+    assert request(app, "GET", "/api/overview", host=phone)[0] == 403
+    app.remote_hosts = ("pc.tail1234.ts.net", "100.101.1.2")
+    assert request(app, "GET", "/api/overview", host=phone)[0] == 200
+    assert request(app, "GET", "/api/overview", host="100.101.1.2")[0] == 200
+    assert request(app, "GET", "/api/overview", host=f"{phone}:{app.port}")[0] == 403
+    status, data, _ = request(app, "POST", "/api/runs", host=phone, body={"kind": "nope"},
+                              headers={"Origin": f"http://{phone}"})
+    assert data != {"error": "invalid_origin"} and status != 403
+    status, data, _ = request(app, "POST", "/api/runs", host=phone, body={"kind": "nope"},
+                              headers={"Origin": f"https://{phone}"})
+    assert data != {"error": "invalid_origin"} and status != 403
+    assert request(app, "POST", "/api/runs", host=phone, body={"kind": "ask", "input": "x"},
+                   headers={"Origin": "http://evil.example"})[0] == 403
+    assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": "x"},
+                   headers={"Origin": f"https://127.0.0.1:{app.port}"})[0] == 403
+    app.remote_path = "/dougle"
+    assert url(app, phone) == f"http://{phone}/dougle/#token={TOKEN}"
+    assert url(app, phone, "https") == f"https://{phone}/dougle/#token={TOKEN}"
+    # Serve strips /dougle, so the page itself tells the browser where its files and API are.
+    assert b'<base href="/dougle/">' in request(app, "GET", "/", host=phone, token=None)[1]
+    assert b'<base href="/">' in request(app, "GET", "/", token=None)[1]
+
+
+def test_plain_http_from_the_tailnet_is_sent_to_https(open_server):
+    app, _ = open_server
+    app.remote_hosts, app.remote_path = ("pc.tail1234.ts.net", "pc"), "/dougle"
+    assert request(app, "GET", "/", host="pc", token=None)[0] == 200
+    app.remote_https = "pc.tail1234.ts.net"
+    status, _, response = request(app, "GET", "/app.js?v=1", host="pc", token=None)
+    assert status == 308 and response.getheader("Location") == "https://pc.tail1234.ts.net/dougle/app.js?v=1"
+    assert request(app, "GET", "/", host="pc.tail1234.ts.net", token=None,
+                   headers={"X-Forwarded-Proto": "https"})[0] == 200
+    assert request(app, "GET", "/", token=None)[0] == 200
+
+
+def test_tailscale_serve_names_work_without_a_token_but_not_for_internal_calls(open_server):
+    app, _ = open_server
+    app.remote_hosts = ("pc.tail1234.ts.net",)
+    assert request(app, "GET", "/api/overview", host="pc.tail1234.ts.net", token=None)[0] == 200
+    assert request(app, "GET", "/api/overview", host="evil.example", token=None)[0] == 403
+    # Serve connects from 127.0.0.1 as well; the internal approval call answers only to the local name.
+    assert request(app, "POST", "/api/internal/approvals", host="pc.tail1234.ts.net", token=None,
+                   body={"run": "x", "secret": "y", "tool": "z"})[0] == 404
+    assert request(app, "POST", "/api/internal/approvals", token=None,
+                   body={"run": "x", "secret": "y", "tool": "z"})[0] != 404

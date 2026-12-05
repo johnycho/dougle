@@ -1,11 +1,13 @@
 """Local-only HTTP server for the Dougle GUI.
 
-Binds 127.0.0.1 only. The Host header must name the local address (DNS
-rebinding), a POST must carry a local or no Origin and a JSON body (which a
+Binds 127.0.0.1 only. When the user opens the GUI from their own phone,
+Tailscale Serve forwards the tailnet name to it. The Host header must name the
+local address or that tailnet name (DNS rebinding), a POST must carry a
+matching or no Origin and a JSON body (which a
 cross-site form cannot send without a CORS preflight this server never
 approves), and no CORS headers are returned, so another web page in the
 browser cannot read knowledge or start a run. An optional access token adds
-protection against other local programs.
+protection against other local programs and the user's other tailnet devices.
 """
 
 from __future__ import annotations
@@ -95,6 +97,9 @@ class App:
         plugin: Plugin | None = None,
         gui: GuiUpdates | None = None,
         home=None,
+        remote_hosts: tuple[str, ...] = (),
+        remote_path: str = "",
+        remote_https: str | None = None,
     ):
         self.store = store
         self.runner = runner
@@ -105,11 +110,24 @@ class App:
         self.plugin = plugin or Plugin(runner.claude_bin)
         self.gui = gui or GuiUpdates(self.plugin)
         self.port = 0
+        # Names Tailscale Serve forwards from the tailnet (port 80, so without a port), and the path it serves the GUI
+        # under (such as /dougle), which it strips before forwarding.
+        self.remote_hosts = remote_hosts
+        self.remote_path = remote_path
+        # The tailnet name Serve also answers over HTTPS, where plain-HTTP tailnet requests are sent.
+        self.remote_https = remote_https
         self._claude_version: tuple[str | None, str | None] | None = None
         self.destinations = Destinations(home)
         # One bot action at a time (a double-clicked start must not start twice), one send per run.
         self.bot_lock = threading.Lock()
         self.last_doctor: dict | None = None
+
+    def hosts(self) -> set[str]:
+        return {f"127.0.0.1:{self.port}", f"localhost:{self.port}", *self.remote_hosts}
+
+    def origins(self) -> set[str]:
+        # Serve answers the tailnet names over HTTPS as well as HTTP.
+        return {f"http://{host}" for host in self.hosts()} | {f"https://{host}" for host in self.remote_hosts}
 
     # ---- Slack bot actions, each one `dougle-bot` subcommand -------------------
     def bot_call(self, args: list[str], timeout: float, stdin: str | None = None) -> dict:
@@ -269,8 +287,7 @@ def make_handler(app: App):
 
         # ---- helpers -------------------------------------------------
         def _host_ok(self) -> bool:
-            host = (self.headers.get("Host") or "").lower()
-            return host in {f"127.0.0.1:{app.port}", f"localhost:{app.port}"}
+            return (self.headers.get("Host") or "").lower() in app.hosts()
 
         def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None):
             self.send_response(status)
@@ -321,10 +338,17 @@ def make_handler(app: App):
         def do_GET(self):
             if not self._host_ok():
                 return self._error(HTTPStatus.FORBIDDEN, "invalid_host")
+            host = (self.headers.get("Host") or "").lower()
+            if app.remote_https and host in app.remote_hosts and self.headers.get("X-Forwarded-Proto") != "https":
+                # Serve marks what it received over HTTPS; anything else from the tailnet came over plain HTTP.
+                location = f"https://{app.remote_https}{app.remote_path}{self.path}"
+                return self._send(HTTPStatus.PERMANENT_REDIRECT, b"", "text/plain; charset=utf-8", {"Location": location})
             url = urlparse(self.path)
             if url.path in STATIC:
                 name, ctype = STATIC[url.path]
                 body = resources.files("dougle_gui").joinpath("static", name).read_bytes()
+                if url.path == "/" and (self.headers.get("Host") or "").lower() in app.remote_hosts:
+                    body = body.replace(b'<base href="/">', f'<base href="{app.remote_path}/">'.encode())
                 csp = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
                 return self._send(HTTPStatus.OK, body, ctype, {"Content-Security-Policy": csp})
@@ -445,9 +469,12 @@ def make_handler(app: App):
             if not self._host_ok():
                 return self._error(HTTPStatus.FORBIDDEN, "invalid_host")
             origin = self.headers.get("Origin")
-            if origin and origin not in {f"http://127.0.0.1:{app.port}", f"http://localhost:{app.port}"}:
+            if origin and origin.lower() not in app.origins():
                 return self._error(HTTPStatus.FORBIDDEN, "invalid_origin")
             url = urlparse(self.path)
+            # Tailscale Serve connects from 127.0.0.1 too, so the internal calls are told apart by the name they use.
+            if url.path.startswith("/api/internal/") and self.headers.get("Host") != f"127.0.0.1:{app.port}":
+                return self._error(HTTPStatus.NOT_FOUND, "not_found")
             if url.path == "/api/internal/approvals":
                 # Called by the approval MCP server, which proves itself with the per-run secret.
                 try:
@@ -559,8 +586,8 @@ def serve(app: App, port: int = 0) -> ThreadingHTTPServer:
     return httpd
 
 
-def url(app: App) -> str:
-    base = f"http://127.0.0.1:{app.port}/"
+def url(app: App, host: str | None = None, scheme: str = "http") -> str:
+    base = f"{scheme}://{host}{app.remote_path}/" if host else f"http://127.0.0.1:{app.port}/"
     return f"{base}#token={app.token}" if app.token else base
 
 
