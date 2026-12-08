@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<title>평가 결과 보고서</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* ===========================================
+   THEME: Dougle 그림 스타일과 같은 색 (docs/diagrams/style-guide.md)
+   =========================================== */
+:root {
+    --ink: #292f3e; --sub: #56647a; --accent: #2866c2; --accent-soft: #edf4ff; --line: #d5dce6;
+    --pink-f: #FCE4EC; --pink-t: #9E3A57; --green-f: #E9F2E9; --green-t: #2E6B2E;
+    --warn-f: #FFFBEA; --warn-s: #E0A000;
+    --font-body: 'IBM Plex Sans KR', sans-serif; --font-mono: 'JetBrains Mono', monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: #f3f5f8; color: var(--ink); font-family: var(--font-body); font-size: 17px; line-height: 1.75; }
+
+/* ===========================================
+   LAYOUT: 왼쪽 목차 + 본문 한 열
+   =========================================== */
+.page { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 40px; padding: 48px 24px 96px; }
+nav.toc { position: sticky; top: 32px; align-self: start; font-size: 14px; }
+nav.toc .label { font-family: var(--font-mono); font-size: 12px; color: var(--accent); font-weight: 600; letter-spacing: 0.05em; margin-bottom: 10px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+nav.toc a { color: var(--sub); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+article { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 56px 64px; min-width: 0; }
+@media (max-width: 900px) {
+    .page { grid-template-columns: 1fr; padding: 16px 16px 64px; gap: 16px; }
+    nav.toc { position: static; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    article { padding: 28px 18px; }
+}
+
+/* ===========================================
+   TYPOGRAPHY
+   =========================================== */
+.kicker { font-family: var(--font-mono); font-size: 13px; color: var(--accent); font-weight: 600; letter-spacing: 0.05em; }
+h1 { font-size: 40px; line-height: 1.25; margin: 8px 0 16px; letter-spacing: -0.01em; }
+h2 { font-size: 27px; line-height: 1.35; margin: 64px 0 16px; padding-top: 24px; border-top: 1px solid var(--line); }
+h3 { font-size: 20px; margin: 36px 0 10px; }
+p { margin: 12px 0; }
+.lead { font-size: 19px; color: var(--sub); }
+.meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 14px; color: var(--sub); }
+.tag { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.tag.no { background: var(--pink-f); color: var(--pink-t); }
+.tag.ok { background: var(--green-f); color: var(--green-t); }
+a { color: var(--accent); }
+code { font-family: var(--font-mono); font-size: 0.88em; background: #f3f5f8; padding: 1px 5px; border-radius: 4px; }
+pre { font-family: var(--font-mono); font-size: 14.5px; line-height: 1.65; background: #f5f7fa; border: 1px solid var(--line); border-radius: 12px; padding: 18px 22px; overflow-x: auto; }
+mark { background: linear-gradient(transparent 55%, #ffe7a3 55%); color: inherit; padding: 0 2px; }
+ul, ol { padding-left: 22px; }
+li { margin: 6px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 15.5px; margin: 16px 0; }
+th, td { border-bottom: 1px solid var(--line); padding: 10px 12px; text-align: left; vertical-align: top; line-height: 1.6; }
+td:first-child, th:first-child { min-width: 6em; }
+th { color: var(--sub); font-weight: 600; font-size: 14px; background: #fafbfd; }
+.table-wrap { overflow-x: auto; }
+.callout { border-radius: 12px; padding: 16px 20px; margin: 20px 0; background: var(--accent-soft); border: 1px solid #c9dbf7; }
+.callout.warn { background: var(--warn-f); border: 1.5px dashed var(--warn-s); }
+.callout p { margin: 4px 0; }
+
+/* ===========================================
+   FIGURES: 슬라이드와 같은 SVG. 좁은 화면에서는 글자가 너무 작아지지 않도록 가로 스크롤
+   =========================================== */
+figure { margin: 24px 0; }
+figure .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: #fff; }
+figure svg { display: block; width: 100%; height: auto; font-family: var(--font-body); }
+/* 좁은 화면에서만 최소 폭을 지정해 글자가 지나치게 작아지지 않게 하고, 넘치는 부분은 가로 스크롤합니다 */
+@media (max-width: 900px) {
+    figure.wide svg { min-width: 1000px; }
+    figure.mid svg { min-width: 640px; }
+    .grid figure svg { min-width: 300px; }
+}
+figcaption { font-size: 14px; color: var(--sub); margin-top: 8px; }
+.grid { display: grid; gap: 16px; }
+.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid figure { margin: 0; }
+@media (max-width: 900px) { .grid.two, .grid.three, .grid.four { grid-template-columns: 1fr; } }
+</style>
+
+<style>
+details { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
+details summary { cursor: pointer; font-weight: 600; }
+.tag.warn { background: var(--warn-f); color: #9a6a00; }
+.answer { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; margin: 14px 0; }
+.ahead { font-size: 13.5px; color: var(--sub); font-family: var(--font-mono); }
+pre.atext { white-space: pre-wrap; font-family: var(--font-body); font-size: 14.5px; }
+.small { font-size: 14px; color: var(--sub); }
+</style>
+</head>
+<body>
+<div class="page">
+
+<!-- ===========================================
+     목차
+     =========================================== -->
+<nav class="toc" aria-label="목차"><div class="label">목차</div><ol><li><a href="#summary">결론</a></li><li><a href="#background">1. 무엇을 검증했나</a></li><li><a href="#method">2. 검증 방법</a></li><li><a href="#data">3. 데이터 규모와 실행 조건</a></li><li><a href="#accuracy">4. 정확도</a></li><li><a href="#efficiency">5. 효율</a></li><li><a href="#failures">6. 실패율</a></li><li><a href="#rerun">7. 7차 보완판 재평가</a></li><li><a href="#issues">8. 실제 이슈 검증</a></li><li><a href="#trials">9. 시험 1~8차 경과</a></li><li><a href="#judgment">10. 판정과 적용 판단</a></li><li><a href="#limits">11. 한계</a></li><li><a href="#next">12. 다음 할 일</a></li><li><a href="#repro">13. 재현 정보</a></li></ol></nav>
+
+<article>
+<div class="kicker">DOUGLE / 지식 그래프 탐색 평가 보고서</div>
+<h1>기존 방식과 새 방식 비교 평가 결과</h1>
+<div class="meta"><span class="tag">2026-12-08</span><span class="tag">본 평가 400회 (2회 반복)</span><span class="tag ok">지식 질문 판정: 적용 권장 (7차 방식)</span><span class="tag warn">실제 이슈 10건: 같은 답 2건</span></div>
+<p class="lead">지식 그래프 탐색 설계안을 실제 사내 팀 지식 패키지 사본으로 시험했습니다. 그래프 방식은 효과가 없었고, 시험 과정에서 찾은 "축소한 매뉴얼" 방식(7차 방식)을 기존 방식과 400회 비교했고, 7차 방식을 보완한 "7차 보완판"도 200회 추가로 비교했습니다.</p>
+<div class="callout"><p>이 보고서는 공개 저장소에 들어가므로 수치와 ID만 포함했습니다. 질문과 답변 원문은 저장소 밖 내부용 보고서에 있습니다.</p></div>
+<h2 id="summary">결론</h2>
+<p><mark>7차 방식은 최종 판정 기준으로 "적용 권장"입니다.</mark> 정확도는 기존 방식만큼 안정적이었고, 비용은 약 31%, 시간은 약 15% 줄었습니다.</p>
+<div class="table-wrap"><table><tr><th>지표</th><th>결과 (7차 방식)</th><th>기준</th><th>통과</th></tr><tr><td>① 정확도 동등률</td><td>95.0% (190/200쌍)</td><td>기존 방식의 자기 반복 동등률 94.5% 이상</td><td><span class="tag ok">통과</span></td></tr><tr><td>② 실패율 변화</td><td>-2.0%p (기존 3.0%, 새 방식 1.0%)</td><td>0%p 이하</td><td><span class="tag ok">통과</span></td></tr><tr><td>③ 효율 개선률 (질문별 중앙값)</td><td>토큰 41.0%, 왕복 20.0%<br>비용 30.8%, 시간 15.0%</td><td>10% 이상</td><td><span class="tag ok">통과</span></td></tr></table></div>
+<div class="callout warn"><p><strong>실제 이슈에서는 두 방식의 답이 같지 않은 경우가 많았습니다.</strong> 실제 문의 10건의 첫 질문을 두 방식에 넣어 비교한 결과, 같은 답이 2건, 일부 다름이 4건, 다름이 4건이었습니다. 다름 4건 중 3건은 기존 방식이 원본을 조회해 원인을 특정했고, 7차 방식은 원인을 확정하지 못했습니다. 위 판정은 지식 질문 100건에 대한 것이며, 원본 조사가 필요한 실제 문의에는 7차 방식을 그대로 적용하지 않을 것을 권합니다. 자세한 내용은 <a href="#issues">8. 실제 이슈 검증</a>에 있습니다.</p></div>
+<p>판정을 뒷받침하는 수치는 다음과 같습니다.</p>
+<ul>
+<li><strong>필수 사실을 맞힌 총수는 새 방식이 조금 더 많습니다.</strong> 기존 방식 406/430(94.4%), 새 방식 411/430(95.6%)입니다.</li>
+<li><strong>차이는 양쪽으로 비슷하게 났습니다.</strong> 200쌍 중 새 방식이 더 맞힌 쌍이 11개, 더 놓친 쌍이 10개입니다.</li>
+<li><strong>기존 방식도 두 번 실행하면 이만큼 달라집니다.</strong> 기존 방식의 1회차와 2회차는 100개 질문 중 11개에서 결과가 달랐고, 자기 반복 동등률은 94.5%입니다. 새 방식의 동등률 95.0%은 이와 같은 수준입니다.</li>
+</ul>
+<p>7차 보완판은 동등률이 기준선에 조금 못 미치고 효율도 낮아서, 7차 방식을 채택합니다. 자세한 비교는 <a href="#rerun">7. 7차 보완판 재평가</a>에 있습니다.</p>
+<h2 id="background">1. 무엇을 검증했나</h2>
+<p>처음 목표는 "지식을 그래프로 만들어, 질문에 필요한 지식을 빨리 찾게 해서 토큰을 줄이고 답을 빨리 내는 것"이었습니다. 정확도는 기존 더글과 같아야 한다는 조건이 붙었습니다.</p>
+<h3 id="design">기존 설계안: 지식 그래프 탐색</h3>
+<p>처음 설계안은 노트 사이의 관계를 링크로 적어 그래프를 만들고, 질문 유형에 맞는 순서로 그 링크를 따라가며 필요한 노트만 읽게 하는 방식입니다.</p>
+<ul><li><strong>노트에 링크 적기</strong>: claim마다 <code>Links:</code>를 적습니다. 예외, 조건, 충돌처럼 반드시 함께 읽어야 하는 필수 링크와, 관련 후보만 알려 주는 탐색 링크 두 종류입니다.</li><li><strong>질문 유형별 탐색</strong>: 정의, 원인, 영향, 완전성, 비교 등 유형마다 시작점과 따라가는 순서를 다르게 정합니다.</li><li><strong>정확도 규칙</strong>: 그래프는 읽을 순서만 정하고, 근거는 지금처럼 claim 본문과 원본을 읽어 확인합니다.</li></ul>
+<p>자세한 내용은 설계 문서에 있습니다: <a href="../document.html">풀어 쓴 HTML 문서</a>, <a href="../slides.html">슬라이드</a>, <a href="../README.md">설계 문서 원문</a></p>
+<h3 id="lean">새 방식: 축소한 매뉴얼 (7차 방식)</h3>
+<p>"매뉴얼"은 더글이 질문에 답할 때마다 AI가 읽는 스킬 지침 문서입니다. 기존에는 질문 답변과 관계없는 규칙(지식 저장, 병합, 공유)까지 매번 읽었고, 이 문서가 도구를 한 번 호출할 때마다 다시 전달되어 토큰의 절반을 차지했습니다. 7차 방식은 지식의 내용이나 정확도 규칙은 그대로 유지하고, 답할 때 읽는 양과 왕복 횟수만 줄인 방식입니다.</p>
+<div class="table-wrap"><table><tr><th>항목</th><th>기존 방식</th><th>7차 방식</th></tr><tr><td>매번 읽는 매뉴얼</td><td>약 44KB (답변 지침 35KB + 답변 형식 안내 9KB)</td><td>약 11.6KB (답변에 필요한 지침만)</td></tr><tr><td>저장, 병합, 공유 규칙</td><td>답할 때도 함께 읽음</td><td>지식을 저장하거나 공유할 때만 해당 부분을 읽음</td></tr><tr><td>첫 검색</td><td>목차와 넓은 용어 검색</td><td>목차와 가장 구체적인 용어 하나로 좁은 검색을 한 번에 요청</td></tr><tr><td>노트 읽기</td><td>노트 파일 전체</td><td>필요한 절의 줄 범위만. 불명확하면 노트 전체</td></tr><tr><td>도구 호출 사이 설명</td><td>중간 설명 출력</td><td>출력하지 않음</td></tr><tr><td>답변 형식 안내 (동반 스킬)</td><td>9.0KB</td><td>답변 형식 규칙만 남긴 3.1KB</td></tr><tr><td>답 전달</td><td>규칙 없음</td><td>정해진 전달 방법으로 한 번 전달</td></tr><tr><td>그래프 요소</td><td>없음</td><td>노트의 필수 링크와, 답에 사용하는 claim의 필수 링크 대상을 읽는 규칙 한 줄</td></tr></table></div>
+<p>유지한 것은 다음과 같습니다: 존댓말, 근거 확인과 출처 표시, 조건과 예외 포함, 운영 현재값은 원본 확인이 필요하다고 밝히기, 질문 시 변경 확인, 원본 읽기 전용.</p>
+<p>7차 방식의 변경 내용은 저장소의 <code>skills/dougle-ask</code>와 <code>skills/i-have-adhd</code>에 반영되어 있습니다.</p>
+<h3 id="path">시험 경과</h3>
+<p>시험을 여덟 번 하면서 방향이 바뀌었습니다.</p>
+<ul><li><strong>1~4차 (그래프 방식)</strong>: 그래프 규칙을 넣으면 오히려 토큰이 7~20% 늘었습니다. 토큰을 나눠 보니 스킬 매뉴얼이 51%, 지식 노트가 12%였습니다. 노트를 빨리 찾아도 아낄 몫이 작았고, 그래프 규칙이 매뉴얼을 더 두껍게 만들었습니다.</li><li><strong>5~8차 (축소한 매뉴얼)</strong>: 질문에 답할 때 필요한 지침만 남겨 매뉴얼을 44KB에서 11KB로 줄이고, 노트도 필요한 절만 읽게 했습니다. 처음으로 토큰, 비용, 시간이 함께 줄었습니다.</li></ul>
+<p>7차 방식에도 그래프 요소가 최소한 남아 있습니다. 노트의 필수 링크(이 패키지에서는 13개)와 "답에 쓰는 claim의 필수 링크 대상은 읽는다"는 규칙 한 줄입니다. 탐색 간선과 질문 유형별 순회 같은 나머지 그래프 규칙은 빠졌습니다.</p>
+<p>본 평가는 7차 방식을 대상으로 했습니다. 8차 방식(필수 링크 옆 요약)은 시험 지표가 조금 더 좋아 보였지만, 차이가 흔들림 범위 안이고 관리 부담이 커서 제외했습니다. 이유는 <a href="#why7">8차가 아니라 7차를 선정한 이유</a>에 있습니다.</p>
+<h2 id="method">2. 검증 방법</h2>
+<p>정답을 따로 만들지 않고 <mark>기존 더글을 기준으로 삼아</mark> 같은지 비교했습니다. 설계의 조건이 "기존과 같은 정확도"이기 때문입니다.</p>
+<div class="table-wrap"><table><tr><th>구분</th><th>스킬</th><th>노트</th><th>이유</th></tr><tr><td>기존 방식 (기준)</td><td>main 브랜치의 지금 스킬</td><td>이전하지 않은 원본 노트 (링크 없음)</td><td>지금 사용자가 실제로 사용하는 상태입니다.</td></tr><tr><td>새 방식 (후보)</td><td>7차 방식 실험 스킬 (축소한 매뉴얼)</td><td>필수 링크만 붙인 노트</td><td>새 방식을 적용한 뒤의 상태입니다. 두 노트 판은 링크 줄만 다르고 사실은 같습니다.</td></tr></table></div>
+<h3>검증 종류</h3>
+<ul>
+<li><strong>사실 비교</strong>: 질문마다 정한 필수 사실 목록과 두 방식의 답을 대조합니다. 같은 모델의 독립 호출이 질문마다 답 4개(두 방식 × 2회)를 한꺼번에 검토하고, 사실마다 충족 여부와 이유를 기록합니다. 지표 ①과 ②입니다.</li>
+<li><strong>효율 측정</strong>: 실행마다 토큰, 비용, 도구 왕복, 시간을 기록하고 질문별 개선률의 중앙값을 계산합니다. 지표 ③입니다.</li>
+</ul>
+<h3>판정 기준</h3>
+<div class="table-wrap"><table><tr><th>지표</th><th>기준</th><th>이유</th></tr><tr><td>① 정확도 동등률</td><td>기존 방식의 자기 반복 동등률 이상</td><td>AI 답변은 같은 방식으로 다시 실행해도 조금씩 달라집니다. 그래서 "기존 방식만큼 안정적인가"를 기준으로 삼습니다. 자기 반복 동등률은 기존 방식의 1회차와 2회차를 서로 비교해 양방향으로 계산한 값입니다.</td></tr><tr><td>② 실패율 변화</td><td>0%p 이하</td><td>답이 같아도 실행이 더 자주 실패하면 사용자는 답을 받지 못합니다.</td></tr><tr><td>③ 효율 개선률</td><td>토큰이나 왕복 중 하나 이상 10% 이상</td><td>정확도가 같아도 줄어드는 비용이 작으면 방식을 변경하는 부담에 비해 얻는 것이 적습니다.</td></tr></table></div>
+<ul><li><strong>적용 권장</strong>: ①② 통과, ③ 10% 이상</li><li><strong>조건부 적용</strong>: ①② 통과, ③ 0~10%</li><li><strong>보류</strong>: ①② 중 하나라도 미달하거나 ③이 음수</li></ul>
+<h2 id="data">3. 데이터 규모와 실행 조건</h2>
+<div class="table-wrap"><table><tr><th>항목</th><th>값</th></tr><tr><td>지식</td><td>실제 사내 팀 지식 패키지의 읽기 전용 사본. 주제 노트 31개, 출처 58개, claim 225개, 약 600KB. 원본 지식은 고치지 않았습니다.</td></tr><tr><td>새 방식 노트</td><td>필수 링크 13개 (conflicts 6, depends_on 4, implemented_by 3). 링크 외 변경 0건을 diff로 확인</td></tr><tr><td>질문</td><td>100건. 정의 15, 동작/원인 15, 영향/관계 14, 완전성 14, 비교 14, 운영 현재값 14, 후속 14. 27개 주제에서 뽑았습니다.</td></tr><tr><td>질문 만들기</td><td>패키지 내용으로 후보 188건을 만들고, 독립 검토로 유형과 필수 사실(claim ID 포함)을 확인해 100건을 골랐습니다. 필수 사실은 총 430개입니다.</td></tr><tr><td>실행</td><td>두 방식 × 질문 100건 × 2회 = 400회 (비교 쌍 200개). 7차 보완판 재평가 200회는 기존 방식 실행을 재사용했습니다.</td></tr><tr><td>반복 횟수</td><td>처음 계획은 3회였으나 사용 한도 때문에 2회로 줄였습니다(사용자 결정). 3회차는 나중에 추가할 수 있습니다.</td></tr><tr><td>모델</td><td>claude-sonnet-5-5, effort medium, CLI claude 2.1.311, 동시 7개</td></tr><tr><td>격리</td><td>내장 도구를 끄고 평가용 가짜 MCP만 연결했습니다. 사용자 설정과 세션 저장도 껐습니다. 회사 원본 시스템(코드, DB)은 두 방식 모두 연결하지 않았습니다.</td></tr><tr><td>스킬 해시</td><td>기존 <code>76500b3c09db…</code>, 새 방식 <code>f326ddf18f18…</code></td></tr><tr><td>노트 스냅숏 해시</td><td>기존 <code>de42884a4ed9…</code>, 새 방식 <code>3418c991ef1b…</code></td></tr></table></div>
+<h3>사용량</h3>
+<div class="table-wrap"><table><tr><th>항목</th><th>값</th></tr><tr><td>본 평가 실행</td><td>400회, 실패 8회, $57.21 (기존 $33.21, 새 방식 $24.00)</td></tr><tr><td>토큰</td><td>캐시 읽기 35,366,358, 캐시 생성 11,448,337, 출력 787,142, 그 밖의 입력 4,580</td></tr><tr><td>사실 검토</td><td>100회, $3.74</td></tr><tr><td>환경 실패</td><td>사용 한도로 끝난 18회 ($0.88). 판정에서 빼고 다시 실행했습니다.</td></tr><tr><td>평가 전체 누계</td><td>약 $148 (이전, 질문 생성, 재구성, 시험 1~8차, 본 평가, 보완 재평가, 실제 이슈 검증 약 $17, 검토 포함)</td></tr></table></div>
+<h2 id="accuracy">4. 정확도</h2>
+<p>필수 사실 430개 중 기존 방식은 406개, 새 방식은 411개를 답에 포함했습니다. 쌍으로 비교하면 179쌍은 같았고, 새 방식이 더 맞힌 쌍이 11개, 더 놓친 쌍이 10개입니다.</p>
+<figure class="wide"><div class="scroll"><svg viewBox="0 0 1100 390" role="img" aria-label="쌍 비교에서 결과가 같거나 다른 비율. 기존과 새 방식의 차이가 같은 방식을 반복했을 때의 차이와 비슷함">
+<text x="20" y="60" font-size="20" font-weight="600" fill="#292f3e">기존 방식 대 새 방식</text>
+<text x="20" y="88" font-size="17" fill="#56647a">쌍 200개</text>
+<rect x="330" y="40" width="38.5" height="40" fill="#8FBF8F"/>
+<rect x="368.5" y="40" width="626.5" height="40" fill="#e3e8ef"/>
+<rect x="995.0" y="40" width="35.0" height="40" fill="#D06A86"/>
+<text x="682" y="67" font-size="18" text-anchor="middle" fill="#292f3e">같음 179 (89.5%)</text>
+<text x="330" y="106" font-size="16" fill="#2E6B2E">새 방식이 더 맞힘 11 (5.5%)</text>
+<text x="1030" y="106" font-size="16" text-anchor="end" fill="#9E3A57">새 방식이 더 놓침 10 (5.0%)</text>
+<text x="20" y="170" font-size="20" font-weight="600" fill="#292f3e">기존 방식 1회차 대 2회차</text>
+<text x="20" y="198" font-size="17" fill="#56647a">쌍 100개</text>
+<rect x="330" y="150" width="35.0" height="40" fill="#8FBF8F"/>
+<rect x="365.0" y="150" width="623.0" height="40" fill="#e3e8ef"/>
+<rect x="988.0" y="150" width="42.0" height="40" fill="#D06A86"/>
+<text x="676" y="177" font-size="18" text-anchor="middle" fill="#292f3e">같음 89 (89.0%)</text>
+<text x="330" y="216" font-size="16" fill="#2E6B2E">2회차가 더 맞힘 5 (5.0%)</text>
+<text x="1030" y="216" font-size="16" text-anchor="end" fill="#9E3A57">2회차가 더 놓침 6 (6.0%)</text>
+<text x="20" y="280" font-size="20" font-weight="600" fill="#292f3e">새 방식 1회차 대 2회차</text>
+<text x="20" y="308" font-size="17" fill="#56647a">쌍 100개</text>
+<rect x="330" y="260" width="35.0" height="40" fill="#8FBF8F"/>
+<rect x="365.0" y="260" width="616.0" height="40" fill="#e3e8ef"/>
+<rect x="981.0" y="260" width="49.0" height="40" fill="#D06A86"/>
+<text x="673" y="287" font-size="18" text-anchor="middle" fill="#292f3e">같음 88 (88.0%)</text>
+<text x="330" y="326" font-size="16" fill="#2E6B2E">2회차가 더 맞힘 5 (5.0%)</text>
+<text x="1030" y="326" font-size="16" text-anchor="end" fill="#9E3A57">2회차가 더 놓침 7 (7.0%)</text>
+</svg></div><figcaption>초록은 비교한 쪽이 더 맞힌 쌍, 회색은 같은 쌍, 분홍은 더 놓친 쌍입니다. 위쪽 막대(기존 대 새 방식)의 초록과 분홍 비율이, 아래 두 막대(같은 방식을 두 번 돌린 경우)와 비슷합니다. 즉 차이의 대부분은 같은 방식에서도 생기는 흔들림 수준입니다.</figcaption></figure>
+<h3>질문 유형별 결과</h3>
+<div class="table-wrap"><table><tr><th>유형</th><th>쌍</th><th>① 동등률</th><th>맞힌 필수 사실 (기존 / 새 방식)</th><th>토큰 개선</th><th>비용 개선</th><th>시간 개선</th></tr><tr><td>정의</td><td>30</td><td>29/30 (96.7%)</td><td>49 / 48 (총 50)</td><td>40.4%</td><td>28.5%</td><td>16.4%</td></tr><tr><td>동작, 원인</td><td>30</td><td>29/30 (96.7%)</td><td>59 / 60 (총 62)</td><td>34.9%</td><td>31.2%</td><td>14.4%</td></tr><tr><td>영향, 관계</td><td>28</td><td>26/28 (92.9%)</td><td>73 / 79 (총 82)</td><td>34.1%</td><td>26.3%</td><td>17.1%</td></tr><tr><td>완전성</td><td>28</td><td>27/28 (96.4%)</td><td>81 / 82 (총 84)</td><td>44.7%</td><td>28.5%</td><td>15.7%</td></tr><tr><td>비교</td><td>28</td><td>25/28 (89.3%)</td><td>58 / 57 (총 64)</td><td>42.4%</td><td>30.8%</td><td>13.6%</td></tr><tr><td>운영 현재값</td><td>28</td><td>28/28 (100.0%)</td><td>32 / 32 (총 32)</td><td>45.9%</td><td>33.9%</td><td>13.8%</td></tr><tr><td>후속</td><td>28</td><td>26/28 (92.9%)</td><td>54 / 53 (총 56)</td><td>36.8%</td><td>27.2%</td><td>10.9%</td></tr></table></div>
+<h3>새 방식이 더 놓친 10쌍의 원인</h3>
+<div class="table-wrap"><table><tr><th>질문</th><th>유형</th><th>원인</th><th>두 방식 모두 흔들린 질문</th></tr><tr><td><code>KR-002</code></td><td>정의</td><td>읽었지만 답에서 생략</td><td>아니요</td></tr><tr><td><code>KR-029</code></td><td>동작, 원인</td><td>필요한 claim 절을 읽지 않음</td><td>아니요</td></tr><tr><td><code>KR-031</code></td><td>영향, 관계</td><td>읽었지만 답에서 생략</td><td>아니요</td></tr><tr><td><code>KR-040</code></td><td>영향, 관계</td><td>읽었지만 답에서 생략</td><td>아니요</td></tr><tr><td><code>KR-053</code></td><td>완전성</td><td>규약 실패 (답을 전달 도구로 내지 않음)</td><td>아니요</td></tr><tr><td><code>KR-062</code></td><td>비교</td><td>규약 실패 (답을 전달 도구로 내지 않음)</td><td>예</td></tr><tr><td><code>KR-064</code></td><td>비교</td><td>읽었지만 답에서 생략</td><td>아니요</td></tr><tr><td><code>KR-067</code></td><td>비교</td><td>필요한 claim 절을 읽지 않음</td><td>아니요</td></tr><tr><td><code>KR-099</code></td><td>후속</td><td>필요한 claim 절을 읽지 않음</td><td>아니요</td></tr><tr><td><code>KR-100</code></td><td>후속</td><td>읽었지만 답에서 생략</td><td>아니요</td></tr></table></div>
+<p>원인은 세 가지입니다.</p>
+<ul><li><strong>읽었지만 답에서 생략 (5쌍)</strong>: 필요한 claim을 읽고도 답에 일부 값이나 조건을 넣지 않았습니다. 얇아진 답변 형식 안내(동반 스킬 축소)가 "빠짐없이 포함하기"를 약하게 만들었을 가능성이 있습니다.</li><li><strong>필요한 claim 절을 읽지 않음 (3쌍)</strong>: "필요한 절만 읽기" 규칙 때문에 답에 필요한 절을 건너뛰었습니다.</li><li><strong>규약 실패 (2쌍)</strong>: 답을 정해진 전달 도구로 내지 않았습니다. 기존 방식에서도 같은 실패가 6번 있었습니다.</li></ul>
+<h2 id="efficiency">5. 효율</h2>
+<figure class="wide"><div class="scroll"><svg viewBox="0 0 1100 560" role="img" aria-label="기존 방식을 100으로 둔 새 방식의 상대 크기 막대 그림">
+<g font-size="18" fill="#56647a"><rect x="300" y="18" width="22" height="14" fill="#9aa6b8"/><text x="330" y="31">기존 방식 (100 기준)</text><rect x="560" y="18" width="22" height="14" fill="#2866c2"/><text x="590" y="31">새 방식 (7차 방식)</text></g>
+<text x="20" y="100" font-size="20" font-weight="600" fill="#292f3e">토큰</text>
+<rect x="300" y="70" width="620" height="26" rx="4" fill="#9aa6b8"/>
+<text x="932" y="90" font-size="17" fill="#56647a">147k</text>
+<rect x="300" y="104" width="383" height="26" rx="4" fill="#2866c2"/>
+<text x="695" y="124" font-size="17" font-weight="700" fill="#2866c2">91k (-38%)</text>
+<text x="20" y="196" font-size="20" font-weight="600" fill="#292f3e">새로 읽는 토큰 (캐시 생성)</text>
+<rect x="300" y="166" width="620" height="26" rx="4" fill="#9aa6b8"/>
+<text x="932" y="186" font-size="17" fill="#56647a">33.4k</text>
+<rect x="300" y="200" width="443" height="26" rx="4" fill="#2866c2"/>
+<text x="755" y="220" font-size="17" font-weight="700" fill="#2866c2">23.9k (-29%)</text>
+<text x="20" y="292" font-size="20" font-weight="600" fill="#292f3e">1회 비용</text>
+<rect x="300" y="262" width="620" height="26" rx="4" fill="#9aa6b8"/>
+<text x="932" y="282" font-size="17" fill="#56647a">$0.166</text>
+<rect x="300" y="296" width="448" height="26" rx="4" fill="#2866c2"/>
+<text x="760" y="316" font-size="17" font-weight="700" fill="#2866c2">$0.120 (-28%)</text>
+<text x="20" y="388" font-size="20" font-weight="600" fill="#292f3e">도구 왕복</text>
+<rect x="300" y="358" width="620" height="26" rx="4" fill="#9aa6b8"/>
+<text x="932" y="378" font-size="17" fill="#56647a">5.21번</text>
+<rect x="300" y="392" width="505" height="26" rx="4" fill="#2866c2"/>
+<text x="817" y="412" font-size="17" font-weight="700" fill="#2866c2">4.24번 (-19%)</text>
+<text x="20" y="484" font-size="20" font-weight="600" fill="#292f3e">답 나오는 시간</text>
+<rect x="300" y="454" width="620" height="26" rx="4" fill="#9aa6b8"/>
+<text x="932" y="474" font-size="17" fill="#56647a">18.1초</text>
+<rect x="300" y="488" width="530" height="26" rx="4" fill="#2866c2"/>
+<text x="842" y="508" font-size="17" font-weight="700" fill="#2866c2">15.5초 (-15%)</text>
+</svg></div><figcaption>실행 1회 평균입니다. 회색 막대는 기존 방식, 파란 막대는 새 방식이며 괄호는 기존 대비 변화입니다.</figcaption></figure>
+<div class="table-wrap"><table><tr><th>지표</th><th>질문별 개선률 중앙값</th></tr><tr><td>토큰</td><td>41.0%</td></tr><tr><td>새로 읽는 토큰 (캐시 생성)</td><td>32.2%</td></tr><tr><td>비용</td><td>30.8%</td></tr><tr><td>도구 왕복</td><td>20.0%</td></tr><tr><td>시간</td><td>15.0%</td></tr></table></div>
+<p>토큰이 많이 줄어든 데 비해 시간이 덜 줄어든 이유는, 시간 대부분이 모델이 생각하는 시간과 CLI를 시작하는 시간(약 5초)이기 때문입니다. 줄어든 토큰의 상당 부분은 원래 저렴한 캐시 읽기였습니다.</p>
+<h2 id="failures">6. 실패율</h2>
+<p>기존 방식은 200회 중 6회, 새 방식은 2회 실패했습니다. 실패는 모두 같은 종류입니다. 실행은 정상으로 끝났지만 답을 전달 도구로 내지 않고 글로만 냈습니다. 대부분 원본 확인 도구가 "연결 없음"을 돌려준 직후였습니다. 새 방식의 답 전달 문구가 실패를 줄였지만 없애지는 못했습니다.</p>
+<h2 id="rerun">7. 7차 보완판 재평가</h2>
+<div class="callout"><p><strong>8차 방식과는 다른 방식입니다.</strong> 8차 방식(필수 링크 옆 요약)은 질문 7개 시험만 하고 제외했습니다. 7차 보완판은 7차 방식의 본 평가가 끝난 뒤, 그 결과에서 찾은 원인을 막으려고 새로 만든 방식입니다.</p></div>
+<p>7차 방식이 더 놓친 10쌍의 원인을 줄이려고, 매뉴얼에 세 가지를 보완한 7차 보완판을 같은 질문 100건 × 2회로 다시 평가했습니다. 매뉴얼 크기는 11.6KB에서 12.0KB로 늘었습니다.</p>
+<ul><li>답에는 질문과 관련된 값, 조건, 예외를 빠짐없이 포함하기</li><li>절을 좁혀 읽더라도, 답에 사용하는 claim은 그 claim 절 전체를 읽기</li><li>원본 연결이 없어도 답은 전달 도구로 내기</li></ul>
+<div class="table-wrap"><table><tr><th>지표</th><th>7차 방식</th><th>7차 보완판</th></tr><tr><td>① 정확도 동등률 (기준선 94.5%)</td><td>95.0% 통과</td><td>94.0% 미달</td></tr><tr><td>맞힌 필수 사실 (기존 / 새 방식)</td><td>406 / 411</td><td>404 / 405</td></tr><tr><td>② 실패율 변화</td><td>-2.0%p</td><td>-1.5%p</td></tr><tr><td>토큰 개선</td><td>41.0%</td><td>37.3%</td></tr><tr><td>비용 개선</td><td>30.8%</td><td>25.9%</td></tr><tr><td>시간 개선</td><td>15.0%</td><td>12.2%</td></tr><tr><td>판정</td><td><span class="tag ok">적용 권장</span></td><td><span class="tag no">보류</span></td></tr></table></div>
+<p>7차 보완판은 같은 방식끼리 반복했을 때의 흔들림은 줄었지만(자기 반복 동등률 96.5%), 기존 방식과의 동등률은 오히려 조금 낮았고 효율도 떨어졌습니다. 답에 필요한 claim을 처음부터 고르지 않는 경우와, 원본 연결이 없다는 응답 뒤의 규약 실패는 문구 보완으로 해결되지 않았습니다. 그래서 더 단순하고 효율이 좋은 7차 방식을 채택합니다.</p>
+<h2 id="issues">8. 실제 이슈 검증</h2>
+<p>질문 100건은 지식 패키지 내용으로 만든 질문이었습니다. 실제 문의에서도 두 방식이 같은 답을 내는지 보려고, 더글이 실제로 답했던 RMS 문의 10건의 첫 질문을 두 방식에 넣어 답을 비교했습니다.</p>
+<h3>방법</h3>
+<div class="table-wrap"><table><tr><th>항목</th><th>내용</th></tr><tr><td>질문</td><td>실제 문의 기록 10건(R07~R16)의 첫 문의 메시지</td></tr><tr><td>실행</td><td>기존 방식과 7차 방식을 문의마다 1회씩, 모두 20회</td></tr><tr><td>연결한 원본</td><td>두 방식 모두 같은 조건입니다. 코드 저장소 6개(읽기 전용, 같은 commit)와 BigQuery(단일 SELECT만 허용)를 연결했습니다.</td></tr><tr><td>비교</td><td>독립 검토가 두 답이 같은 답인지만 판정했습니다. 어느 답이 어느 방식인지 알리지 않았고, 문의마다 배치 순서를 번갈아 바꿨습니다.</td></tr><tr><td>판정 기준</td><td>같음: 원인 판단과 안내하는 조치가 같음(표현과 길이 차이는 무시). 일부 다름: 핵심 결론은 같지만 한쪽에만 중요한 사실이나 조치가 있음. 다름: 원인 판단이나 안내하는 조치가 다름.</td></tr></table></div>
+<h3>결과</h3>
+<div class="table-wrap"><table><tr><th>판정</th><th>문의 수</th><th>문의</th></tr><tr><td><span class="tag ok">같음</span></td><td>2</td><td><code>R07</code>, <code>R13</code></td></tr><tr><td><span class="tag warn">일부 다름</span></td><td>4</td><td><code>R08</code>, <code>R09</code>, <code>R12</code>, <code>R15</code></td></tr><tr><td><span class="tag no">다름</span></td><td>4</td><td><code>R10</code>, <code>R11</code>, <code>R14</code>, <code>R16</code></td></tr></table></div>
+<p>답이 같지 않았던 8건에서 내용이 더 있던 쪽은 기존 방식 4건, 7차 방식 2건, 양쪽 모두 2건입니다.</p>
+<div class="table-wrap"><table><tr><th>문의</th><th>판정</th><th>내용이 더 있던 쪽</th><th>차이</th></tr><tr><td><code>R07</code></td><td><span class="tag ok">같음</span></td><td>-</td><td>-</td></tr><tr><td><code>R08</code></td><td><span class="tag warn">일부 다름</span></td><td>기존 방식</td><td>두 답 모두 대상을 특정하지 못했습니다. 기존 방식은 실제 조회로 유력 후보와 대조 방법까지 제시했고, 7차 방식은 조회 방법만 안내했습니다.</td></tr><tr><td><code>R09</code></td><td><span class="tag warn">일부 다름</span></td><td>7차 방식</td><td>두 답 모두 화면 기능으로는 처리할 수 없고 개발 조치가 필요하다고 봤습니다. 7차 방식만 별도 우회 처리 방법을 더 제시했습니다.</td></tr><tr><td><code>R10</code></td><td><span class="tag no">다름</span></td><td>기존 방식</td><td>기존 방식은 조회 결과를 근거로 현재 상태를 판단하고 확인 절차를 안내했습니다. 7차 방식은 근거를 확인하지 못해 원인을 확정하지 않고 개발 문의만 안내했습니다.</td></tr><tr><td><code>R11</code></td><td><span class="tag no">다름</span></td><td>기존 방식</td><td>기존 방식은 원인을 특정 작업으로 판단했습니다. 7차 방식은 현상이 재현되지 않는다며 원인을 확정하지 않고 추가 확인을 요청했습니다.</td></tr><tr><td><code>R12</code></td><td><span class="tag warn">일부 다름</span></td><td>양쪽 모두</td><td>두 답 모두 같은 규칙에 따른 정상 차단일 수 있다고 봤습니다. 한쪽은 이를 유력 원인으로 보고 현장 조치까지 안내했고, 다른 쪽은 가능성을 두 가지로 나눠 확정하지 않고 확인을 요청했습니다.</td></tr><tr><td><code>R13</code></td><td><span class="tag ok">같음</span></td><td>-</td><td>-</td></tr><tr><td><code>R14</code></td><td><span class="tag no">다름</span></td><td>양쪽 모두</td><td>보정 기능으로 처리할 수 있는 범위에 대한 판단이 달랐습니다. 한쪽은 일부 사례는 처리할 수 있다고 봤고, 다른 쪽은 모든 사례가 막힌다고 봤습니다.</td></tr><tr><td><code>R15</code></td><td><span class="tag warn">일부 다름</span></td><td>7차 방식</td><td>두 답 모두 같은 검증 규칙을 핵심 원인으로 봤습니다. 7차 방식은 그 원인으로 판단하고 구체적 대안을 제시했고, 기존 방식은 원인을 확정하지 않고 오류 문구 확인을 요청했습니다.</td></tr><tr><td><code>R16</code></td><td><span class="tag no">다름</span></td><td>기존 방식</td><td>기존 방식은 계정 설정의 구체적 원인을 확인해 조치를 안내했습니다. 7차 방식은 원인을 확정하지 못하고 후보와 일반 조치만 안내했습니다.</td></tr></table></div>
+<h3>실행 평균</h3>
+<div class="table-wrap"><table><tr><th>항목</th><th>기존 방식</th><th>7차 방식</th></tr><tr><td>토큰</td><td>574,774</td><td>370,879 (-35%)</td></tr><tr><td>비용</td><td>$0.357</td><td>$0.262 (-27%)</td></tr><tr><td>왕복</td><td>11.2번</td><td>9.7번</td></tr><tr><td>시간</td><td>48.7초</td><td>37.5초 (-23%)</td></tr><tr><td>답을 전달 도구로 내지 않은 실행</td><td>2건 (R08, R14)</td><td>1건 (R09)</td></tr></table></div>
+<h3>해석</h3>
+<p><mark>실제 문의에서는 7차 방식이 기존 방식과 같은 답을 한다고 말할 수 없습니다.</mark> 10건 중 같은 답은 2건뿐이었습니다.</p>
+<ul><li><strong>다름 4건 중 3건(R10, R11, R16)은 같은 방향입니다.</strong> 기존 방식은 원본을 조회해 원인을 특정했고, 7차 방식은 원인을 확정하지 못하고 추가 확인이나 개발 문의를 안내했습니다.</li><li><strong>7차 방식이 더 나았던 문의도 있습니다(R09, R15).</strong> 다만 전체로는 기존 방식 쪽에 내용이 더 있던 경우가 많았습니다.</li><li><strong>가능한 원인</strong>: 7차 방식은 토큰과 왕복을 줄이려고 검색을 좁히고 조사를 짧게 끝내도록 했습니다. 지식 노트로 답하는 질문에서는 이 방식이 통했지만, 지식에 답이 없어 코드와 운영 데이터를 깊이 조사해야 하는 실제 문의에서는 조사가 부족해진 것으로 보입니다. 이 원인은 추정이며 따로 확인하지 않았습니다.</li></ul>
+<p>이 결과에는 다음 한계가 있습니다.</p>
+<ul><li>방식마다 1회씩만 실행했습니다. 같은 방식을 두 번 실행해도 답이 달라질 수 있어서, 그 흔들림이 차이에 포함되어 있습니다.</li><li>문의가 10건이고, 검토는 사람이 아니라 독립된 모델 호출이 했습니다.</li><li>첫 문의 메시지만 입력했고, 원본은 문의 당시가 아니라 지금 시점으로 읽었습니다. 운영 MySQL과 Slack은 연결하지 않았습니다.</li></ul>
+<h2 id="trials">9. 시험 1~8차 경과</h2>
+<p>질문 7개를 각 방식으로 1번씩 실행한 시험입니다. 수치는 기존 방식 대비 변화이고, 마지막 열은 필수 사실 충족(기존, 새 방식)입니다.</p>
+<div class="table-wrap"><table><tr><th>차수</th><th>새 방식에서 바꾼 것</th><th>토큰</th><th>비용</th><th>왕복</th><th>시간</th><th>필수 사실</th></tr><tr><td>1차</td><td>그래프 규칙 추가 (노트에 링크 191개)</td><td>+20%</td><td>-</td><td>+9%</td><td>+19%</td><td>11/12, 11/12</td></tr><tr><td>2차</td><td>그래프 규칙을 매뉴얼 본문에도 추가</td><td>+16%</td><td>-</td><td>+3%</td><td>+7%</td><td>10/12, 10/12</td></tr><tr><td>3차</td><td>노트에 필수 링크(13개)만 남김</td><td>+10%</td><td>-</td><td>+9%</td><td>-7%</td><td>9/12, 12/12</td></tr><tr><td>4차</td><td>큰 노트를 분할하고 정리(재구성) + 그래프</td><td>+7%</td><td>-</td><td>+5%</td><td>+10%</td><td>11/12, 11/12</td></tr><tr><td>5차</td><td>매뉴얼을 얇게 (35KB에서 7.6KB)</td><td>-15%</td><td>+1%</td><td>-19%</td><td>-2%</td><td>12/12, 12/12</td></tr><tr><td>6차</td><td>매뉴얼을 더 얇게 + 노트도 필요한 절만 읽기</td><td>-40%</td><td>-29%</td><td>-19%</td><td>-7%</td><td>12/12, 9/12</td></tr><tr><td>7차</td><td>6차 + 답 전달 규약 문구</td><td>-37%</td><td>-32%</td><td>-14%</td><td>-18%</td><td>12/12, 11/12</td></tr><tr><td>8차</td><td>7차 + 필수 링크 옆 대상 요약</td><td>-42%</td><td>-34%</td><td>-16%</td><td>-15%</td><td>11/12, 12/12</td></tr></table></div>
+<h3 id="why7">8차가 아니라 7차를 선정한 이유</h3>
+<p>8차 방식은 7차 방식의 필수 링크 줄 옆에 대상 claim의 제목과 첫 문장을 요약으로 붙인 방식입니다. AI가 링크를 따라가 읽지 않더라도 링크 줄만 보고 예외 내용을 알 수 있게 하려는 의도였습니다. 위 표만 보면 8차가 조금 더 좋아 보입니다.</p>
+<div class="table-wrap"><table><tr><th>지표 (기존 대비)</th><th>7차</th><th>8차</th></tr><tr><td>토큰</td><td>-37%</td><td>-42%</td></tr><tr><td>비용</td><td>-32%</td><td>-34%</td></tr><tr><td>왕복</td><td>-14%</td><td>-16%</td></tr><tr><td>시간</td><td>-18%</td><td>-15%</td></tr><tr><td>필수 사실 (기존, 새 방식)</td><td>12/12, 11/12</td><td>11/12, 12/12</td></tr></table></div>
+<p>그래도 7차를 선정한 이유는 네 가지입니다.</p>
+<ol><li><strong>차이가 흔들림 범위 안입니다.</strong> 질문 7개를 1번씩 실행한 결과이고, 차수마다 기존 방식도 새로 실행해 기준값부터 흔들렸습니다(기존 방식 토큰 13.6만~14.5만). 본 평가에서 같은 방식을 반복해도 결과가 5~10% 달라졌으므로, 2~5%p 차이로는 우열을 말할 수 없습니다. 시간은 7차가 더 좋았습니다.</li><li><strong>요약을 넣은 목적을 이루지 못했습니다.</strong> 예외 대상을 꼭 읽게 하려고 넣었지만, 문제가 된 질문(KR-087)을 3번 실행해 3번 모두 대상을 읽지 않았습니다. 그 질문의 답은 요약이 없을 때도 맞았습니다.</li><li><strong>관리 부담이 생깁니다.</strong> 대상 claim이 바뀌면 요약도 함께 고쳐야 합니다. 갱신을 놓치면 요약과 실제 내용이 달라져 오히려 틀린 단서가 됩니다.</li><li><strong>구조상 토큰이 늘어야 하는 방식입니다.</strong> 요약만큼 노트가 커지므로(이 패키지에서 약 2KB), 8차의 토큰이 더 적게 나온 것은 흔들림으로 보는 것이 맞습니다.</li></ol>
+<p>정리하면 8차가 우수하다는 근거는 없고, 효과는 같으면서 관리 부담만 큰 방식이라 7차를 선정했습니다. 8차도 본 평가 규모로 비교하려면 질문 100개 × 2회(약 $25)를 추가로 실행하면 됩니다.</p>
+<p>7차 보완판은 이 시험들이 끝나고 7차 방식의 본 평가까지 마친 뒤에 만든 방식이라 이 표에 없습니다. 결과는 <a href="#rerun">7절</a>에 있습니다.</p>
+<h2 id="judgment">10. 판정과 적용 판단</h2>
+<h3>최종 판정: 7차 방식 적용 권장</h3>
+<p>① 정확도 동등률 95.0%가 기존 방식의 자기 반복 동등률 94.5% 이상이고, ② 실패율은 -2.0%p로 줄었으며, ③ 토큰 41.0%, 왕복 20.0%이 줄었습니다.</p>
+<h3>판단 근거</h3>
+<ul>
+<li><strong>정확도가 나빠졌다는 증거가 없습니다.</strong> 맞힌 사실 총수는 새 방식이 많고(411 대 406), 차이는 양쪽으로 비슷하며(11 대 10), 기존 방식을 반복했을 때의 흔들림과 같은 수준입니다.</li>
+<li><strong>실패가 줄었습니다.</strong> 기존 방식 6회, 새 방식 2회입니다.</li>
+<li><strong>효율 목표를 달성했습니다.</strong> 비용 약 31%, 토큰 약 41%, 시간 약 15%를 줄였습니다.</li>
+</ul>
+<p>이 판정은 지식 질문 100건에 대한 것입니다. 실제 이슈 검증(8번 항목)에서는 두 방식의 답이 같은 문의가 10건 중 2건뿐이었습니다. 그래서 7차 방식을 모든 질문에 그대로 적용하는 것은 권하지 않습니다.</p>
+<h3>주의할 점</h3>
+<ul><li><strong>동등률이 기준선을 넘은 폭은 작습니다</strong>(95.0% 대 94.5%). 200쌍 규모에서는 이 정도 차이가 흔들림 범위 안입니다. 그래서 '기존보다 더 정확하다'가 아니라 '기존과 같은 수준'으로 해석합니다.</li><li><strong>남은 실패 원인</strong>: 원본 연결이 없다는 응답 직후 답을 글로만 내는 규약 실패는 기존 방식에도 있는 문제로, 별도로 고쳐야 합니다.</li></ul>
+<h3>적용 방법</h3>
+<ol><li>먼저 실제 이슈 검증(8번 항목)에서 확인된 조사 부족을 보완합니다. 원본 조사가 필요한 문의에서는 기존 수준으로 조사하게 하고, 실제 이슈 10건을 다시 비교합니다.</li><li>그 뒤 7차 방식(<code>skills/dougle-ask</code>, 동반 스킬 <code>skills/i-have-adhd</code>의 변경)을 배포합니다.</li><li>봇의 압축 정책(<code>compact_policy.py</code>)이 참조하는 절을 바뀐 구성에 맞춥니다.</li><li>동반 스킬을 줄일 때 출처와 라이선스 표기, 개발 규칙을 확인합니다.</li><li>그래프 요소는 평가한 상태 그대로 최소한만 남깁니다. 노트에는 필수 링크(exception, condition, conflicts, supersedes, depends_on, implemented_by)만 적고, 매뉴얼에는 "답에 쓰는 claim의 필수 링크 대상은 읽는다"는 규칙 한 줄만 남깁니다. 탐색 간선, 질문 유형별 순회 같은 나머지 그래프 규칙과 봇의 그래프 색인 코드는 넣지 않습니다.</li><li>출시 후 회사 PC에서 실제 문의로 확인합니다.</li></ol>
+<h2 id="limits">11. 한계</h2>
+<ul><li><strong>실제 문의가 아닙니다.</strong> 실제 팀 패키지 사본을 썼지만, 질문은 패키지 내용으로 새로 만든 것입니다. 회사 실제 문의의 정확도로 표시하지 않습니다.</li><li><strong>원본 시스템을 연결하지 않았습니다.</strong> 두 방식 모두 코드와 DB를 다시 확인하지 못하는 조건이었습니다. 운영 현재값 질문은 "확인 필요"를 밝히는지만 봤습니다.</li><li><strong>반복이 2회입니다.</strong> 오류 0건일 때 신뢰 상한은 약 1.5%입니다. 계획한 3회(약 1%)보다 넓습니다.</li><li><strong>모델과 effort가 하나입니다.</strong> claude-sonnet-5-5, medium 한 조합만 시험했습니다.</li><li><strong>사실 검토도 모델이 했습니다.</strong> 같은 모델의 독립 호출로 검토했고, 사람이 전수 검토하지는 않았습니다.</li><li><strong>봇 경로는 평가하지 않았습니다.</strong> 이번 평가는 지식 스킬 경로만 대상으로 합니다.</li><li><strong>검증 단계를 바꿨습니다.</strong> 설계의 그림자 모드는 진행하지 않고 쌍 비교로 판정했으며, 회사 수용은 출시 후 확인 항목으로 옮겼습니다(사용자 결정).</li><li><strong>실제 이슈에서는 같은 답을 확인하지 못했습니다.</strong> 실제 문의 10건에서 두 방식의 답이 같은 문의는 2건이었습니다. 방식마다 1회씩만 실행해 반복 흔들림과 구분하지 못했습니다(8번 항목).</li><li><strong>① 기준선은 같은 평가 자료에서 계산했습니다.</strong> 판정 기준 ①은 본 평가에서 기존 방식의 흔들림을 확인한 뒤 확정했습니다.</li></ul>
+<h2 id="next">12. 다음 할 일</h2>
+<ul><li>7차 방식에서 원본 조사가 필요한 문의는 기존 수준으로 조사하도록 보완한 뒤, 실제 이슈 10건을 다시 비교 (적용 전 권장)</li><li>보완한 방식이 실제 이슈에서도 같은 답을 내면 지식 스킬에 적용하고 스킬, 봇 검사 실행</li><li>원본 연결이 없을 때의 규약 실패 대응 (기존 방식에도 해당)</li><li>필요하면 3회차 200회 추가로 흔들림 범위를 좁히기 (약 $29 + 검토 약 $6)</li><li>회사 PC에서 실제 문의로 출시 후 확인</li><li>봇에 그래프 탐색을 연결할지 검토할 때는 기록 재생 결과(기존 방식이 인용한 claim 중 92.9%가 그래프 후보에 포함)를 참고합니다. 결과는 평가 기록 JSON의 <code>replay</code>에 있습니다.</li></ul>
+<h2 id="repro">13. 평가 자료</h2>
+<ul><li>평가 스크립트, 질문, 답변 원문, 원시 결과는 저장소에 포함하지 않았습니다. 사내 지식 내용과 실제 문의 내용이 들어 있기 때문입니다.</li><li>평가 절차는 이 보고서의 2, 3, 8번 항목에 적은 조건으로 다시 만들 수 있습니다. 기존 방식과 새 방식을 같은 지식 스냅숏, 같은 모델과 effort, 같은 격리 조건에서 실행하고, 독립 검토로 필수 사실 또는 답의 동일 여부를 판정합니다.</li><li>이 보고서의 수치는 2026-12-08 실행 결과입니다.</li></ul>
+</article>
+</div>
+</body>
+</html>

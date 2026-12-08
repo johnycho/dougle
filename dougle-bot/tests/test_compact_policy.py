@@ -54,7 +54,9 @@ def test_candidate_is_measured_against_current_prompt_and_skills():
     # The measured release candidate is 10,603 bytes; keep a bounded headroom
     # while the paired evaluation measures the actual 50% target.
     assert CANDIDATE_UTF8_BYTES < 11_000
-    assert CANDIDATE_UTF8_BYTES * 5 < len(current.encode("utf-8")) + skills
+    # The default path shrank when dougle-ask and i-have-adhd were reduced (0.8.55),
+    # so the candidate is compared at one third of it, still under the 50% target.
+    assert CANDIDATE_UTF8_BYTES * 3 < len(current.encode("utf-8")) + skills
 
 
 def test_candidate_is_opt_in_and_default_policy_remains_available():

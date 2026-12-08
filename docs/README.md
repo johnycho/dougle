@@ -32,7 +32,7 @@
 
 [서버 전환 설계 · TO-BE](server/README.md): 목표 구조와 지식 갱신, 병렬 처리, 운영 DB 접근, 배포·복구, 수용 테스트를 연결한 구현 전 명세입니다.
 
-[개발 안내](skills/development.md) · [저장소 구성](repository.md) · [설계 참고](design-reference.md) · [봇 실행 계약](../dougle-bot/SPEC.md)
+[개발 안내](skills/development.md) · [설계 문서 슬라이드, HTML 문서 규칙](design-slides.md) · [저장소 구성](repository.md) · [설계 참고](design-reference.md) · [봇 실행 계약](../dougle-bot/SPEC.md)
 
 [검증 범위](skills/verification.md) · [사용 시나리오 1,074개](scenarios/README.md) · [회사 PC 체크리스트](dougle-bot/company-acceptance.md)
 
@@ -43,6 +43,7 @@
 
 - [schedule: 기존 채널 폴링](skills/schedule.md). 호스트 타이머와 초안별 승인을 사용하는 별도 기능입니다.
 - [멘션 없는 문의 감지](dougle-bot/channel-detection-design.md). 현재 봇 기능과 구분한 설계안입니다.
+- [지식 그래프 탐색](knowledge-graph/README.md). 질문 유형별 탐색 설계안과 평가 결과입니다. 그래프 탐색은 채택하지 않았고, 평가에서 찾은 축소한 매뉴얼 방식을 `dougle-ask`에 반영했습니다. [풀어 쓴 HTML 문서](knowledge-graph/document.html), [슬라이드](knowledge-graph/slides.html), [평가 보고서](knowledge-graph/evaluation/report.html)가 함께 있습니다.
 - [이전 기록](history.md) · [초기 봇 시험 설계](dougle-bot/TEST_PLAN.md).
 - [그림 원본과 제작 방법](diagrams/README.md).
 

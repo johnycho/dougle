@@ -1,0 +1,1194 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>지식 그래프 탐색 설계안</title>
+<!-- 글꼴: 본문 IBM Plex Sans KR, 코드 JetBrains Mono (docs/design-slides.md 3절) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* ===========================================
+   THEME: Dougle 그림 스타일과 같은 색 (docs/diagrams/style-guide.md)
+   =========================================== */
+:root {
+    --stage-bg: #e9edf3;
+    --slide-bg: #ffffff;
+    --ink: #292f3e;
+    --sub: #56647a;
+    --accent: #2866c2;
+    --accent-soft: #edf4ff;
+    --line: #d5dce6;
+    /* diagram-svg 역할 색 */
+    --blue-f: #EEF3FB; --blue-s: #4C7FE0; --blue-t: #26508F;
+    --pink-f: #FCE4EC; --pink-s: #D06A86; --pink-t: #9E3A57;
+    --orange-f: #FFF3E0; --orange-s: #E8C98F;
+    --green-f: #E9F2E9; --green-s: #8FBF8F; --green-t: #2E6B2E;
+    --gray-f: #F7F7F7; --gray-s: #999999;
+    --warn-f: #FFFBEA; --warn-s: #E0A000;
+    --font-body: 'IBM Plex Sans KR', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* ===========================================
+   FIXED 16:9 STAGE (frontend-slides viewport-base.css 전체)
+   =========================================== */
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--stage-bg, #000); }
+.deck-viewport { position: fixed; inset: 0; overflow: hidden; background: var(--stage-bg, #000); }
+.deck-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; transform-origin: 0 0; background: var(--slide-bg, #fff); }
+.slide { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: hidden; display: block; visibility: hidden; opacity: 0; pointer-events: none; background: var(--slide-bg, #fff); }
+.slide.active, .slide.visible { visibility: visible; opacity: 1; pointer-events: auto; z-index: 1; }
+img, video, canvas, svg { max-width: 100%; max-height: 100%; }
+.deck-controls { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1000; }
+@media print {
+    html, body { width: 1920px; height: auto; overflow: visible; background: #fff; }
+    .deck-viewport { position: static; overflow: visible; background: #fff; }
+    .deck-stage { position: static; width: auto; height: auto; transform: none !important; background: none; }
+    .slide { position: relative; display: block !important; visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; width: 1920px; height: 1080px; break-after: page; page-break-after: always; }
+    .slide:last-child { break-after: auto; page-break-after: auto; }
+    .deck-controls { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.2s !important; }
+}
+
+/* ===========================================
+   SLIDE FRAME: 머리글, 제목, 바닥글
+   =========================================== */
+body { font-family: var(--font-body); color: var(--ink); }
+.frame { position: absolute; inset: 0; padding: 72px 104px 96px; display: flex; flex-direction: column; gap: 28px; }
+.frame::before { /* 왼쪽 강조 띠: 슬라이드마다 같은 위치 */
+    content: ""; position: absolute; left: 0; top: 72px; width: 10px; height: 120px; background: var(--accent);
+}
+.kicker { font-family: var(--font-mono); font-size: 22px; letter-spacing: 0.04em; color: var(--accent); font-weight: 600; }
+h2 { font-size: 52px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; }
+h2 em { font-style: normal; color: var(--accent); }
+.lead { font-size: 26px; line-height: 1.6; color: var(--sub); max-width: 1500px; }
+.body { flex: 1; min-height: 0; display: flex; gap: 48px; align-items: flex-start; }
+.foot { position: absolute; left: 104px; right: 104px; bottom: 36px; display: flex; justify-content: space-between; font-size: 18px; color: var(--sub); border-top: 1px solid var(--line); padding-top: 14px; }
+.foot .page { font-family: var(--font-mono); }
+
+/* ===========================================
+   COMPONENTS: 카드, 목록, 표, 코드, 그림
+   =========================================== */
+.col { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.card { border: 1.5px solid var(--line); border-radius: 14px; padding: 24px 28px; background: #fff; }
+.card h3 { font-size: 26px; margin-bottom: 10px; }
+.card p, .card li { font-size: 23px; line-height: 1.55; color: var(--ink); }
+.card.soft { background: var(--accent-soft); border-color: #c9dbf7; }
+.card.warn { background: var(--warn-f); border: 2px dashed var(--warn-s); }
+.card.risk { background: var(--pink-f); border-color: var(--pink-s); }
+ul.plain { list-style: none; display: flex; flex-direction: column; gap: 12px; }
+ul.plain li { font-size: 23px; line-height: 1.5; padding-left: 26px; position: relative; }
+ul.plain li::before { content: ""; position: absolute; left: 4px; top: 13px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+ol.num { list-style: none; counter-reset: n; display: flex; flex-direction: column; gap: 16px; }
+ol.num li { counter-increment: n; font-size: 23px; line-height: 1.5; padding-left: 52px; position: relative; }
+ol.num li::before { content: counter(n); position: absolute; left: 0; top: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 20px; display: grid; place-items: center; }
+table.t { border-collapse: collapse; width: 100%; font-size: 22px; }
+table.t td:first-child { white-space: nowrap; }
+table.t th, table.t td { border-bottom: 1px solid var(--line); padding: 12px 14px; text-align: left; vertical-align: top; line-height: 1.45; }
+table.t th { color: var(--sub); font-weight: 600; font-size: 20px; }
+code, .mono { font-family: var(--font-mono); font-size: 0.9em; }
+pre.code { font-family: var(--font-mono); font-size: 22px; line-height: 1.6; background: #f5f7fa; border: 1.5px solid var(--line); border-radius: 14px; padding: 26px 30px; color: var(--ink); white-space: pre; }
+pre.code .k { color: var(--accent); font-weight: 600; }
+pre.code .c { color: var(--sub); }
+.fig { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.fig svg { display: block; width: 100%; height: auto; font-family: var(--font-body); }
+.note, .fig .cap { font-size: 20px; color: var(--sub); line-height: 1.5; }
+.tag { display: inline-block; font-size: 18px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.tag.no { background: var(--pink-f); color: var(--pink-t); }
+.tag.ok { background: var(--green-f); color: var(--green-t); }
+mark { background: linear-gradient(transparent 55%, #ffe7a3 55%); color: inherit; padding: 0 2px; }
+
+/* ===========================================
+   ANIMATION: 현재 장에 들어올 때 순서대로 나타남
+   =========================================== */
+.reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease); }
+.slide.visible .reveal { opacity: 1; transform: none; }
+.slide.visible .reveal:nth-child(2) { transition-delay: 0.08s; }
+.slide.visible .reveal:nth-child(3) { transition-delay: 0.16s; }
+.slide.visible .reveal:nth-child(4) { transition-delay: 0.24s; }
+.draw path.flow, .draw line.flow { stroke-dasharray: 900; stroke-dashoffset: 900; }
+.slide.visible .draw path.flow, .slide.visible .draw line.flow { animation: draw 1.2s var(--ease) 0.3s forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+/* ===========================================
+   TITLE SLIDE
+   =========================================== */
+.title .frame { justify-content: center; padding-right: 860px; }
+.title h1 { font-size: 92px; line-height: 1.12; font-weight: 700; letter-spacing: -0.02em; }
+.title .lead { font-size: 30px; }
+.title .meta { font-size: 22px; color: var(--sub); display: flex; gap: 18px; align-items: center; }
+.title .hero { position: absolute; right: 80px; top: 150px; width: 760px; }
+
+</style>
+</head>
+<body>
+<div class="deck-viewport">
+<main class="deck-stage" id="deckStage">
+
+<!-- ===========================================
+     01 TITLE
+     =========================================== -->
+<section class="slide title active" data-title="지식 그래프 탐색 설계안">
+  <div class="frame">
+    <div class="kicker reveal">DOUGLE 설계안 / 평가 완료, 그래프 탐색 미채택</div>
+    <h1 class="reveal">지식 그래프<br>탐색</h1>
+    <p class="lead reveal">질문의 시작점과 유형에 맞춰 탐색 경로를 고르고, 읽는 노트 수와 도구 왕복을 줄입니다. 답변의 사실, 조건, 예외, 근거는 기존과 같게 유지합니다.</p>
+    <div class="meta reveal"><span class="tag">2026-12-08</span><span class="mono">docs/knowledge-graph/README.md</span><span class="mono">자세한 설명: document.html</span><span class="mono">평가 결과: evaluation/report.html</span></div>
+  </div>
+  <!-- 장식 그래프: 시작점에서 필요한 경로만 강조 -->
+  <svg class="hero draw" viewBox="0 0 760 760" aria-hidden="true">
+    <defs><marker id="h-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2866c2"/></marker></defs>
+    <g stroke="#d5dce6" stroke-width="3" fill="none">
+      <line x1="140" y1="180" x2="330" y2="120"/><line x1="140" y1="180" x2="200" y2="400"/>
+      <line x1="330" y1="120" x2="560" y2="150"/><line x1="560" y1="150" x2="650" y2="360"/>
+      <line x1="200" y1="400" x2="120" y2="600"/><line x1="200" y1="400" x2="420" y2="600"/>
+      <line x1="650" y1="360" x2="600" y2="620"/><line x1="420" y1="600" x2="600" y2="620"/>
+      <line x1="330" y1="120" x2="380" y2="330"/>
+    </g>
+    <g stroke="#2866c2" stroke-width="6" fill="none" marker-end="url(#h-ar)">
+      <path class="flow" d="M380,330 L540,270"/>
+      <path class="flow" d="M380,330 L420,560"/>
+      <path class="flow" d="M380,330 L230,410"/>
+    </g>
+    <g fill="#ffffff" stroke="#b9c6d8" stroke-width="3">
+      <circle cx="140" cy="180" r="30"/><circle cx="330" cy="120" r="26"/><circle cx="560" cy="150" r="30"/>
+      <circle cx="650" cy="360" r="26"/><circle cx="120" cy="600" r="28"/><circle cx="600" cy="620" r="30"/>
+    </g>
+    <circle cx="380" cy="330" r="48" fill="#2866c2"/>
+    <text x="380" y="340" text-anchor="middle" font-size="26" font-weight="700" fill="#fff">시작</text>
+    <g fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3">
+      <circle cx="560" cy="262" r="30"/><circle cx="420" cy="600" r="30"/><circle cx="200" cy="420" r="30"/>
+    </g>
+    <text x="380" y="720" text-anchor="middle" font-size="24" fill="#56647a">시작점에서 필요한 관계만 따라 읽습니다</text>
+  </svg>
+</section>
+
+<!-- ===========================================
+     02 한 장 요약
+     =========================================== -->
+<section class="slide" data-title="한 장 요약">
+  <div class="frame">
+    <div class="kicker reveal">01 / 한 장 요약</div>
+    <h2 class="reveal">그래프는 <em>시작점 찾기부터 탐색까지</em>만 맡고, 근거 확인 방식은 기존과 같습니다</h2>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 440" class="draw" role="img" aria-label="질문에서 답변까지 여섯 단계와 근거 부족 시 기존 탐색으로 넘어가는 경로">
+        <defs><marker id="s2-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#56647a"/></marker></defs>
+        <!-- 그래프 담당 구간 -->
+        <rect x="300" y="40" width="822" height="190" rx="18" fill="#edf4ff" stroke="#2866c2" stroke-width="2" stroke-dasharray="8 6"/>
+        <text x="711" y="30" text-anchor="middle" font-size="22" font-weight="600" fill="#2866c2">그래프가 맡는 구간</text>
+        <g font-size="26" font-weight="700" text-anchor="middle">
+          <rect x="20" y="70" width="240" height="130" rx="14" fill="#F7F7F7" stroke="#999"/>
+          <text x="140" y="128" fill="#292f3e">질문</text>
+          <rect x="320" y="70" width="240" height="130" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="440" y="128" fill="#26508F">시작점 찾기</text>
+          <rect x="600" y="70" width="240" height="130" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="720" y="128" fill="#26508F">유형 판별</text>
+          <rect x="880" y="70" width="240" height="130" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1000" y="128" fill="#26508F">유형별 탐색</text>
+          <rect x="1180" y="70" width="240" height="130" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1300" y="128" fill="#2E6B2E">근거 읽기</text>
+          <rect x="1460" y="70" width="230" height="130" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1575" y="128" fill="#2E6B2E">답변</text>
+        </g>
+        <g font-size="20" fill="#56647a" text-anchor="middle">
+          <text x="140" y="166">유형 단서 포함</text>
+          <text x="440" y="166">별칭 해시 조회</text>
+          <text x="720" y="166">일곱 유형 중 선택</text>
+          <text x="1000" y="166">깊이 단위로 읽기</text>
+          <text x="1300" y="166">claim 본문, 원본</text>
+          <text x="1575" y="166">출처 포함</text>
+        </g>
+        <g stroke="#56647a" stroke-width="3" marker-end="url(#s2-ar)">
+          <line x1="262" y1="135" x2="316" y2="135"/><line x1="562" y1="135" x2="596" y2="135"/>
+          <line x1="842" y1="135" x2="876" y2="135"/><line x1="1122" y1="135" x2="1176" y2="135"/>
+          <line x1="1422" y1="135" x2="1456" y2="135"/>
+        </g>
+        <!-- 근거 부족 시 기존 탐색 -->
+        <rect x="860" y="310" width="540" height="100" rx="14" fill="#FFF3E0" stroke="#E8C98F" stroke-width="2"/>
+        <text x="1130" y="352" text-anchor="middle" font-size="24" font-weight="700" fill="#292f3e">기존 목차, 파일 검색, 전체 노트 읽기</text>
+        <text x="1130" y="388" text-anchor="middle" font-size="20" fill="#56647a">그래프에 없다는 사실은 증거가 아닙니다</text>
+        <g stroke="#E0A000" stroke-width="3" fill="none" marker-end="url(#s2-ar)">
+          <path class="flow" d="M1000,202 L1000,306"/>
+          <path class="flow" d="M1300,308 L1300,204"/>
+        </g>
+        <text x="1016" y="266" font-size="22" font-weight="700" fill="#b07800">N, 근거 부족</text>
+      </svg>
+    </div>
+    <div class="body">
+      <div class="card soft reveal" style="flex:1"><h3>줄어드는 것</h3><p>시작점 찾기 시간, 읽는 노트 수와 바이트, 도구 왕복 횟수</p></div>
+      <div class="card reveal" style="flex:1"><h3>그대로인 것</h3><p>원본 재확인, 코드 조사와 운영 조회 요구, 조직과 서비스 범위 규칙</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     03 옵시디언 범위
+     =========================================== -->
+<section class="slide" data-title="옵시디언 범위">
+  <div class="frame">
+    <div class="kicker reveal">02 / 옵시디언 활용 범위</div>
+    <h2 class="reveal">옵시디언 앱은 엔진으로 쓰지 않고, <em>링크 형식만</em> 맞춥니다</h2>
+    <div class="body">
+      <div class="fig reveal" style="flex:1.15">
+        <svg viewBox="0 0 1000 600" role="img" aria-label="Markdown 노트를 AI는 탐색에 쓰고 사람은 그래프 뷰로 보며 옵시디언 엔진은 쓰지 않는 구조">
+          <defs>
+            <marker id="s3-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2E6B2E"/></marker>
+            <marker id="s3-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4C7FE0"/></marker>
+            <marker id="s3-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#D06A86"/></marker>
+          </defs>
+          <rect x="350" y="210" width="300" height="180" rx="16" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <text x="500" y="262" text-anchor="middle" font-size="28" font-weight="700" fill="#26508F" font-family="JetBrains Mono, monospace">~/.dougle/</text>
+          <text x="500" y="306" text-anchor="middle" font-size="22" fill="#292f3e">Markdown 노트</text>
+          <text x="500" y="344" text-anchor="middle" font-size="22" fill="#292f3e">[[링크]] + frontmatter</text>
+          <!-- 호스트 AI -->
+          <rect x="10" y="230" width="230" height="140" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="125" y="290" text-anchor="middle" font-size="24" font-weight="700" fill="#2E6B2E">호스트 AI</text>
+          <text x="125" y="328" text-anchor="middle" font-size="20" fill="#292f3e">파일 검색, 읽기</text>
+          <line x1="242" y1="300" x2="346" y2="300" stroke="#2E6B2E" stroke-width="4" marker-end="url(#s3-g)"/>
+          <text x="294" y="282" text-anchor="middle" font-size="20" font-weight="700" fill="#2E6B2E">탐색</text>
+          <!-- 사람 -->
+          <rect x="750" y="40" width="240" height="140" rx="14" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="870" y="100" text-anchor="middle" font-size="24" font-weight="700" fill="#292f3e">사람</text>
+          <text x="870" y="138" text-anchor="middle" font-size="20" fill="#292f3e">옵시디언 그래프 뷰</text>
+          <line x1="652" y1="250" x2="746" y2="150" stroke="#4C7FE0" stroke-width="3" stroke-dasharray="9 7" marker-end="url(#s3-b)"/>
+          <text x="712" y="250" font-size="20" font-weight="700" fill="#26508F">선택: 시각화</text>
+          <!-- 옵시디언 엔진 -->
+          <rect x="750" y="420" width="240" height="140" rx="14" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+          <text x="870" y="478" text-anchor="middle" font-size="22" font-weight="700" fill="#9E3A57">옵시디언 앱,</text>
+          <text x="870" y="512" text-anchor="middle" font-size="22" font-weight="700" fill="#9E3A57">플러그인 탐색 엔진</text>
+          <line x1="652" y1="350" x2="746" y2="450" stroke="#D06A86" stroke-width="3" marker-end="url(#s3-p)"/>
+          <g stroke="#9E3A57" stroke-width="5"><line x1="684" y1="384" x2="714" y2="414"/><line x1="714" y1="384" x2="684" y2="414"/></g>
+          <text x="636" y="452" text-anchor="end" font-size="20" font-weight="700" fill="#9E3A57">쓰지 않음</text>
+        </svg>
+      </div>
+      <div class="col reveal" style="flex:1">
+        <table class="t">
+          <tr><th style="width:34%">항목</th><th>판단과 이유</th></tr>
+          <tr><td>앱, 플러그인으로 탐색</td><td><span class="tag no">쓰지 않음</span><br>GUI 앱이라 AI가 그래프를 조회할 표준 API가 없습니다. 플러그인은 서버나 별도 검색기를 요구하게 됩니다.</td></tr>
+          <tr><td><code>[[링크]]</code>, frontmatter</td><td><span class="tag ok">사용</span><br>순수 Markdown이라 AI와 사람이 같은 구조를 봅니다.</td></tr>
+          <tr><td>사람의 시각화</td><td><span class="tag">선택</span><br>vault로 열 때 생기는 <code>.obsidian/</code>은 다음에서 제외합니다.<ul class="plain"><li>publish</li><li>민감정보 검사</li><li>공유 패키지</li></ul></td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     04 정규 링크
+     =========================================== -->
+<section class="slide" data-title="정규 링크">
+  <div class="frame">
+    <div class="kicker reveal">02 / 링크 이름</div>
+    <h2 class="reveal">링크에 <em>경로까지</em> 적어야 다른 컬렉션의 같은 이름과 섞이지 않습니다</h2>
+    <p class="lead reveal">옵시디언은 링크를 파일 이름만으로 해석합니다. legacy 컬렉션마다 <code>S001</code>이 따로 있어서 이름만 적으면 다른 기록에 연결될 수 있습니다.</p>
+    <div class="body">
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 820 430" role="img" aria-label="이름만 쓴 링크가 두 컬렉션의 S001 중 어느 쪽인지 정해지지 않는 문제">
+          <defs><marker id="s4-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#D06A86"/></marker></defs>
+          <text x="20" y="34" font-size="26" font-weight="700" fill="#9E3A57">문제: 이름만 적은 링크</text>
+          <rect x="290" y="70" width="240" height="80" rx="12" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+          <text x="410" y="120" text-anchor="middle" font-size="26" font-weight="600" fill="#9E3A57" font-family="JetBrains Mono, monospace">[[S001]]</text>
+          <g stroke="#D06A86" stroke-width="3" marker-end="url(#s4-p)"><line x1="380" y1="152" x2="215" y2="268"/><line x1="440" y1="152" x2="605" y2="268"/></g>
+          <text x="410" y="230" text-anchor="middle" font-size="40" font-weight="700" fill="#9E3A57">?</text>
+          <rect x="20" y="272" width="370" height="100" rx="12" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="205" y="316" text-anchor="middle" font-size="20" fill="#292f3e" font-family="JetBrains Mono, monospace">workspaces/A/</text>
+          <text x="205" y="348" text-anchor="middle" font-size="20" fill="#292f3e" font-family="JetBrains Mono, monospace">sources/S001</text>
+          <rect x="430" y="272" width="370" height="100" rx="12" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="615" y="316" text-anchor="middle" font-size="20" fill="#292f3e" font-family="JetBrains Mono, monospace">workspaces/B/</text>
+          <text x="615" y="348" text-anchor="middle" font-size="20" fill="#292f3e" font-family="JetBrains Mono, monospace">sources/S001</text>
+          <text x="410" y="414" text-anchor="middle" font-size="20" fill="#9E3A57">어느 기록인지 정해지지 않습니다</text>
+        </svg>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 820 430" role="img" aria-label="경로를 포함한 링크가 한 기록만 가리키는 해결">
+          <defs><marker id="s4-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2E6B2E"/></marker></defs>
+          <text x="20" y="34" font-size="26" font-weight="700" fill="#2E6B2E">해결: 경로를 포함한 링크</text>
+          <rect x="90" y="70" width="640" height="80" rx="12" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="410" y="120" text-anchor="middle" font-size="24" font-weight="600" fill="#2E6B2E" font-family="JetBrains Mono, monospace">[[workspaces/A/sources/S001]]</text>
+          <line x1="300" y1="152" x2="215" y2="268" stroke="#2E6B2E" stroke-width="4" marker-end="url(#s4-g)"/>
+          <rect x="20" y="272" width="370" height="100" rx="12" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <text x="205" y="316" text-anchor="middle" font-size="20" fill="#26508F" font-family="JetBrains Mono, monospace">workspaces/A/</text>
+          <text x="205" y="348" text-anchor="middle" font-size="20" fill="#26508F" font-family="JetBrains Mono, monospace">sources/S001</text>
+          <rect x="430" y="272" width="370" height="100" rx="12" fill="#ffffff" stroke="#d5dce6" stroke-width="2"/>
+          <text x="615" y="316" text-anchor="middle" font-size="20" fill="#b0b8c4" font-family="JetBrains Mono, monospace">workspaces/B/</text>
+          <text x="615" y="348" text-anchor="middle" font-size="20" fill="#b0b8c4" font-family="JetBrains Mono, monospace">sources/S001</text>
+          <text x="410" y="414" text-anchor="middle" font-size="20" fill="#2E6B2E">한 기록만 가리킵니다</text>
+        </svg>
+      </div>
+    </div>
+    <div class="card soft reveal"><p>새 지식은 <code>[[knowledge/&lt;topic-id&gt;#C012]]</code>, <code>[[sources/S004]]</code>처럼 작성하고, legacy 기록은 <code>[[workspaces/&lt;label&gt;/knowledge/&lt;topic-id&gt;#C003]]</code>처럼 컬렉션을 포함합니다.</p></div>
+  </div>
+</section>
+
+<!-- ===========================================
+     05 비용
+     =========================================== -->
+<section class="slide" data-title="줄여야 할 비용">
+  <div class="frame">
+    <div class="kicker reveal">03 / 줄여야 할 비용</div>
+    <h2 class="reveal">느린 곳은 그래프 순회가 아니라 <em>읽기와 도구 왕복</em>입니다</h2>
+    <div class="body">
+      <div class="col reveal" style="flex:1">
+        <p class="lead" style="font-size:24px">노트 수천 개 규모에서 BFS 순회 자체(O(V+E))는 무시할 수 있습니다. 실제 비용은 아래 세 가지입니다.</p>
+        <table class="t">
+          <tr><th style="width:20%">비용</th><th style="width:38%">현재</th><th>그래프 적용 후</th></tr>
+          <tr><td>시작점 찾기</td><td>목차와 파일 검색, O(전체 바이트)에 가까움</td><td>별칭 해시 조회, O(1)에 가까움</td></tr>
+          <tr><td>읽는 노트</td><td>후보와 확대 검색 결과</td><td>시작점에서 도달한 부분그래프</td></tr>
+          <tr><td>도구 왕복</td><td>후보마다 순차 확인이 생기기 쉬움</td><td><mark>같은 깊이의 노드를 한 번에 읽어 왕복 수가 탐색 깊이와 같아짐</mark></td></tr>
+        </table>
+        <div class="card warn"><p>원본 재확인은 줄이지 않습니다. 전체 목록 질문은 범위 안 부분그래프를 모두 읽으므로 이득이 시작점 찾기에 한정됩니다.</p></div>
+      </div>
+      <div class="fig reveal" style="flex:0.9">
+        <svg viewBox="0 0 760 560" role="img" aria-label="노드 여섯 개 깊이 세 단계 예시 그래프에서 노드마다 읽으면 여섯 번, 깊이별로 한 번에 읽으면 세 번 왕복하는 비교">
+          <g font-size="20" fill="#56647a">
+            <rect x="10" y="10" width="740" height="96" rx="10" fill="#edf4ff"/>
+            <rect x="10" y="114" width="740" height="96" rx="10" fill="#f4f8ff"/>
+            <rect x="10" y="218" width="740" height="96" rx="10" fill="#edf4ff"/>
+            <text x="30" y="66" font-weight="600" fill="#2866c2">왕복 1</text>
+            <text x="30" y="170" font-weight="600" fill="#2866c2">왕복 2</text>
+            <text x="30" y="274" font-weight="600" fill="#2866c2">왕복 3</text>
+          </g>
+          <g stroke="#4C7FE0" stroke-width="3">
+            <line x1="420" y1="58" x2="320" y2="162"/><line x1="420" y1="58" x2="540" y2="162"/>
+            <line x1="320" y1="162" x2="240" y2="266"/><line x1="320" y1="162" x2="400" y2="266"/>
+            <line x1="540" y1="162" x2="600" y2="266"/>
+          </g>
+          <g fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3">
+            <circle cx="320" cy="162" r="30"/><circle cx="540" cy="162" r="30"/>
+            <circle cx="240" cy="266" r="30"/><circle cx="400" cy="266" r="30"/><circle cx="600" cy="266" r="30"/>
+          </g>
+          <circle cx="420" cy="58" r="32" fill="#2866c2"/>
+          <text x="420" y="66" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">시작</text>
+          <!-- 왕복 수 막대 비교 -->
+          <text x="10" y="390" font-size="22" font-weight="600" fill="#292f3e">노드마다 읽기</text>
+          <rect x="250" y="366" width="450" height="38" rx="6" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="684" y="393" text-anchor="end" font-size="22" font-weight="700" fill="#292f3e">6 왕복</text>
+          <text x="10" y="460" font-size="22" font-weight="600" fill="#292f3e">깊이 단위로 읽기</text>
+          <rect x="250" y="436" width="225" height="38" rx="6" fill="#2866c2"/>
+          <text x="459" y="463" text-anchor="end" font-size="22" font-weight="700" fill="#fff">3 왕복</text>
+          <text x="10" y="530" font-size="20" fill="#56647a">예시 그래프(노드 6개, 깊이 3단계) 기준입니다.</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     06 그래프 모델
+     =========================================== -->
+<section class="slide" data-title="그래프 모델">
+  <div class="frame">
+    <div class="kicker reveal">04 / 그래프 모델</div>
+    <h2 class="reveal">간선은 두 종류입니다: <em>반드시 따라가는 간선</em>과 후보만 제안하는 간선</h2>
+    <div class="body">
+      <div class="fig reveal" style="flex:1.25">
+        <svg viewBox="0 0 1100 600" role="img" aria-label="별칭, 주제, claim, 출처, 코드 심볼 노드와 필수 간선, 탐색 간선의 예">
+          <defs>
+            <marker id="s6-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#292f3e"/></marker>
+            <marker id="s6-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4C7FE0"/></marker>
+            <marker id="s6-gr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#999"/></marker>
+          </defs>
+          <!-- 노드 -->
+          <rect x="20" y="40" width="220" height="90" rx="12" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="130" y="78" text-anchor="middle" font-size="18" fill="#56647a">별칭</text>
+          <text x="130" y="110" text-anchor="middle" font-size="22" font-weight="700" fill="#292f3e">회송 메일</text>
+          <rect x="360" y="40" width="260" height="90" rx="12" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="490" y="78" text-anchor="middle" font-size="18" fill="#56647a">주제</text>
+          <text x="490" y="110" text-anchor="middle" font-size="22" font-weight="700" fill="#26508F" font-family="JetBrains Mono, monospace">return-mail</text>
+          <rect x="360" y="250" width="260" height="100" rx="12" fill="#2866c2"/>
+          <text x="490" y="290" text-anchor="middle" font-size="18" fill="#dce8fb">claim</text>
+          <text x="490" y="326" text-anchor="middle" font-size="24" font-weight="700" fill="#fff" font-family="JetBrains Mono, monospace">C012</text>
+          <rect x="760" y="250" width="320" height="100" rx="12" fill="#ffffff" stroke="#4C7FE0" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="920" y="290" text-anchor="middle" font-size="18" fill="#56647a">다른 주제의 claim</text>
+          <text x="920" y="326" text-anchor="middle" font-size="22" font-weight="700" fill="#26508F" font-family="JetBrains Mono, monospace">return-approval#C002</text>
+          <rect x="20" y="460" width="260" height="100" rx="12" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+          <text x="150" y="500" text-anchor="middle" font-size="18" fill="#9E3A57">예외 claim</text>
+          <text x="150" y="536" text-anchor="middle" font-size="24" font-weight="700" fill="#9E3A57" font-family="JetBrains Mono, monospace">C013</text>
+          <rect x="400" y="460" width="300" height="100" rx="12" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="550" y="500" text-anchor="middle" font-size="18" fill="#2E6B2E">출처</text>
+          <text x="550" y="536" text-anchor="middle" font-size="22" font-weight="700" fill="#2E6B2E" font-family="JetBrains Mono, monospace">S004 schedule()</text>
+          <rect x="820" y="460" width="260" height="100" rx="12" fill="#F7F7F7" stroke="#999" stroke-width="2" stroke-dasharray="3 5"/>
+          <text x="950" y="500" text-anchor="middle" font-size="18" fill="#56647a">코드 심볼 (봇, 선택)</text>
+          <text x="950" y="536" text-anchor="middle" font-size="22" font-weight="700" fill="#292f3e">Graphify 노드</text>
+          <!-- 간선 -->
+          <line x1="242" y1="85" x2="356" y2="85" stroke="#4C7FE0" stroke-width="3" stroke-dasharray="9 7" marker-end="url(#s6-b)"/>
+          <text x="300" y="70" text-anchor="middle" font-size="18" fill="#26508F">alias_of</text>
+          <line x1="490" y1="132" x2="490" y2="246" stroke="#999" stroke-width="2" marker-end="url(#s6-gr)"/>
+          <text x="502" y="196" font-size="18" fill="#56647a">포함</text>
+          <line x1="622" y1="300" x2="756" y2="300" stroke="#4C7FE0" stroke-width="3" stroke-dasharray="9 7" marker-end="url(#s6-b)"/>
+          <text x="690" y="286" text-anchor="middle" font-size="18" fill="#26508F">related</text>
+          <line x1="420" y1="352" x2="200" y2="456" stroke="#292f3e" stroke-width="4" marker-end="url(#s6-k)"/>
+          <text x="248" y="396" font-size="20" font-weight="700" fill="#292f3e">exception</text>
+          <line x1="520" y1="352" x2="540" y2="456" stroke="#292f3e" stroke-width="4" marker-end="url(#s6-k)"/>
+          <text x="548" y="410" font-size="20" font-weight="700" fill="#292f3e">implemented_by</text>
+          <line x1="702" y1="510" x2="816" y2="510" stroke="#999" stroke-width="2" stroke-dasharray="3 5" marker-end="url(#s6-gr)"/>
+        </svg>
+      </div>
+      <div class="col reveal" style="flex:0.75">
+        <div class="card soft">
+          <h3>필수 간선 (실선)</h3>
+          <p><code>exception</code>, <code>condition</code>, <code>conflicts</code>, <code>supersedes</code>, <code>depends_on</code>, <code>implemented_by</code></p>
+          <p style="margin-top:8px">근거가 있는 관계입니다. 이 claim을 답변에 쓰면 반드시 따라가 읽습니다.</p>
+        </div>
+        <div class="card">
+          <h3>탐색 간선 (점선)</h3>
+          <p><code>related</code>, <code>alias_of</code>, <code>mentions</code></p>
+          <p style="margin-top:8px">후보를 제안할 뿐이며 근거가 될 수 없습니다.</p>
+        </div>
+        <p class="note">기록 규칙의 "관계마다 근거가 필요하다"는 원칙에 따라 두 종류로 나눕니다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     07 노트 표기
+     =========================================== -->
+<section class="slide" data-title="노트 표기">
+  <div class="frame">
+    <div class="kicker reveal">04 / 노트 표기</div>
+    <h2 class="reveal">노트에는 claim 아래 <em>Links</em>를 적고, 읽을 때는 필수 간선부터 따라갑니다</h2>
+    <div class="body">
+      <div class="col reveal" style="flex:1">
+<pre class="code"><span class="c">## C012 회송 안내 메일 예약</span>
+Statement: 승인 시 다음 날 09:00
+           발송을 예약합니다.
+<span class="k">Links:</span>
+- <span class="k">exception</span>: [[knowledge/return-mail#C013]]
+- <span class="k">implemented_by</span>: [[sources/S004]]
+    src/ReturnMailScheduler.java#schedule
+- related: [[knowledge/return-approval#C002]]</pre>
+        <div class="card soft"><p><code>Fact-v1</code>의 <code>subject</code>, <code>relation</code>, <code>object</code>, <code>exceptions</code>, <code>conditions</code> 칸을 필수 간선의 원천으로 그대로 사용합니다. 새 형식을 만들지 않습니다.</p></div>
+        <p class="note">합성 예시입니다.</p>
+      </div>
+      <div class="fig reveal" style="flex:0.9">
+        <svg viewBox="0 0 760 600" role="img" aria-label="C012를 답변에 쓰면 C013과 S004는 반드시 읽고 C002는 후보로만 남기는 그림">
+          <defs>
+            <marker id="s7-k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#292f3e"/></marker>
+            <marker id="s7-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4C7FE0"/></marker>
+          </defs>
+          <rect x="250" y="40" width="260" height="100" rx="14" fill="#2866c2"/>
+          <text x="380" y="82" text-anchor="middle" font-size="18" fill="#dce8fb">답변에 쓰는 claim</text>
+          <text x="380" y="118" text-anchor="middle" font-size="26" font-weight="700" fill="#fff" font-family="JetBrains Mono, monospace">C012</text>
+          <line x1="330" y1="142" x2="170" y2="306" stroke="#292f3e" stroke-width="4" marker-end="url(#s7-k)"/>
+          <line x1="400" y1="142" x2="400" y2="306" stroke="#292f3e" stroke-width="4" marker-end="url(#s7-k)"/>
+          <line x1="470" y1="142" x2="620" y2="306" stroke="#4C7FE0" stroke-width="3" stroke-dasharray="9 7" marker-end="url(#s7-b)"/>
+          <rect x="20" y="310" width="240" height="100" rx="12" fill="#FCE4EC" stroke="#D06A86" stroke-width="3"/>
+          <text x="140" y="352" text-anchor="middle" font-size="24" font-weight="700" fill="#9E3A57" font-family="JetBrains Mono, monospace">C013</text>
+          <text x="140" y="388" text-anchor="middle" font-size="18" fill="#9E3A57">exception</text>
+          <rect x="290" y="310" width="220" height="100" rx="12" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="3"/>
+          <text x="400" y="352" text-anchor="middle" font-size="24" font-weight="700" fill="#2E6B2E" font-family="JetBrains Mono, monospace">S004</text>
+          <text x="400" y="388" text-anchor="middle" font-size="18" fill="#2E6B2E">implemented_by</text>
+          <rect x="540" y="310" width="200" height="100" rx="12" fill="#ffffff" stroke="#4C7FE0" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="640" y="352" text-anchor="middle" font-size="24" font-weight="700" fill="#26508F" font-family="JetBrains Mono, monospace">C002</text>
+          <text x="640" y="388" text-anchor="middle" font-size="18" fill="#26508F">related</text>
+          <!-- 판정 띠 -->
+          <rect x="20" y="450" width="490" height="64" rx="10" fill="#292f3e"/>
+          <text x="265" y="491" text-anchor="middle" font-size="22" font-weight="700" fill="#fff">반드시 읽음</text>
+          <rect x="540" y="450" width="200" height="64" rx="10" fill="#edf4ff" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="640" y="491" text-anchor="middle" font-size="22" font-weight="700" fill="#26508F">후보</text>
+          <text x="380" y="570" text-anchor="middle" font-size="20" fill="#56647a">예외를 빠뜨리지 않는 장치는 필수 간선입니다</text>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     08 유형별 탐색 1
+     =========================================== -->
+<section class="slide" data-title="유형별 탐색 1">
+  <div class="frame">
+    <div class="kicker reveal">05 / 질문 유형별 탐색 (1/2)</div>
+    <h2 class="reveal">질문 유형마다 <em>시작점과 순회 방법</em>이 다릅니다</h2>
+    <div class="body" style="gap:36px">
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 520 400" role="img" aria-label="정의 질문: 별칭 해시로 claim 하나를 찾고 필수 이웃만 읽음">
+          <rect x="0" y="0" width="520" height="400" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="24" y="44" font-size="26" font-weight="700" fill="#292f3e">정의, 개념</text>
+          <text x="24" y="76" font-size="19" fill="#56647a">"X가 뭐예요"</text>
+          <rect x="24" y="170" width="140" height="64" rx="10" fill="#F7F7F7" stroke="#999" stroke-width="2"/>
+          <text x="94" y="210" text-anchor="middle" font-size="20" fill="#292f3e">별칭 해시</text>
+          <line x1="166" y1="202" x2="236" y2="202" stroke="#2866c2" stroke-width="4"/>
+          <circle cx="282" cy="202" r="44" fill="#2866c2"/>
+          <text x="282" y="210" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">claim</text>
+          <g stroke="#292f3e" stroke-width="3"><line x1="320" y1="180" x2="420" y2="130"/><line x1="320" y1="224" x2="420" y2="274"/></g>
+          <circle cx="440" cy="122" r="26" fill="#FCE4EC" stroke="#D06A86" stroke-width="3"/>
+          <circle cx="440" cy="282" r="26" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="3"/>
+          <text x="440" y="340" text-anchor="middle" font-size="18" fill="#56647a">필수 이웃</text>
+          <text x="24" y="376" font-size="20" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(1) + O(필수 이웃)</text>
+        </svg>
+        <p class="cap">별칭으로 claim 하나를 바로 찾고, 필수 간선 폐포만 더 읽습니다.</p>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 520 400" role="img" aria-label="동작과 원인 질문: 증상 claim에서 의존 관계와 구현 관계를 깊이별로 따라 코드 호출 경로까지">
+          <rect x="0" y="0" width="520" height="400" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="24" y="44" font-size="26" font-weight="700" fill="#292f3e">동작, 원인</text>
+          <text x="24" y="76" font-size="19" fill="#56647a">"왜 X가 안 돼요"</text>
+          <g font-size="17" fill="#2866c2" font-weight="600" text-anchor="middle">
+            <text x="70" y="112">깊이 0</text><text x="190" y="112">깊이 1</text><text x="310" y="112">깊이 2</text><text x="440" y="112">깊이 3</text>
+          </g>
+          <g stroke="#d5dce6" stroke-dasharray="4 6"><line x1="130" y1="96" x2="130" y2="330"/><line x1="250" y1="96" x2="250" y2="330"/><line x1="370" y1="96" x2="370" y2="330"/></g>
+          <g stroke="#292f3e" stroke-width="3">
+            <line x1="102" y1="210" x2="158" y2="160"/><line x1="102" y1="214" x2="158" y2="262"/>
+            <line x1="222" y1="160" x2="278" y2="210"/><line x1="342" y1="210" x2="408" y2="166"/><line x1="342" y1="214" x2="408" y2="262"/>
+          </g>
+          <circle cx="70" cy="212" r="32" fill="#2866c2"/><text x="70" y="219" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">증상</text>
+          <circle cx="190" cy="156" r="30" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <circle cx="190" cy="266" r="30" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <rect x="278" y="186" width="64" height="52" rx="8" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="3"/><text x="310" y="219" text-anchor="middle" font-size="16" font-weight="700" fill="#2E6B2E">출처</text>
+          <rect x="408" y="140" width="72" height="46" rx="8" fill="#F7F7F7" stroke="#999" stroke-width="2"/><text x="444" y="170" text-anchor="middle" font-size="16" fill="#292f3e">코드</text>
+          <rect x="408" y="240" width="72" height="46" rx="8" fill="#F7F7F7" stroke="#999" stroke-width="2"/><text x="444" y="270" text-anchor="middle" font-size="16" fill="#292f3e">호출부</text>
+          <text x="24" y="376" font-size="20" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(b^d), 깊이 단위로 읽기</text>
+        </svg>
+        <p class="cap"><code>depends_on</code>, <code>implemented_by</code>를 깊이별 BFS로 따라 코드까지 가고, 봇은 Graphify 호출 경로를 활용합니다.</p>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 520 400" role="img" aria-label="영향과 관계 질문: 두 시작점에서 동시에 넓혀 가운데에서 만나는 양방향 BFS">
+          <rect x="0" y="0" width="520" height="400" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="24" y="44" font-size="26" font-weight="700" fill="#292f3e">영향, 관계</text>
+          <text x="24" y="76" font-size="19" fill="#56647a">"A를 변경하면 B는요"</text>
+          <circle cx="160" cy="212" r="96" fill="none" stroke="#4C7FE0" stroke-width="2" stroke-dasharray="6 6"/>
+          <circle cx="360" cy="212" r="96" fill="none" stroke="#D06A86" stroke-width="2" stroke-dasharray="6 6"/>
+          <g stroke="#E0A000" stroke-width="5"><line x1="90" y1="212" x2="190" y2="180"/><line x1="190" y1="180" x2="260" y2="212"/><line x1="260" y1="212" x2="330" y2="180"/><line x1="330" y1="180" x2="430" y2="212"/></g>
+          <circle cx="90" cy="212" r="30" fill="#2866c2"/><text x="90" y="220" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">A</text>
+          <circle cx="430" cy="212" r="30" fill="#9E3A57"/><text x="430" y="220" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">B</text>
+          <circle cx="190" cy="180" r="18" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <circle cx="330" cy="180" r="18" fill="#FCE4EC" stroke="#D06A86" stroke-width="3"/>
+          <circle cx="260" cy="212" r="22" fill="#FFFBEA" stroke="#E0A000" stroke-width="4"/>
+          <text x="260" y="340" text-anchor="middle" font-size="18" font-weight="600" fill="#b07800">만나는 지점</text>
+          <text x="24" y="376" font-size="20" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(b^(d/2))</text>
+        </svg>
+        <p class="cap">양방향 BFS로 최단 경로를 찾고, 경로 위 간선마다 근거를 확인합니다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     09 유형별 탐색 2
+     =========================================== -->
+<section class="slide" data-title="유형별 탐색 2">
+  <div class="frame">
+    <div class="kicker reveal">05 / 질문 유형별 탐색 (2/2)</div>
+    <h2 class="reveal">전체 목록 질문은 <em>가지치기 없이</em> 범위 전체를 읽습니다</h2>
+    <div class="body" style="gap:28px">
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 400 380" role="img" aria-label="완전성 질문: 같은 범위 안 노드를 모두 읽고 다른 범위는 읽지 않음">
+          <rect x="0" y="0" width="400" height="380" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="20" y="42" font-size="24" font-weight="700" fill="#292f3e">완전성</text>
+          <text x="20" y="72" font-size="18" fill="#56647a">"모든 예외를 알려 주세요"</text>
+          <rect x="20" y="96" width="270" height="210" rx="14" fill="#edf4ff" stroke="#2866c2" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="34" y="296" font-size="17" fill="#2866c2" font-weight="600">같은 범위</text>
+          <g stroke="#4C7FE0" stroke-width="3"><line x1="80" y1="140" x2="160" y2="180"/><line x1="160" y1="180" x2="240" y2="140"/><line x1="160" y1="180" x2="110" y2="240"/><line x1="160" y1="180" x2="230" y2="240"/></g>
+          <g fill="#4C7FE0"><circle cx="80" cy="140" r="16"/><circle cx="240" cy="140" r="16"/><circle cx="110" cy="240" r="16"/><circle cx="230" cy="240" r="16"/></g>
+          <circle cx="160" cy="180" r="22" fill="#2866c2"/>
+          <g fill="#ffffff" stroke="#b9c6d8" stroke-width="3"><circle cx="340" cy="150" r="16"/><circle cx="340" cy="250" r="16"/></g>
+          <text x="340" y="300" text-anchor="middle" font-size="16" fill="#8892a2">다른 범위</text>
+          <text x="20" y="352" font-size="18" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(범위 부분그래프)</text>
+        </svg>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 400 380" role="img" aria-label="비교 질문: A와 B를 각각 조회하고 공통 이웃을 확인">
+          <rect x="0" y="0" width="400" height="380" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="20" y="42" font-size="24" font-weight="700" fill="#292f3e">비교</text>
+          <text x="20" y="72" font-size="18" fill="#56647a">"A와 B는 무엇이 다른가요"</text>
+          <g stroke="#4C7FE0" stroke-width="3"><line x1="90" y1="190" x2="200" y2="250"/><line x1="90" y1="190" x2="70" y2="290"/><line x1="310" y1="190" x2="200" y2="250"/><line x1="310" y1="190" x2="330" y2="290"/></g>
+          <circle cx="90" cy="190" r="30" fill="#2866c2"/><text x="90" y="198" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">A</text>
+          <circle cx="310" cy="190" r="30" fill="#2866c2"/><text x="310" y="198" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">B</text>
+          <circle cx="70" cy="290" r="16" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <circle cx="330" cy="290" r="16" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="3"/>
+          <circle cx="200" cy="250" r="22" fill="#FFFBEA" stroke="#E0A000" stroke-width="4"/>
+          <text x="200" y="300" text-anchor="middle" font-size="17" fill="#b07800">공통 이웃</text>
+          <text x="20" y="352" font-size="18" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(이웃 합)</text>
+        </svg>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 400 380" role="img" aria-label="운영 현재값 질문: 그래프는 테이블 위치만 찾고 SQL 조회는 기존대로 실행">
+          <rect x="0" y="0" width="400" height="380" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="20" y="42" font-size="24" font-weight="700" fill="#292f3e">운영 현재값</text>
+          <text x="20" y="72" font-size="18" fill="#56647a">"지금 몇 건인가요"</text>
+          <circle cx="70" cy="190" r="28" fill="#2866c2"/>
+          <line x1="100" y1="190" x2="150" y2="190" stroke="#4C7FE0" stroke-width="3"/>
+          <rect x="150" y="160" width="100" height="60" rx="8" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="200" y="197" text-anchor="middle" font-size="17" fill="#26508F">테이블</text>
+          <line x1="252" y1="190" x2="290" y2="190" stroke="#2E6B2E" stroke-width="4"/>
+          <path d="M290,160 a50,14 0 0,0 100,0 v64 a50,14 0 0,1 -100,0 z" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <ellipse cx="340" cy="160" rx="50" ry="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="340" y="204" text-anchor="middle" font-size="17" font-weight="700" fill="#2E6B2E">SQL</text>
+          <text x="200" y="270" text-anchor="middle" font-size="17" fill="#56647a">위치만 그래프로 찾고</text>
+          <text x="200" y="296" text-anchor="middle" font-size="17" fill="#56647a">조회는 기존대로 실행</text>
+          <text x="20" y="352" font-size="18" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">시작점 찾기만 단축</text>
+        </svg>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 400 380" role="img" aria-label="후속 질문: 직전 답변이 방문한 노드에서 이어서 탐색">
+          <rect x="0" y="0" width="400" height="380" rx="16" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="20" y="42" font-size="24" font-weight="700" fill="#292f3e">후속 질문</text>
+          <text x="20" y="72" font-size="18" fill="#56647a">"그럼 예외는요"</text>
+          <rect x="20" y="110" width="190" height="190" rx="14" fill="#F7F7F7" stroke="#999" stroke-dasharray="6 6"/>
+          <text x="34" y="290" font-size="16" fill="#56647a">직전 답변이 방문</text>
+          <g stroke="#999" stroke-width="3"><line x1="70" y1="160" x2="150" y2="200"/><line x1="70" y1="160" x2="90" y2="240"/></g>
+          <g fill="#c4cad3"><circle cx="70" cy="160" r="16"/><circle cx="150" cy="200" r="16"/><circle cx="90" cy="240" r="16"/></g>
+          <g stroke="#2866c2" stroke-width="4"><line x1="166" y1="200" x2="270" y2="160"/><line x1="166" y1="204" x2="280" y2="250"/></g>
+          <circle cx="285" cy="155" r="20" fill="#2866c2"/><circle cx="295" cy="255" r="20" fill="#2866c2"/>
+          <text x="330" y="212" text-anchor="middle" font-size="16" fill="#2866c2" font-weight="600">새 탐색</text>
+          <text x="20" y="352" font-size="18" font-weight="600" fill="#2866c2" font-family="JetBrains Mono, monospace">O(증분)</text>
+        </svg>
+      </div>
+    </div>
+    <div class="card warn reveal"><p>유형 판별이 모호하면 더 넓게 읽는 유형을 선택합니다. <mark>판별 결과는 탐색 순서만 정하며 코드 조사, 운영 조회 같은 근거 요구를 낮추지 않습니다.</mark></p></div>
+  </div>
+</section>
+
+<!-- ===========================================
+     10 정확도 불변식
+     =========================================== -->
+<section class="slide" data-title="정확도 규칙">
+  <div class="frame">
+    <div class="kicker reveal">06 / 정확도 규칙</div>
+    <h2 class="reveal">그래프가 틀려도 답이 틀리지 않도록 <em>다섯 가지 규칙</em>을 적용합니다</h2>
+    <div class="body">
+      <div class="fig reveal" style="flex:1.1">
+        <svg viewBox="0 0 1000 700" class="draw" role="img" aria-label="그래프 후보에서 본문 해시 확인, 필수 간선 폐포 읽기, 근거 충분 여부 확인을 거쳐 답변하고 실패하면 기존 탐색으로 넘어가는 흐름">
+          <defs><marker id="s10-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#56647a"/></marker></defs>
+          <g font-size="23" text-anchor="middle">
+            <rect x="40" y="20" width="480" height="84" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+            <text x="280" y="58" font-weight="700" fill="#26508F">그래프 후보</text>
+            <text x="280" y="88" font-size="19" fill="#56647a">순서 정하기와 추가만 (규칙 1)</text>
+            <rect x="40" y="150" width="480" height="84" rx="42" fill="#FFFBEA" stroke="#E0A000" stroke-width="2"/>
+            <text x="280" y="200" font-weight="700" fill="#292f3e">본문 해시가 색인과 같은가? (규칙 4)</text>
+            <rect x="40" y="290" width="480" height="84" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+            <text x="280" y="340" font-weight="700" fill="#26508F">필수 간선 폐포 읽기 (규칙 2)</text>
+            <rect x="40" y="420" width="480" height="84" rx="42" fill="#FFFBEA" stroke="#E0A000" stroke-width="2"/>
+            <text x="280" y="470" font-weight="700" fill="#292f3e">근거가 충분한가?</text>
+            <rect x="40" y="580" width="480" height="96" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+            <text x="280" y="620" font-weight="700" fill="#2E6B2E">claim 본문과 원본 위치를 읽고 답변</text>
+            <text x="280" y="654" font-size="19" fill="#56647a">그래프 노드와 간선은 근거가 아님 (규칙 5)</text>
+            <rect x="620" y="150" width="350" height="354" rx="14" fill="#FFF3E0" stroke="#E8C98F" stroke-width="2"/>
+            <text x="795" y="290" font-weight="700" fill="#292f3e">기존 탐색 (규칙 3)</text>
+            <text x="795" y="330" font-size="20" fill="#56647a">목차, 파일 검색,</text>
+            <text x="795" y="360" font-size="20" fill="#56647a">전체 노트 읽기</text>
+          </g>
+          <g stroke="#56647a" stroke-width="3" fill="none" marker-end="url(#s10-ar)">
+            <line x1="280" y1="106" x2="280" y2="146"/>
+            <line x1="280" y1="236" x2="280" y2="286"/>
+            <line x1="280" y1="376" x2="280" y2="416"/>
+            <line x1="280" y1="506" x2="280" y2="576"/>
+            <path class="flow" d="M522,192 L616,192"/>
+            <path class="flow" d="M522,462 L616,462"/>
+            <path class="flow" d="M795,506 L795,628 L524,628"/>
+          </g>
+          <g font-size="22" font-weight="700">
+            <text x="296" y="270" fill="#2E6B2E">Y</text><text x="296" y="550" fill="#2E6B2E">Y</text>
+            <text x="560" y="180" fill="#b07800">N</text><text x="560" y="450" fill="#b07800">N</text>
+          </g>
+        </svg>
+      </div>
+      <div class="col reveal" style="flex:0.9">
+        <ol class="num">
+          <li><mark>그래프는 후보의 순서를 정하거나 후보를 추가할 수만 있습니다.</mark> 후보 제외는 기존 조직, 서비스 범위 규칙만 합니다.</li>
+          <li>답변에 쓴 claim의 필수 간선 폐포는 항상 읽습니다.</li>
+          <li>근거가 부족하면 기존 탐색으로 넘어갑니다. 처음 함께 요청한 용어 검색이 그래프로 도달하지 않은 claim을 찾으면 부족함으로 판정합니다.</li>
+          <li>파생 색인은 노트 본문(<code>Links:</code> 포함)의 SHA-256에 묶습니다. 본문이 바뀐 노드는 쓰지 않습니다.</li>
+          <li>답변 근거는 claim 본문과 원본 위치를 실제로 읽어 확인합니다.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     11 적용 위치
+     =========================================== -->
+<section class="slide" data-title="적용 위치">
+  <div class="frame">
+    <div class="kicker reveal">07 / 적용 위치</div>
+    <h2 class="reveal">지식 스킬과 봇 모두 <em>추가 설치 없이</em> 적용합니다</h2>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 560" role="img" aria-label="지식 스킬과 Slack 봇 각각의 세 단계 적용 방식">
+        <defs><marker id="s11-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#56647a"/></marker></defs>
+        <!-- 레인 1 -->
+        <rect x="10" y="20" width="1692" height="240" rx="18" fill="#fafbfd" stroke="#d5dce6"/>
+        <rect x="30" y="40" width="270" height="200" rx="14" fill="#2866c2"/>
+        <text x="165" y="128" text-anchor="middle" font-size="28" font-weight="700" fill="#fff">지식 스킬</text>
+        <text x="165" y="166" text-anchor="middle" font-size="20" fill="#dce8fb" font-family="JetBrains Mono, monospace">ask, connect, fetch</text>
+        <g font-size="22" text-anchor="middle" fill="#292f3e">
+          <rect x="350" y="60" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="560" y="124">저장, 갱신, 다시 가져오는 노트에</text><text x="560" y="158"><tspan font-family="JetBrains Mono, monospace">Links:</tspan>와 정규 링크 추가</text>
+          <rect x="820" y="60" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1030" y="124">호스트 AI가 파일 검색과</text><text x="1030" y="158">읽기로 깊이별 탐색</text>
+          <rect x="1290" y="60" width="392" height="160" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1486" y="124" fill="#2E6B2E" font-weight="700">추가 설치 없음</text><text x="1486" y="158" fill="#2E6B2E">기존 노트는 그 시점에 이전</text>
+        </g>
+        <!-- 레인 2 -->
+        <rect x="10" y="300" width="1692" height="240" rx="18" fill="#fafbfd" stroke="#d5dce6"/>
+        <rect x="30" y="320" width="270" height="200" rx="14" fill="#292f3e"/>
+        <text x="165" y="408" text-anchor="middle" font-size="28" font-weight="700" fill="#fff">Slack 봇</text>
+        <text x="165" y="446" text-anchor="middle" font-size="20" fill="#c9d0da">기존 런타임</text>
+        <g font-size="22" text-anchor="middle" fill="#292f3e">
+          <rect x="350" y="340" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="560" y="404"><tspan font-family="JetBrains Mono, monospace">claim_index.py</tspan> 확장</text><text x="560" y="438">노드, 간선, 본문 해시 색인</text>
+          <rect x="820" y="340" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1030" y="404">유형 판별과 순회를</text><text x="1030" y="438">결정론적 Python으로 수행</text>
+          <rect x="1290" y="340" width="392" height="160" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1486" y="404" fill="#2E6B2E" font-weight="700">후보 포인터만 전달</text><text x="1486" y="438" fill="#2E6B2E">receipt 검증은 그대로</text>
+        </g>
+        <g stroke="#56647a" stroke-width="3" marker-end="url(#s11-ar)">
+          <line x1="772" y1="140" x2="816" y2="140"/><line x1="1242" y1="140" x2="1286" y2="140"/>
+          <line x1="772" y1="420" x2="816" y2="420"/><line x1="1242" y1="420" x2="1286" y2="420"/>
+        </g>
+      </svg>
+    </div>
+    <div class="card soft reveal"><p>이전되지 않은 노트는 기존 탐색으로 처리하므로 정확도는 같습니다. <code>skills/</code>와 배포 사본 <code>plugins/dougle/skills/</code>의 참조 문서는 함께 수정합니다. 봇의 후보 전달 방식은 기존 Graphify <code>graph_query</code>와 같습니다.</p></div>
+  </div>
+</section>
+
+<!-- ===========================================
+     11-2 제거 후 다시 가져오기
+     =========================================== -->
+<section class="slide" data-title="제거 후 다시 가져오기">
+  <div class="frame">
+    <div class="kicker reveal">07 / 제거 후 다시 가져오기</div>
+    <h2 class="reveal">지식을 제거하고 다시 가져오면 <em>확인한 링크만</em> 복원합니다</h2>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 560" role="img" aria-label="팀 패키지를 제거하고 다시 가져올 때 지금 설계와 보완한 설계의 비교">
+        <defs><marker id="s11r-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#56647a"/></marker></defs>
+        <!-- 레인 1: 지금 설계 -->
+        <rect x="10" y="20" width="1692" height="240" rx="18" fill="#fafbfd" stroke="#d5dce6"/>
+        <rect x="30" y="40" width="270" height="200" rx="14" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+        <text x="165" y="128" text-anchor="middle" font-size="28" font-weight="700" fill="#9E3A57">지금 설계</text>
+        <text x="165" y="166" text-anchor="middle" font-size="20" fill="#9E3A57">복원 규칙 없음</text>
+        <g font-size="22" text-anchor="middle" fill="#292f3e">
+          <rect x="350" y="60" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="560" y="112" font-weight="700">① 제거</text><text x="560" y="148"><tspan font-family="JetBrains Mono, monospace">C020</tspan>의 링크가</text><text x="560" y="184">삭제 문구로 바뀜</text>
+          <rect x="820" y="60" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1030" y="112" font-weight="700">② 다시 fetch</text><text x="1030" y="148">노트는 돌아오지만</text><text x="1030" y="184">로컬 ID는 새로 정함</text>
+          <rect x="1290" y="60" width="392" height="160" rx="14" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+          <text x="1486" y="124" fill="#9E3A57" font-weight="700"><tspan font-family="JetBrains Mono, monospace">C020 → C013</tspan> 간선 없음</text><text x="1486" y="164" fill="#9E3A57">기존 탐색으로만 찾음</text>
+        </g>
+        <!-- 레인 2: 보완 설계 -->
+        <rect x="10" y="300" width="1692" height="240" rx="18" fill="#fafbfd" stroke="#d5dce6"/>
+        <rect x="30" y="320" width="270" height="200" rx="14" fill="#2866c2"/>
+        <text x="165" y="408" text-anchor="middle" font-size="28" font-weight="700" fill="#fff">보완 설계</text>
+        <text x="165" y="446" text-anchor="middle" font-size="20" fill="#dce8fb">기록 후 확인 복원</text>
+        <g font-size="22" text-anchor="middle" fill="#292f3e">
+          <rect x="350" y="340" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="560" y="392" font-weight="700">① 제거</text><text x="560" y="428">간선 종류, 원래 ID,</text><text x="560" y="464">claim 문장을 함께 기록</text>
+          <rect x="820" y="340" width="420" height="160" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1030" y="392" font-weight="700">② 다시 fetch</text><text x="1030" y="428">기록과 새 claim 대조,</text><text x="1030" y="464">본문을 읽어 확인</text>
+          <rect x="1290" y="330" width="392" height="80" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1486" y="378" fill="#2E6B2E" font-weight="700">Y: 정규 링크 복원</text>
+          <rect x="1290" y="430" width="392" height="80" rx="14" fill="#FFFBEA" stroke="#E0A000" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="1486" y="478" fill="#9a6a00" font-weight="700">N: 문구 유지, 기존 탐색</text>
+        </g>
+        <g stroke="#56647a" stroke-width="3" marker-end="url(#s11r-ar)">
+          <line x1="772" y1="140" x2="816" y2="140"/><line x1="1242" y1="140" x2="1286" y2="140"/>
+          <line x1="772" y1="420" x2="816" y2="420"/><line x1="1242" y1="400" x2="1286" y2="374"/><line x1="1242" y1="440" x2="1286" y2="466"/>
+        </g>
+      </svg>
+    </div>
+    <div class="card soft reveal"><p>복원 전까지는 규칙 3(기존 탐색)으로 답하므로 정확도는 기존과 같고, 그래프로 빨라진 효과만 잠시 사라집니다. 백업의 링크는 새 ID 매핑에서 다른 claim을 가리킬 수 있어 그대로 복원하지 않습니다.</p></div>
+  </div>
+</section>
+
+<!-- ===========================================
+     12 0단계 프로토타입
+     =========================================== -->
+<section class="slide" data-title="0단계 프로토타입">
+  <div class="frame">
+    <div class="kicker reveal">08 / 0단계 설계 논리 프로토타입</div>
+    <h2 class="reveal">모델 호출 전에 <em>프로토타입으로 정확도 규칙</em>부터 확인합니다</h2>
+    <div class="body">
+      <div class="fig reveal" style="flex:1.15">
+        <svg viewBox="0 0 1000 640" role="img" aria-label="링크 누락 시나리오를 재현하는 프로토타입 화면 예시: 시나리오 탭, 단계 버튼, 그래프, 현재 상태 패널">
+          <defs><marker id="s12p-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#E0A000"/></marker></defs>
+          <rect x="1" y="1" width="998" height="638" rx="16" fill="#ffffff" stroke="#b9c6d8" stroke-width="2"/>
+          <path d="M1,48 L999,48" stroke="#d5dce6"/>
+          <g fill="#d5dce6"><circle cx="28" cy="25" r="7"/><circle cx="50" cy="25" r="7"/><circle cx="72" cy="25" r="7"/></g>
+          <text x="104" y="32" font-size="20" fill="#56647a" font-family="JetBrains Mono, monospace">prototype-link-miss.html</text>
+          <text x="30" y="96" font-size="23" font-weight="700" fill="#292f3e">질문: 링크가 빠져도 예외를 놓치지 않는가?</text>
+          <!-- 시나리오 탭 -->
+          <g font-size="20" text-anchor="middle">
+            <rect x="30" y="118" width="130" height="46" rx="8" fill="#F7F7F7" stroke="#d5dce6"/><text x="95" y="148" fill="#56647a">정상</text>
+            <rect x="170" y="118" width="160" height="46" rx="8" fill="#2866c2"/><text x="250" y="148" fill="#fff" font-weight="700">링크 누락</text>
+            <rect x="340" y="118" width="180" height="46" rx="8" fill="#F7F7F7" stroke="#d5dce6"/><text x="430" y="148" fill="#56647a">해시 불일치</text>
+            <rect x="530" y="118" width="210" height="46" rx="8" fill="#F7F7F7" stroke="#d5dce6"/><text x="635" y="148" fill="#56647a">제목 아래 예외</text>
+            <rect x="750" y="118" width="220" height="46" rx="8" fill="#F7F7F7" stroke="#d5dce6"/><text x="860" y="148" fill="#56647a">다시 가져오기</text>
+          </g>
+          <!-- 단계 버튼 -->
+          <text x="30" y="214" font-size="20" fill="#56647a">시나리오 단계</text>
+          <g font-size="20">
+            <rect x="30" y="230" width="290" height="56" rx="10" fill="#edf4ff" stroke="#4C7FE0"/><text x="50" y="266" fill="#26508F">1  필수 간선 하나 삭제</text>
+            <rect x="30" y="298" width="290" height="56" rx="10" fill="#2866c2"/><text x="50" y="334" fill="#fff" font-weight="700">2  예외 질문 실행</text>
+            <rect x="30" y="366" width="290" height="56" rx="10" fill="#edf4ff" stroke="#4C7FE0"/><text x="50" y="402" fill="#26508F">3  결과 확인</text>
+          </g>
+          <text x="30" y="470" font-size="20" fill="#56647a">자유 조작</text>
+          <g font-size="20" text-anchor="middle" fill="#292f3e">
+            <rect x="30" y="486" width="140" height="50" rx="10" fill="#F7F7F7" stroke="#999"/><text x="100" y="518">간선 삭제</text>
+            <rect x="180" y="486" width="140" height="50" rx="10" fill="#F7F7F7" stroke="#999"/><text x="250" y="518">본문 변경</text>
+            <rect x="30" y="546" width="290" height="50" rx="10" fill="#F7F7F7" stroke="#999"/><text x="175" y="578">질문 실행</text>
+          </g>
+          <!-- 그래프 -->
+          <rect x="390" y="230" width="190" height="70" rx="12" fill="#2866c2"/>
+          <text x="485" y="274" text-anchor="middle" font-size="22" font-weight="700" fill="#fff" font-family="JetBrains Mono, monospace">C012</text>
+          <rect x="360" y="470" width="110" height="64" rx="10" fill="#FCE4EC" stroke="#D06A86" stroke-width="3"/>
+          <text x="415" y="510" text-anchor="middle" font-size="22" font-weight="700" fill="#9E3A57" font-family="JetBrains Mono, monospace">C013</text>
+          <rect x="500" y="470" width="110" height="64" rx="10" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="3"/>
+          <text x="555" y="510" text-anchor="middle" font-size="22" font-weight="700" fill="#2E6B2E" font-family="JetBrains Mono, monospace">S004</text>
+          <line x1="440" y1="302" x2="415" y2="466" stroke="#D06A86" stroke-width="3" stroke-dasharray="6 8"/>
+          <g stroke="#9E3A57" stroke-width="4"><line x1="416" y1="372" x2="440" y2="396"/><line x1="440" y1="372" x2="416" y2="396"/></g>
+          <line x1="530" y1="302" x2="552" y2="466" stroke="#292f3e" stroke-width="3"/>
+          <path d="M392,290 C330,340 330,430 380,466" fill="none" stroke="#E0A000" stroke-width="4" marker-end="url(#s12p-o)"/>
+          <text x="350" y="616" font-size="20" font-weight="700" fill="#b07800">기존 탐색으로 C013을 찾음</text>
+          <!-- 상태 패널 -->
+          <rect x="650" y="190" width="320" height="420" rx="14" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="674" y="230" font-size="22" font-weight="700" fill="#292f3e">현재 상태</text>
+          <text x="674" y="280" font-size="19" fill="#56647a">방문 노드</text>
+          <text x="674" y="312" font-size="20" font-weight="700" fill="#292f3e" font-family="JetBrains Mono, monospace">C012, S004, C013</text>
+          <text x="674" y="372" font-size="19" fill="#56647a">기존 탐색 전환</text>
+          <rect x="840" y="354" width="110" height="28" rx="14" fill="#FFFBEA" stroke="#E0A000"/>
+          <text x="895" y="374" text-anchor="middle" font-size="16" fill="#b07800">방금 바뀜</text>
+          <text x="674" y="404" font-size="20" font-weight="700" fill="#b07800">전환함</text>
+          <text x="674" y="464" font-size="19" fill="#56647a">놓친 필수 claim</text>
+          <text x="674" y="496" font-size="20" font-weight="700" fill="#2E6B2E">없음</text>
+          <text x="674" y="580" font-size="18" fill="#56647a">단계마다 전체 상태를 다시 표시</text>
+        </svg>
+        <p class="cap">화면 예시입니다. 합성 그래프만 사용합니다.</p>
+      </div>
+      <div class="col reveal" style="flex:0.85">
+        <ol class="num">
+          <li>링크가 빠져도 예외를 놓치지 않는가?</li>
+          <li>유형 판별이 모호할 때 더 넓게 읽는 유형을 일관되게 선택하는가?</li>
+          <li>깊이 단위로 읽으면 그래프 모양에 따라 왕복이 얼마나 줄어드는가?</li>
+        </ol>
+        <p class="note">프로토타입 하나는 질문 하나에만 답합니다 (Matt Pocock <code>/prototype</code> 논리 분기 방식).</p>
+        <div class="card warn">
+          <ul class="plain">
+            <li>봇은 Python이라 JS 로직을 그대로 옮기지 않고, 시나리오를 ① 테스트 입력으로 옮깁니다.</li>
+            <li>호스트 AI가 실제로 링크를 따라가는지, 토큰과 정확도는 ③에서만 확인합니다.</li>
+            <li>원격 <code>prototype/&lt;name&gt;</code> 브랜치 푸시는 사용자 확인 후에만 합니다.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     13 검증 4단계
+     =========================================== -->
+<section class="slide" data-title="정확도 검증">
+  <div class="frame">
+    <div class="kicker reveal">08 / 정확도 검증</div>
+    <h2 class="reveal">"동일"은 문구가 아니라 <em>핵심 사실, 조건, 예외, 근거</em>가 같다는 뜻입니다</h2>
+    <p class="lead reveal">⓪ 프로토타입을 마친 뒤 비용이 낮은 단계부터 진행하고, 앞 단계를 통과해야 다음 단계로 넘어갑니다.</p>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 600" role="img" aria-label="근거 재현율, 그림자 모드, 쌍 비교 평가, 회사 수용 네 단계가 계단처럼 비용이 커지는 그림">
+        <defs><marker id="s12-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2866c2"/></marker></defs>
+        <line x1="40" y1="40" x2="1660" y2="40" stroke="#2866c2" stroke-width="3" marker-end="url(#s12-ar)"/>
+        <text x="40" y="28" font-size="20" font-weight="600" fill="#2866c2">비용이 낮은 순서</text>
+        <!-- 계단 -->
+        <rect x="20" y="330" width="400" height="260" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+        <rect x="440" y="260" width="400" height="330" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+        <rect x="860" y="170" width="400" height="420" rx="14" fill="#FFF3E0" stroke="#E8C98F" stroke-width="2"/>
+        <rect x="1280" y="80" width="412" height="510" rx="14" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+        <g font-size="21" fill="#292f3e">
+          <text x="44" y="376" font-size="27" font-weight="700">① 근거 재현율</text>
+          <text x="44" y="418">합성 지식에서 필수 claim</text>
+          <text x="44" y="448">집합을 고정해 pytest로 검사</text>
+          <text x="44" y="498" font-weight="700" fill="#2E6B2E">필수 claim 재현율 100%</text>
+          <text x="44" y="560" fill="#56647a">모델 호출 없음</text>
+
+          <text x="464" y="306" font-size="27" font-weight="700">② 그림자 모드</text>
+          <text x="464" y="348">봇은 기존 탐색으로 답변하고</text>
+          <text x="464" y="378">그래프 후보는 기록만 함</text>
+          <text x="464" y="428" font-weight="700" fill="#2E6B2E">인용 claim이 후보에</text>
+          <text x="464" y="458" font-weight="700" fill="#2E6B2E">모두 포함, 누락 0건</text>
+          <text x="464" y="560" fill="#56647a">추가 호출 없음</text>
+
+          <text x="884" y="216" font-size="27" font-weight="700">③ 쌍 비교 평가</text>
+          <text x="884" y="258"><tspan font-family="JetBrains Mono, monospace" font-size="19">evaluate_pairs.py</tspan>로</text>
+          <text x="884" y="288">같은 스냅숏, 모델, effort에서</text>
+          <text x="884" y="318">기준과 후보를 각 3회 실행</text>
+          <text x="884" y="368" font-weight="700" fill="#9a6a00">필수 사실 누락 0</text>
+          <text x="884" y="398" font-weight="700" fill="#9a6a00">반복 간 사실 불일치 없음</text>
+          <text x="884" y="428" font-weight="700" fill="#9a6a00">실패 증가 없음</text>
+          <text x="884" y="560" fill="#56647a">모델 호출, 비용 별도 기록</text>
+
+          <text x="1304" y="126" font-size="27" font-weight="700">④ 회사 수용</text>
+          <text x="1304" y="168">기존 평가 기록의 실제 문의를</text>
+          <text x="1304" y="198">원래 문구 그대로 재사용</text>
+          <text x="1304" y="248" font-weight="700" fill="#9E3A57">③과 같은 기준</text>
+          <text x="1304" y="560" fill="#56647a">회사 PC에서 실행</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     13-2 판정 기준
+     =========================================== -->
+<section class="slide" data-title="판정 기준">
+  <div class="frame">
+    <div class="kicker reveal">08 / 최종 판정 기준</div>
+    <h2 class="reveal">정확도는 <em>기존 방식만큼 안정적인지</em>로 판정합니다</h2>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 520" role="img" aria-label="쌍 비교 결과에서 지표 ①②를 확인하고, 통과하면 효율 개선률에 따라 적용 권장, 조건부 적용, 보류로 나누는 판정 흐름">
+        <defs><marker id="s14j-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#56647a"/></marker></defs>
+        <g font-size="22" text-anchor="middle" fill="#292f3e">
+          <rect x="10" y="200" width="320" height="120" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="170" y="250" font-weight="700">③ 쌍 비교 결과</text><text x="170" y="286">100건 × 각 2회</text>
+          <rect x="400" y="140" width="460" height="240" rx="14" fill="#fafbfd" stroke="#2866c2" stroke-width="3"/>
+          <text x="630" y="190" font-weight="700" font-size="24">①② 모두 통과?</text>
+          <text x="630" y="240">① 동등률 ≥ 기존 자기 반복</text>
+          <text x="630" y="280">② 실패율 증가 0%p 이하</text>
+                    <rect x="930" y="200" width="320" height="120" rx="14" fill="#EEF3FB" stroke="#4C7FE0" stroke-width="2"/>
+          <text x="1090" y="250" font-weight="700">③ 효율 개선률</text><text x="1090" y="286">토큰, 왕복 중앙값</text>
+          <rect x="1320" y="40" width="380" height="110" rx="14" fill="#E9F2E9" stroke="#8FBF8F" stroke-width="2"/>
+          <text x="1510" y="88" font-weight="700" fill="#2E6B2E">적용 권장</text><text x="1510" y="124" fill="#2E6B2E">10% 이상</text>
+          <rect x="1320" y="205" width="380" height="110" rx="14" fill="#FFFBEA" stroke="#E0A000" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="1510" y="253" font-weight="700" fill="#9a6a00">조건부 적용</text><text x="1510" y="289" fill="#9a6a00">0~10%</text>
+          <rect x="1320" y="370" width="380" height="110" rx="14" fill="#FCE4EC" stroke="#D06A86" stroke-width="2"/>
+          <text x="1510" y="418" font-weight="700" fill="#9E3A57">보류</text><text x="1510" y="454" fill="#9E3A57">음수, 또는 ①② 미달</text>
+        </g>
+        <g stroke="#56647a" stroke-width="3" fill="none" marker-end="url(#s14j-ar)">
+          <line x1="332" y1="260" x2="396" y2="260"/>
+          <line x1="862" y1="260" x2="926" y2="260"/>
+          <line x1="1252" y1="240" x2="1316" y2="100"/>
+          <line x1="1252" y1="260" x2="1316" y2="260"/>
+          <line x1="1252" y1="280" x2="1316" y2="420"/>
+          <path d="M630,382 L630,500 L1290,500 L1290,440 L1316,440"/>
+        </g>
+        <g font-size="22" font-weight="700">
+          <text x="884" y="246" fill="#2E6B2E">Y</text>
+          <text x="644" y="460" fill="#9E3A57">N</text>
+        </g>
+      </svg>
+    </div>
+    <div class="card soft reveal"><p>기존 방식도 두 번 실행해 비교하면 동등률이 94.5%이므로, ①은 "기존 방식의 자기 반복 동등률 이상"을 기준으로 합니다. 그림자 모드는 진행하지 않고 쌍 비교 평가로 판정하며, 회사 수용은 출시 후 확인 항목으로 옮겼습니다.</p></div>
+  </div>
+</section>
+
+<!-- ===========================================
+     14 반례와 표본 크기
+     =========================================== -->
+<section class="slide" data-title="반례와 표본 크기">
+  <div class="frame">
+    <div class="kicker reveal">08 / 반례와 표본 크기</div>
+    <h2 class="reveal">가장 위험한 실패는 <em>작성자가 빠뜨린 링크</em>입니다</h2>
+    <div class="body">
+      <div class="col reveal" style="flex:1">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:18px">
+          <div class="card risk" style="grid-column:1 / span 2"><h3>필수 간선을 빠뜨린 노트</h3><p>규칙 3(기존 탐색으로 넘어감)으로 찾아야 합니다.</p></div>
+          <div class="card"><p>바뀌지 않은 제목 아래 새로 추가된 예외</p></div>
+          <div class="card"><p>색인 생성 뒤 바뀐 노트</p></div>
+          <div class="card"><p>무관한 서비스 노트 10배: 답변과 방문 노드 수가 거의 같아야 함</p></div>
+          <div class="card"><p>이름이 같은 다른 조직, 서비스의 개념</p></div>
+          <div class="card"><p>legacy 컬렉션 사이의 같은 <code>S001</code></p></div>
+          <div class="card"><p>다시 가져온 패키지: 복원한 링크가 다른 claim을 가리키지 않아야 함</p></div>
+        </div>
+      </div>
+      <div class="fig reveal" style="flex:1">
+        <svg viewBox="0 0 800 600" role="img" aria-label="오류 0건일 때 사례 수에 따른 95% 신뢰 상한 곡선. 30개면 약 10%, 300개면 약 1%">
+          <text x="20" y="30" font-size="22" font-weight="700" fill="#292f3e">오류 0건일 때 95% 신뢰 상한 (약 3/n)</text>
+          <!-- 영역 -->
+          <rect x="90" y="60" width="70" height="420" fill="#FFF3E0"/>
+          <rect x="160" y="60" width="600" height="420" fill="#edf4ff"/>
+          <text x="125" y="84" text-anchor="middle" font-size="17" fill="#9a6a00">③</text>
+          <text x="460" y="96" text-anchor="middle" font-size="19" fill="#2866c2" font-weight="600">①, ②로 채우는 큰 표본 (모델 호출 없음)</text>
+          <!-- 축 -->
+          <g stroke="#56647a" stroke-width="2"><line x1="90" y1="480" x2="770" y2="480"/><line x1="90" y1="60" x2="90" y2="480"/></g>
+          <g font-size="18" fill="#56647a" text-anchor="end">
+            <text x="80" y="486">0%</text><text x="80" y="386">3%</text><text x="80" y="286">6%</text><text x="80" y="186">9%</text><text x="80" y="86">12%</text>
+          </g>
+          <g stroke="#e3e8ef"><line x1="90" y1="380" x2="770" y2="380"/><line x1="90" y1="280" x2="770" y2="280"/><line x1="90" y1="180" x2="770" y2="180"/></g>
+          <g font-size="18" fill="#56647a" text-anchor="middle">
+            <text x="90" y="508">0</text><text x="303" y="508">100</text><text x="515" y="508">200</text><text x="728" y="508">300</text>
+          </g>
+          <text x="430" y="548" text-anchor="middle" font-size="19" fill="#56647a">사례 수 n</text>
+          <!-- 곡선: y = 480 - (300/n)*33.33, x = 90 + n*2.125 -->
+          <path d="M143,80 L154,147 L175,230 L196,280 L249,347 L303,380 L409,413 L515,430 L621,440 L728,447 L770,449" fill="none" stroke="#2866c2" stroke-width="4"/>
+          <circle cx="154" cy="147" r="9" fill="#E0A000"/>
+          <text x="172" y="150" font-size="20" font-weight="700" fill="#292f3e">30개: 10% 미만까지</text>
+          <circle cx="728" cy="447" r="9" fill="#2E6B2E"/>
+          <text x="720" y="424" text-anchor="end" font-size="20" font-weight="700" fill="#2E6B2E">300개: 1% 미만</text>
+        </svg>
+        <p class="cap">모델 호출이 드는 ③은 질문 유형별 대표 사례에 집중합니다.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===========================================
+     15 진행 순서
+     =========================================== -->
+<section class="slide" data-title="진행 순서">
+  <div class="frame">
+    <div class="kicker reveal">09 / 진행 순서</div>
+    <h2 class="reveal">답변 경로를 바꾸기 전에 <em>그림자 모드로 누락 0건</em>을 먼저 확인합니다</h2>
+    <div class="fig reveal">
+      <svg viewBox="0 0 1712 520" role="img" aria-label="설계 프로토타입, 형식 정의, 봇 색인과 라우터, 그림자 모드, 쌍 비교 후 사용의 다섯 단계 진행 순서">
+        <line x1="170" y1="80" x2="1530" y2="80" stroke="#d5dce6" stroke-width="6"/>
+        <line x1="170" y1="80" x2="1190" y2="80" stroke="#2866c2" stroke-width="6"/>
+        <g font-size="26" font-weight="700" text-anchor="middle" fill="#fff">
+          <circle cx="170" cy="80" r="36" fill="#2866c2"/><text x="170" y="90">0</text>
+          <circle cx="510" cy="80" r="36" fill="#2866c2"/><text x="510" y="90">1</text>
+          <circle cx="850" cy="80" r="36" fill="#2866c2"/><text x="850" y="90">2</text>
+          <circle cx="1190" cy="80" r="36" fill="#2866c2"/><text x="1190" y="90">3</text>
+          <circle cx="1530" cy="80" r="36" fill="#E0A000"/><text x="1530" y="90">4</text>
+        </g>
+        <g font-size="22" fill="#292f3e">
+          <rect x="10" y="150" width="320" height="350" rx="14" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="32" y="198" font-size="26" font-weight="700">설계 프로토타입</text>
+          <text x="32" y="244">합성 그래프로</text>
+          <text x="32" y="274">정확도 규칙 5개를</text>
+          <text x="32" y="304">시나리오별 확인</text>
+          <text x="32" y="430" font-weight="700" fill="#2E6B2E">시나리오 누락 0</text>
+          <text x="32" y="460" font-weight="700" fill="#2E6B2E">① 입력으로 이관</text>
+
+          <rect x="350" y="150" width="320" height="350" rx="14" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="372" y="198" font-size="26" font-weight="700">형식 정의</text>
+          <text x="372" y="244">간선 종류, 정규 링크,</text>
+          <text x="372" y="274"><tspan font-family="JetBrains Mono, monospace" font-size="20">.obsidian/</tspan> 제외,</text>
+          <text x="372" y="304">제거 후 복원 규칙을</text>
+          <text x="372" y="334">records, retrieval,</text>
+          <text x="372" y="364">sharing, merge 문서와</text>
+          <text x="372" y="394">remove 스킬에 정의</text>
+          <text x="372" y="460" font-weight="700" fill="#2E6B2E">스킬, 공유 검사 통과</text>
+
+          <rect x="690" y="150" width="320" height="350" rx="14" fill="#fafbfd" stroke="#d5dce6"/>
+          <text x="712" y="198" font-size="26" font-weight="700">봇 색인과 라우터</text>
+          <text x="712" y="244">그래프 색인,</text>
+          <text x="712" y="274">유형 라우터,</text>
+          <text x="712" y="304">① 재현율 테스트</text>
+          <text x="712" y="430" font-weight="700" fill="#2E6B2E">pytest, Ruff,</text>
+          <text x="712" y="460" font-weight="700" fill="#2E6B2E">wheel 일치</text>
+
+          <rect x="1030" y="150" width="320" height="350" rx="14" fill="#edf4ff" stroke="#2866c2" stroke-width="2"/>
+          <text x="1052" y="198" font-size="26" font-weight="700">② 그림자 모드</text>
+          <text x="1052" y="244">실제 문의에서</text>
+          <text x="1052" y="274">그래프 후보를</text>
+          <text x="1052" y="304">기록만 함</text>
+          <text x="1052" y="460" font-weight="700" fill="#2E6B2E">누락 0건</text>
+
+          <rect x="1370" y="150" width="320" height="350" rx="14" fill="#FFFBEA" stroke="#E0A000" stroke-width="2" stroke-dasharray="8 6"/>
+          <text x="1392" y="198" font-size="26" font-weight="700">그래프 탐색 사용</text>
+          <text x="1392" y="244">③ 쌍 비교</text>
+          <text x="1392" y="274">평가 통과 후</text>
+          <text x="1392" y="430" font-weight="700" fill="#2E6B2E">누락 0, 토큰과</text>
+          <text x="1392" y="460" font-weight="700" fill="#2E6B2E">왕복 감소 확인</text>
+        </g>
+      </svg>
+    </div>
+    <div class="card reveal"><p>단계마다 결과를 네 가지로 나눠 기록합니다. 합성 평가 결과를 회사 실제 문의의 속도나 정확도로 표시하지 않습니다.</p><ul class="plain" style="display:grid; grid-template-columns:repeat(4, auto); justify-content:start; column-gap:48px"><li>정적 검사</li><li>가짜 서비스 검사</li><li>모델 행동 평가</li><li>회사 수용 검증</li></ul></div>
+  </div>
+</section>
+
+</main>
+</div>
+
+<script>
+/* ===========================================
+   SLIDE PRESENTATION CONTROLLER
+   키보드(방향키, Space, PageUp/Down, Home/End), 휠, 스와이프, 주소 #번호
+   =========================================== */
+class SlidePresentation {
+    constructor() {
+        this.slides = [...document.querySelectorAll('.slide')];
+        this.stage = document.getElementById('deckStage');
+        this.current = 0;
+        this.addFooters();
+        this.setupStageScale();
+        this.setupKeyboardNav();
+        this.setupWheelNav();
+        this.setupTouchNav();
+        window.addEventListener('hashchange', () => this.fromHash());
+        this.fromHash();
+    }
+
+    /* 모든 장에 같은 바닥글(문서 이름, 쪽 번호)을 넣습니다. 첫 장은 제외합니다. */
+    addFooters() {
+        const total = this.slides.length;
+        this.slides.forEach((slide, i) => {
+            if (i === 0) return;
+            const foot = document.createElement('div');
+            foot.className = 'foot';
+            foot.innerHTML = `<span>지식 그래프 탐색 설계안</span><span class="page">${String(i + 1).padStart(2, '0')} / ${total}</span>`;
+            slide.appendChild(foot);
+        });
+    }
+
+    setupStageScale() {
+        const scale = () => {
+            const f = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+            const x = (window.innerWidth - 1920 * f) / 2;
+            const y = (window.innerHeight - 1080 * f) / 2;
+            this.stage.style.transform = `translate(${x}px, ${y}px) scale(${f})`;
+        };
+        scale();
+        window.addEventListener('resize', scale);
+    }
+
+    setupKeyboardNav() {
+        document.addEventListener('keydown', (e) => {
+            const next = ['ArrowRight', 'ArrowDown', 'PageDown', ' '];
+            const prev = ['ArrowLeft', 'ArrowUp', 'PageUp'];
+            if (next.includes(e.key)) { e.preventDefault(); this.go(this.current + 1); }
+            else if (prev.includes(e.key)) { e.preventDefault(); this.go(this.current - 1); }
+            else if (e.key === 'Home') this.go(0);
+            else if (e.key === 'End') this.go(this.slides.length - 1);
+        });
+    }
+
+    setupWheelNav() {
+        let lock = false;
+        window.addEventListener('wheel', (e) => {
+            if (lock || Math.abs(e.deltaY) < 30) return;
+            lock = true;
+            this.go(this.current + (e.deltaY > 0 ? 1 : -1));
+            setTimeout(() => { lock = false; }, 700);
+        }, { passive: true });
+    }
+
+    setupTouchNav() {
+        let sx = 0, sy = 0;
+        window.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+        window.addEventListener('touchend', (e) => {
+            const dx = e.changedTouches[0].clientX - sx;
+            const dy = e.changedTouches[0].clientY - sy;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) this.go(this.current + (dx < 0 ? 1 : -1));
+        }, { passive: true });
+    }
+
+    fromHash() {
+        const n = parseInt(location.hash.slice(1), 10);
+        this.show(Number.isFinite(n) ? n - 1 : 0);
+    }
+
+    go(index) {
+        const i = Math.max(0, Math.min(index, this.slides.length - 1));
+        history.replaceState(null, '', `#${i + 1}`);
+        this.show(i);
+    }
+
+    show(index) {
+        this.current = Math.max(0, Math.min(index, this.slides.length - 1));
+        this.slides.forEach((s, i) => {
+            s.classList.toggle('active', i === this.current);
+            s.classList.toggle('visible', i === this.current);
+        });
+        document.title = `${this.slides[this.current].dataset.title} | 지식 그래프 탐색 설계안`;
+    }
+}
+
+new SlidePresentation();
+</script>
+</body>
+</html>
