@@ -24,8 +24,26 @@ export function tok(text: string | number | null | undefined): ReactNode {
 }
 
 // Each list table goes into its own box that scrolls sideways when the table is wider than the page.
+// On a phone a table with a header row is drawn as cards instead (app.css): the header row is hidden, so every
+// cell carries its column's name, and the column marked `data-card="main"` becomes the card's first line.
 export function ListTable({ className = '', children }: { className?: string; children: ReactNode }) {
-  return <div className="table-scroll"><table className={`list${className ? ' ' + className : ''}`}>{children}</table></div>;
+  const ref = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => { if (ref.current) labelCells(ref.current); });
+  return <div className="table-scroll"><table ref={ref} className={`list${className ? ' ' + className : ''}`}>{children}</table></div>;
+}
+
+// A header cell's `data-label` replaces its text as the name (empty for a select-all box); `data-card` (main, check)
+// goes to the cells of its column.
+export function labelCells(table: HTMLTableElement) {
+  const heads = Array.from(table.tHead?.rows[0]?.cells || []);
+  if (!heads.length) return;
+  Array.from(table.tBodies).forEach(body => Array.from(body.rows).forEach(row => Array.from(row.cells).forEach((cell, i) => {
+    const head = heads[i];
+    if (!head) return;
+    cell.dataset.label = head.dataset.label ?? (head.textContent || '').trim();
+    if (head.dataset.card) cell.dataset.card = head.dataset.card;
+    else delete cell.dataset.card;
+  })));
 }
 
 export function Chip({ label: [label, cls, tip], suffix = '' }: { label: Label; suffix?: string }) {

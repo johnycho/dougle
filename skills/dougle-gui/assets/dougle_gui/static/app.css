@@ -317,7 +317,8 @@ details summary:hover { color: var(--accent); }
 .thread .q { background: var(--accent); color: var(--accent-text); border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 10px 15px; margin-left: 15%; box-shadow: var(--shadow-sm); white-space: pre-wrap; }
 .run { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; box-shadow: var(--shadow-sm); }
 .run .head { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 8px; }
-.run .head .title { min-width: 0; }
+/* A link pasted into the question (a Slack, Confluence or GitHub address) breaks at the line end instead of widening the page. */
+.run .head .title { min-width: 0; overflow-wrap: anywhere; }
 .run .head > .row { flex: none; flex-wrap: nowrap; white-space: nowrap; }
 .chain > .run + .run, .chain > .panel { margin-top: 12px; }
 .steps { color: var(--muted); max-height: 220px; overflow: auto; margin: 6px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
@@ -445,4 +446,56 @@ table.pkg-info details ul { margin-top: 4px; }
   .result > .row > button { align-self: flex-start; }
   .thread .q { margin-left: 0; }
   table.pkg-info th { width: 5em; }
+}
+
+/* ---- phones: nothing scrolls sideways -------------------------------------------------
+   A list table with a header row becomes cards, as johny-dev's /blog board does: the header row is hidden, the
+   `data-card="main"` cell takes the first line, and the other cells follow as a meta line, each after its column's
+   name (`data-label`, set by ListTable). A select-all column's box sits at the card's left edge. */
+@media (max-width: 600px) {
+  .table-scroll > table.list:has(> thead) { display: block; overflow: visible; }
+  .table-scroll > table.list:has(> thead) > thead { display: none; }
+  .table-scroll > table.list:has(> thead) > tbody { display: block; }
+  .table-scroll > table.list:has(> thead) > tbody > tr { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.list:has(> thead) > tbody > tr:last-child { border-bottom: none; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td { display: block; width: auto; min-width: 0; max-width: 100%; padding: 0; border: none; font-size: 13px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td::before { content: attr(data-label); margin-right: 6px; color: var(--muted); font-size: 12px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-label=""]::before,
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card]::before { content: none; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td.num { display: none; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"] { order: -1; flex: 1 0 100%; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .table-scroll > table.list:has(> thead) > tbody > tr:has(> td[data-card="check"]) { padding-left: 34px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="check"] { position: absolute; left: 4px; top: 13px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td.observed { flex-basis: 100%; }
+  /* Of a hidden header row only the select-all box stays, named, above the cards. */
+  .table-scroll > table.list > thead:has(th[data-card="check"]) { display: block; }
+  .table-scroll > table.list > thead:has(th[data-card="check"]) th { display: none; }
+  .table-scroll > table.list > thead:has(th[data-card="check"]) th[data-card="check"] { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border: none; color: var(--muted); font-size: 13px; font-weight: 500; }
+  .table-scroll > table.list > thead th[data-card="check"]::after { content: '모두 선택'; }
+  .table-scroll > table.list input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
+  /* Fingers need about 40px: the top bar's buttons and the fold-out lines grow on a phone. */
+  .topbar .icon-btn { width: 40px; height: 40px; }
+  .remove-bar { top: calc(57px + env(safe-area-inset-top)); }
+  details > summary { padding: 9px 0; }
+  /* 상태 안내: the chip column only as wide as a chip, so the explanation gets the rest. */
+  .legend td:first-child { width: 7.5em; }
+  /* 작업 기록: a long question shows its first three lines; the whole of it is on the job's page. */
+  .runs-table td[data-card="main"] a { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Slack 보낼 곳 (no header row): name and target on one line, the row's buttons below at full width. */
+  .table-scroll > table.dest-list, .table-scroll > table.dest-list > tbody { display: block; }
+  .table-scroll > table.dest-list > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.dest-list > tbody > tr > td { display: block; padding: 0; border: none; min-width: 0; }
+  .table-scroll > table.dest-list > tbody > tr > td.num { display: none; }
+  .table-scroll > table.dest-list > tbody > tr > td:last-child { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .table-scroll > table.dest-list .dest-name .row { flex-wrap: wrap; }
+  /* An answer's table fits the width, as johny-dev's article tables do: smaller type, and any word may break. */
+  .md table { display: table; width: 100%; font-size: 12px; }
+  .md th, .md td { padding: 4px 6px; overflow-wrap: anywhere; }
+  .md td .nowrap, .md th .nowrap { white-space: normal; }
+  /* Code blocks, the step log and the question bubble wrap their long lines instead of scrolling sideways. */
+  pre, .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .steps div { white-space: pre-wrap; overflow-wrap: anywhere; width: auto; min-width: 0; }
+  .thread .q { overflow-wrap: anywhere; }
+  /* The answer grows with the page instead of scrolling in a box of its own, so it reads from its first line. */
+  .run .answer { max-height: none; overflow-y: visible; padding-right: 0; }
 }

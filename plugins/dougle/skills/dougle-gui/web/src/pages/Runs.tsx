@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chain } from '../components/Chain';
-import { AskingChip, ErrorBox, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
+import { AskingChip, ErrorBox, ListTable, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
 import { api, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
@@ -68,7 +68,7 @@ export function PageRuns() {
             <label key={k} className="pick seg"><input type="radio" name="runs-kind" value={k} checked={runsView.kind === k} onChange={() => { runsView.kind = k; runsView.page = 0; redraw(); }} />{` ${label} `}<span className="hint">{n}</span></label>
           ))}</div> : null}
         {t.roots.length ? <>
-          <div className="table-scroll"><table className="list runs-table"><thead><tr><th className="num">#</th><th>시각</th><th>종류</th><th>내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
+          <ListTable className="runs-table"><thead><tr><th className="num">#</th><th>시각</th><th>종류</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
             const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
             const state = last.phase === 'prepare' && last.status === 'done'
               ? <UnpublishedChip />
@@ -77,7 +77,7 @@ export function PageRuns() {
               <tr key={r.id}><td className="num hint">{no}</td><td className="nowrap">{shortWhen(r.created)}</td><td className="nowrap">{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
                 {t.noted ? <td>{denied ? <span className="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td className="nowrap">{state}</td></tr>
             );
-          })}</tbody></table></div>
+          })}</tbody></ListTable>
           {t.pages > 1 ? <div className="row pager" style={{ justifyContent: 'center', gap: 6, marginTop: 12 }}>
             <button type="button" className="mini" data-page={t.page - 1} disabled={t.page === 0} onClick={() => { runsView.page = t.page - 1; redraw(); window.scrollTo(0, 0); }}>이전</button>
             {Array.from({ length: t.pages }, (_, n) => (

@@ -392,7 +392,7 @@ export function PageBot() {
       <BotPanel initial={data} />
       <SlackConnectorNotice />
       <div className="panel"><h2 style={{ marginTop: 0 }}>문의 채널 모니터링 (dougle-schedule)</h2>
-        {schedules.length ? <ListTable><thead><tr><th className="num">#</th><th>ID</th><th>채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
+        {schedules.length ? <ListTable><thead><tr><th className="num">#</th><th>ID</th><th data-card="main">채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
           <tr key={i}><td className="num hint">{i + 1}</td><td>{tok(s.id)}</td><td>{tok(s.channel)}</td><td>{tok(s.status)}</td><td>{Object.entries(s.inquiries as Record<string, number>).map(([k, v], j) => <Fragment key={k}>{j ? ' ' : ''}<span className={`chip ${k === 'awaiting_approval' ? 'warn' : ''}`}>{`${k} ${v}`}</span></Fragment>)}</td><td className="nowrap">{s.last_success}</td></tr>
         ))}</tbody></ListTable> : <p className="empty">등록된 모니터링이 없습니다.</p>}</div>
       <DestPanel initial={dests} />
