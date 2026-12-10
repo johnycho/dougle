@@ -101,6 +101,8 @@ pre { background: var(--code); padding: 12px 14px; border-radius: var(--radius-s
 pre code { background: none; padding: 0; }
 svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: none; box-shadow: var(--ring); }
+/* The main column takes focus by script whenever a page draws (see focusView); it is not a control and shows no ring. */
+main:focus-visible { box-shadow: none; }
 
 /* ---- layout: side menu + main column ----------------------------------------
    minmax(0, …): a wide table must not stretch the main column past the window; it scrolls in its own box instead. */
@@ -367,10 +369,15 @@ details summary:hover { color: var(--accent); }
 .box-hit { display: contents; }
 /* 작업 기록's type filter: chips without a radio dot; the chosen one is filled. Same shape as the deploy dashboard's. */
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.filter-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 550; line-height: 20px; box-shadow: none; }
+/* No tap highlight: a phone browser's own highlight is a rectangle flashed over the round chip. */
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 550; line-height: 20px; box-shadow: none; -webkit-tap-highlight-color: transparent; }
 .filter-chip small { display: inline-flex; align-items: center; justify-content: center; margin: 0 0 0 2px; padding: 0 7px; min-width: 20px; height: 18px; line-height: 18px; border-radius: 999px; background: var(--code); color: var(--muted); font-size: 12px; font-weight: 600; }
-.filter-chip.on, .filter-chip.on:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+/* The chosen chip keeps its fill while hovered, pressed or focused (after a tap on a phone, hover stays on it). */
+.filter-chip.on, .filter-chip.on:hover, .filter-chip.on:active, .filter-chip.on:focus, .filter-chip.on:focus-visible { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .filter-chip.on small { background: var(--accent-text); color: var(--accent); }
+/* Keyboard focus only: a ring in the chip's own round shape, set off from a filled chip by a gap. */
+.filter-chip:focus { outline: none; }
+.filter-chip:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
 /* The # column numbering the rows of a list table. */
 table.list .num { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.list td.num { margin: 0; font-size: inherit; }

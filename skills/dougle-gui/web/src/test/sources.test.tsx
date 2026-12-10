@@ -95,4 +95,23 @@ describe('목록 표의 모바일 카드', () => {
     render(<ListTable className="pkg-info"><tbody><tr><th>저장소</th><td>org/repo</td></tr></tbody></ListTable>);
     expect((document.querySelector('td') as HTMLElement).dataset.label).toBeUndefined();
   });
+
+  it('keeps the chosen filter chip filled in every state, and shows no rectangle on a tap or on the main column', () => {
+    const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';
+    // Hover (which stays on a chip after a tap), press and focus all keep the chosen chip's fill.
+    const chosen = rule('.filter-chip.on, .filter-chip.on:hover, .filter-chip.on:active, .filter-chip.on:focus, .filter-chip.on:focus-visible');
+    expect(chosen).toContain('background: var(--accent); border-color: var(--accent); color: var(--accent-text);');
+    expect(rule('.filter-chip.on small')).toContain('background: var(--accent-text); color: var(--accent);');
+    // The browser's tap highlight is a rectangle; the focus ring follows the round chip and shows for the keyboard only.
+    expect(rule('.filter-chip')).toContain('-webkit-tap-highlight-color: transparent;');
+    expect(rule('.filter-chip')).toContain('border-radius: 999px;');
+    expect(rule('.filter-chip:focus')).toContain('outline: none;');
+    expect(rule('.filter-chip:focus-visible')).toContain('box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent);');
+    expect(css).not.toMatch(/\.filter-chip:focus \{[^}]*box-shadow/);
+    // The chip's ring comes after the chip's own `box-shadow: none`, or it would never show.
+    expect(css.indexOf('.filter-chip:focus-visible {')).toBeGreaterThan(css.indexOf('.filter-chip {'));
+    // Choosing a chip redraws the page and moves focus to the main column, which draws no ring around the page.
+    expect(rule('main:focus-visible')).toContain('box-shadow: none;');
+    expect(css.indexOf('main:focus-visible {')).toBeGreaterThan(css.indexOf(':focus-visible { outline: none; box-shadow: var(--ring); }'));
+  });
 });
