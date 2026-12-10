@@ -12,10 +12,10 @@ export function SendLine({ e }: { e: SendRecord }) {
   const at = e.at ? shortWhen(e.at) : '';
   const d = e.destination || {};
   if (e.kind === 'slack_send_uncertain') {
-    return <div className="notice warn">{`⚠️ 전송 여부 확인 필요: ${d.name || ''} · ${at}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "다시 보내기"를 선택해 보낼 수 있습니다.`}</div>;
+    return <div className="notice warn">{`⚠️ 전송 여부 확인 필요: ${d.name || ''} · ${at}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "재전송"을 선택해 보낼 수 있습니다.`}</div>;
   }
   return (
-    <div className="sent-line">📤 보냄: <strong>{d.name || ''}</strong> <span className="hint">{`${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${at}${e.resend ? ' · 다시 보냄' : ''}${e.sources ? ' · 출처 포함' : ''}`}</span>{e.permalink ? <>{' '}<a href={e.permalink} target="_blank" rel="noopener noreferrer">Slack 에서 보기</a></> : null}</div>
+    <div className="sent-line">📤 보냄: <strong>{d.name || ''}</strong> <span className="hint">{`${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${at}${e.resend ? ' · 재전송' : ''}${e.sources ? ' · 출처 포함' : ''}`}</span>{e.permalink ? <>{' '}<a href={e.permalink} target="_blank" rel="noopener noreferrer">Slack 에서 보기</a></> : null}</div>
   );
 }
 
@@ -30,7 +30,7 @@ export function SlackBar({ runId, sends, answerText, onRefresh }: { runId: strin
       {lines.map((e, i) => <SendLine key={i} e={e} />)}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
         <button type="button" className="mini" data-slack-open="" aria-expanded={!!opened}
-          onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 보내기 닫기' : 'Slack으로 보내기'}</button>
+          onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 전송 닫기' : 'Slack으로 전송'}</button>
       </div>
       {opened ? <div className="slack-compose">
         <SendPanel runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
@@ -174,8 +174,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       records.forEach(e => results.push(e.kind === 'slack_send'
         ? { d: e.destination || {}, ok: true }
         : { d: e.destination || {}, ok: false, e: new Error('send_failed') }));
-      if (!records.length) results.push({ d: { name: '보내기' }, ok: false, e: new Error('send_failed') });
-    } catch (e) { results.push({ d: { name: '보내기' }, ok: false, e: e as Err }); }
+      if (!records.length) results.push({ d: { name: '전송' }, ok: false, e: new Error('send_failed') });
+    } catch (e) { results.push({ d: { name: '전송' }, ok: false, e: e as Err }); }
     m.busy = false;
     m.sending = false;
     if (!results.some(r => !r.ok)) { onClose(); return; }
@@ -270,20 +270,20 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       </p>
       <div data-dup="" key={`dup${m.syncSeq}`}>
         {showDup ? (
-          <div className="notice warn">{`이미 보낸 기록이 있는 곳이 있습니다: ${m.sentTo.map(d => d.name).join(', ')}. 다시 보내면 Slack 에 한 번 더 게시됩니다. `}
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 다시 보내기</label></div>
+          <div className="notice warn">{`이미 보낸 기록이 있는 곳이 있습니다: ${m.sentTo.map(d => d.name).join(', ')}. 재전송하면 Slack 에 한 번 더 게시됩니다. `}
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
         ) : null}
       </div>
       <div data-warn="" key={`warn${m.syncSeq}`}>
         {showWarn ? (
-          <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 보내기 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.{' '}
+          <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 전송 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.{' '}
             <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
         ) : null}
       </div>
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <span className="hint" data-target-hint="" style={{ marginRight: 'auto' }}>{target ? '' : TARGET_HINT}</span>
         <button type="button" data-cancel="" onClick={onClose}>취소</button>
-        <button type="button" className="primary" data-send="" disabled={disabled} title={target ? '' : TARGET_HINT} onClick={send}>{m.sending ? <><RunningIcon /> 보내는 중…</> : '보내기'}</button>
+        <button type="button" className="primary" data-send="" disabled={disabled} title={target ? '' : TARGET_HINT} onClick={send}>{m.sending ? <><RunningIcon /> 전송 중…</> : '전송'}</button>
       </div>
       <div data-result="">
         {failed.length ? <>

@@ -3,7 +3,7 @@ export type Label = [string, string, string];
 // Labels and plain-language meanings shared by chips (tooltips) and the legend.
 export const FRESH: Record<string, Label> = {
   current_at_observation: ['확인됨', 'ok', '원본을 읽고 정리한 시점에 맞았던 내용입니다. 그 뒤 원본이 바뀌었을 수 있어 실시간 정답을 보장하지는 않습니다.'],
-  needs_recheck: ['재확인 필요', 'warn', '팀 지식에서 가져왔거나 원본이 바뀐 것으로 보여, 이 PC에서 원본을 다시 확인해야 하는 내용입니다. 관련 질문을 하면 그때 확인합니다.'],
+  needs_recheck: ['재확인 필요', 'warn', '팀 지식에서 가져왔거나 원본이 바뀐 것으로 보여, 이 PC에서 원본을 재확인해야 하는 내용입니다. 관련 질문을 하면 그때 확인합니다.'],
   unavailable: ['원본 접근 불가', 'bad', '원본을 읽을 수 없어 현재 근거로 쓰지 않는 내용입니다. 기록은 남겨 둡니다.'],
   superseded: ['대체됨', '', '정정이나 새로 확인한 내용으로 대체된 이전 내용입니다. 이력으로만 남습니다.'],
   unknown: ['상태 기록 없음', '', '노트에 확인 상태가 적혀 있지 않습니다.'],
@@ -37,7 +37,7 @@ export const STATUS_LABEL: Record<string, string> = { running: '실행 중', wai
 export const STATUS_ICON: Record<string, string> = { running: '⏳', waiting: '✋', asking: '💬', done: '✅', failed: '❌', cancelled: '⏹️',
   interrupted: '⚠️', unpublished: '📝', step: '☑️' };
 export const statusText = (key: string) => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL[key]}` : STATUS_LABEL[key] || key;
-export const PHASE_LABEL: Record<string, string> = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 보내기' };
+export const PHASE_LABEL: Record<string, string> = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 전송' };
 
 // ---- Slack bot ------------------------------------------------------------
 export const CHECK_LABEL: Record<string, string> = {

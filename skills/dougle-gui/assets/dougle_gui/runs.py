@@ -632,7 +632,7 @@ class Runner:
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
-        return self._launch("ask", "Slack 보내기", "send", prompt, session=parent.session, blocked=others,
+        return self._launch("ask", "Slack 전송", "send", prompt, session=parent.session, blocked=others,
                             parent=parent, allow=(SLACK_SEND_TOOL,))
 
     def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:

@@ -74,7 +74,7 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
       {plan.kept.length ? <details><summary>{`지울 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{item.id}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
       <div className="row" style={{ justifyContent: 'flex-end' }}><span className="hint" data-picked="" style={{ marginRight: 'auto' }}>{`올림 ${up}개 · 삭제 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down)}
-        onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영하기</button></div>
+        onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
       <div data-review-box="" ref={reviewRef}>{review ? <>
         <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
         {list('add', '올림', review.add)}{list('remove', '삭제', review.remove)}
@@ -105,8 +105,8 @@ export function followUps(run: Pick<Run, 'status' | 'kind' | 'phase'>): FollowUp
   const ended = run.status !== 'done';
   const explain: FollowUp = ['실패 원인 설명', '실패한 원인과 지금 상태, 다음에 할 수 있는 일을 설명해 주세요.'];
   if (run.kind === 'connect') return ended
-    ? [['중단된 지점부터 이어서 연결', '중단된 지점부터 이어서 연결해 주세요.'], ['범위를 줄여 다시 시도', '범위를 줄여 다시 시도해 주세요. 줄일 범위: ', true], explain]
-    : [['읽지 못한 부분 이어서 연결', '이번에 읽지 못한 부분을 이어서 연결해 주세요.'], ['범위를 줄여 다시 시도', '범위를 줄여 다시 시도해 주세요. 줄일 범위: ', true]];
+    ? [['중단된 지점부터 이어서 연결', '중단된 지점부터 이어서 연결해 주세요.'], ['범위를 줄여 재시도', '범위를 줄여 다시 시도해 주세요. 줄일 범위: ', true], explain]
+    : [['읽지 못한 부분 이어서 연결', '이번에 읽지 못한 부분을 이어서 연결해 주세요.'], ['범위를 줄여 재시도', '범위를 줄여 다시 시도해 주세요. 줄일 범위: ', true]];
   if (run.kind === 'fetch') return ended
     ? [['중단된 지점부터 이어서 가져오기', '중단된 지점부터 이어서 가져와 주세요.'], explain]
     : [['충돌 항목 설명', '이번에 가져오면서 생긴 충돌과 미해결 항목을 설명해 주세요.']];
@@ -144,9 +144,9 @@ function FollowBox({ done, onStart }: { done: Run; onStart: (run: Run) => void }
           if (text.current) { text.current.value = instruction; text.current.focus(); }
         }}>{label}{fill ? ' …' : ''}</button>
       ))}</div> : null}
-      <textarea name="text" ref={text} disabled={busy} onKeyDown={sendOnEnter} placeholder="같은 세션에서 이어서 할 일을 적어 주세요. (Enter 보내기, Shift+Enter 줄바꿈)" />
+      <textarea name="text" ref={text} disabled={busy} onKeyDown={sendOnEnter} placeholder="같은 세션에서 이어서 할 일을 적어 주세요. (Enter 전송, Shift+Enter 줄바꿈)" />
       <p className="hint">{publish ? '이어서 지시해도 게시 준비 단계로 실행되어 원격 저장소에는 쓰지 않습니다. 실제 반영은 위의 확인 버튼으로만 합니다.' : '같은 작업의 대화를 이어 갑니다. 앞에서 읽은 내용과 진행 기록을 그대로 씁니다.'}</p>
-      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}>보내기</button></div>
+      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}>전송</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </form>
   );

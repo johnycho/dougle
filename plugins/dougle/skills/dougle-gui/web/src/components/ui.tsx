@@ -25,15 +25,17 @@ export function tok(text: string | number | null | undefined): ReactNode {
 
 // Each list table goes into its own box that scrolls sideways when the table is wider than the page.
 // On a phone a table with a header row is drawn as cards instead (app.css): the header row is hidden, so every
-// cell carries its column's name, and the column marked `data-card="main"` becomes the card's first line.
+// cell carries its column's name, and the column marked `data-card="main"` becomes the card's first line. The meta
+// line under it goes time, type, state (`data-card="time"`, `"type"`, `"state"`), then the other columns in table order.
 export function ListTable({ className = '', children }: { className?: string; children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
   useLayoutEffect(() => { if (ref.current) labelCells(ref.current); });
   return <div className="table-scroll"><table ref={ref} className={`list${className ? ' ' + className : ''}`}>{children}</table></div>;
 }
 
-// A header cell's `data-label` replaces its text as the name (empty for a select-all box); `data-card` (main, check)
-// goes to the cells of its column.
+// A header cell's `data-label` replaces its text as the name (empty for a select-all box or a time shown bare);
+// `data-card` (main, check, time, type, state) goes to the cells of its column. A cell with nothing to say (no text
+// or a lone '-', and no control) is marked `data-empty`, and a card leaves it out.
 export function labelCells(table: HTMLTableElement) {
   const heads = Array.from(table.tHead?.rows[0]?.cells || []);
   if (!heads.length) return;
@@ -43,6 +45,8 @@ export function labelCells(table: HTMLTableElement) {
     cell.dataset.label = head.dataset.label ?? (head.textContent || '').trim();
     if (head.dataset.card) cell.dataset.card = head.dataset.card;
     else delete cell.dataset.card;
+    if (/^-?$/.test((cell.textContent || '').trim()) && !cell.querySelector('input, button, select, img')) cell.dataset.empty = '';
+    else delete cell.dataset.empty;
   })));
 }
 

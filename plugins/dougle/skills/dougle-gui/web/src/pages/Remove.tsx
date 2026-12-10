@@ -29,7 +29,7 @@ function AllBox({ group, on, total, onChange }: { group: string; on: number; tot
   const ref = useRef<HTMLInputElement>(null);
   // Each group's header box selects all of it, and shows a partial selection as indeterminate.
   useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = on > 0 && on < total; });
-  return <input type="checkbox" ref={ref} data-all={group} aria-label="모두 선택" checked={on > 0 && on === total} onChange={ev => onChange(ev.target.checked)} />;
+  return <label className="box-hit"><input type="checkbox" ref={ref} data-all={group} aria-label="모두 선택" checked={on > 0 && on === total} onChange={ev => onChange(ev.target.checked)} /></label>;
 }
 
 // The lists and the selection; drawn anew (selection cleared) whenever the page reloads after a cleanup.
@@ -106,25 +106,25 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
         <h2 style={{ marginTop: 0 }}>{`가져온 팀 지식 패키지 ${bindings.length}개`}</h2>
         <p className="hint" style={{ marginTop: 0 }}>패키지를 지우면 연결이 끊깁니다. 그 패키지에서 가져온 지식과 소스가 이 PC에서 지워지고, 팀 저장소는 그대로입니다.</p>
         {bindings.length ? <ListTable><thead><tr><th className="num">#</th><th data-label="" data-card="check"><AllBox group="package" on={pkgs.size} total={bindings.length}
-          onChange={on => setPackages(on ? new Set(bindings.map(b => b.id)) : new Set(), bindings.map(b => b.id))} /></th><th data-card="main">저장소</th><th>지식 패키지</th><th>가져온 버전</th><th>상태</th></tr></thead><tbody>
-          {bindings.map((b, i) => <tr key={b.id}><td className="num hint">{i + 1}</td><td><input type="checkbox" name="package" value={b.id} aria-label={`${b.id} 선택`} checked={pkgs.has(b.id)} onChange={ev => {
+          onChange={on => setPackages(on ? new Set(bindings.map(b => b.id)) : new Set(), bindings.map(b => b.id))} /></th><th data-card="main">저장소</th><th>지식 패키지</th><th>가져온 버전</th><th data-card="state">상태</th></tr></thead><tbody>
+          {bindings.map((b, i) => <tr key={b.id}><td className="num hint">{i + 1}</td><td><label className="box-hit"><input type="checkbox" name="package" value={b.id} aria-label={`${b.id} 선택`} checked={pkgs.has(b.id)} onChange={ev => {
             const next = new Set(pkgs);
             if (ev.target.checked) next.add(b.id); else next.delete(b.id);
             setPackages(next, [b.id]);
-          }} /></td><td>{tok(b.repository.replace(/^github\.com\//, ''))}</td><td>{tok(b.project)}</td><td>{b.merged ? <CommitLink repository={b.repository} sha={b.merged} /> : '아직 없음'}</td><td>{b.pending ? <span className="chip warn">작업 미완료</span> : <span className="chip ok">정상</span>}</td></tr>)}
+          }} /></label></td><td>{tok(b.repository.replace(/^github\.com\//, ''))}</td><td>{tok(b.project)}</td><td>{b.merged ? <CommitLink repository={b.repository} sha={b.merged} /> : '아직 없음'}</td><td>{b.pending ? <span className="chip warn">작업 미완료</span> : <span className="chip ok">정상</span>}</td></tr>)}
         </tbody></ListTable> : <p className="empty">가져온 팀 지식 패키지가 없습니다.</p>}
         <h2>{`연결한 소스 ${sources.length}개`}</h2>
         {sources.length ? <ListTable><thead><tr><th className="num">#</th><th data-label="" data-card="check"><AllBox group="source" on={sources.filter(x => srcs.has(x.key)).length} total={sources.length} onChange={on => {
           const next = new Set(srcs);
           sources.forEach(x => { if (locked(x)) return; if (on) next.add(x.key); else next.delete(x.key); });
           setSrcs(next);
-        }} /></th><th>ID</th><th data-card="main">대상</th><th>상태</th><th>출처</th></tr></thead><tbody>
-          {sources.map((x, i) => <tr key={x.key}><td className="num hint">{i + 1}</td><td><input type="checkbox" name="source" value={x.key} data-package={pkgOf(x) || undefined} aria-label={`${x.key} 선택`}
+        }} /></th><th>ID</th><th data-card="main">대상</th><th data-card="state">상태</th><th>출처</th></tr></thead><tbody>
+          {sources.map((x, i) => <tr key={x.key}><td className="num hint">{i + 1}</td><td><label className="box-hit"><input type="checkbox" name="source" value={x.key} data-package={pkgOf(x) || undefined} aria-label={`${x.key} 선택`}
             checked={srcs.has(x.key)} disabled={locked(x)} title={locked(x) ? '고른 지식 패키지와 함께 지웁니다.' : undefined} onChange={ev => {
               const next = new Set(srcs);
               if (ev.target.checked) next.add(x.key); else next.delete(x.key);
               setSrcs(next);
-            }} /></td><td><a href={`#/source/${encodeURIComponent(x.key)}`}>{tok(x.key)}</a></td><td className="msg">{tok(sourceTitle(x.title))}</td><td><StateChip value={x.state} /></td><td><MarkChip imported={x.imported} /></td></tr>)}
+            }} /></label></td><td><a href={`#/source/${encodeURIComponent(x.key)}`}>{tok(x.key)}</a></td><td className="msg">{tok(sourceTitle(x.title))}</td><td><StateChip value={x.state} /></td><td><MarkChip imported={x.imported} /></td></tr>)}
         </tbody></ListTable> : <p className="empty">연결한 소스가 없습니다.</p>}
       </div>
     </form>
@@ -146,7 +146,7 @@ function ConfirmBody({ preview }: { preview: Preview }) {
         {preview.sources.map(x => <li key={`s${x.key}`}>소스 <code>{x.key}</code>{` ${sourceTitle(x.title)} `}<StateChip value={x.state} /></li>)}
         {preview.packages.map((b, i) => <li key={`p${i}`}>지식 패키지 <strong>{b.project}</strong> <span className="hint">{`${b.repository} ${b.package ?? ''}`}</span></li>)}
       </ul>
-      <ListTable className="pkg-info"><tbody>{rows.map(([k, v]) => <tr key={k}><th>{tok(k)}</th><td>{tok(v)}</td></tr>)}</tbody></ListTable>
+      <ListTable className="pkg-info impact"><tbody>{rows.map(([k, v]) => <tr key={k}><th>{tok(k)}</th><td>{tok(v)}</td></tr>)}</tbody></ListTable>
       {preview.topic_list.length ? <details><summary>{`영향 받는 토픽 ${preview.topics}개 보기`}</summary><ListTable><thead><tr><th className="num">#</th><th data-card="main">토픽</th><th>고른 대상에만 기댄 claim</th><th>남길 claim</th></tr></thead><tbody>{preview.topic_list.map((t, i) => (
         <tr key={t.key}><td className="num hint">{i + 1}</td><td><a href={`#/topic/${encodeURIComponent(t.key)}`}>{tok(t.title)}</a>{t.imported ? <>{' '}<Chip label={MARKS.imported} /></> : null}</td><td>{t.claims_only}</td><td>{t.claims_shared}</td></tr>
       ))}</tbody></ListTable></details> : null}

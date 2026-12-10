@@ -69,7 +69,7 @@ function BotPanel({ initial }: { initial: Any }) {
         : <Notice cls="ok">답변 방식을 바꿨습니다. 다음 시작부터 적용됩니다.{stopped}</Notice>;
     };
     if (!running) return botAction(name, body, ok);
-    if (!confirm(`봇이 실행 중입니다. ${what}은 봇이 멈춰 있을 때만 할 수 있습니다.\n지금 중지하고 진행할까요? 진행 중인 문의 처리는 마무리하며 종료하고, 다시 시작은 직접 눌러야 합니다.`)) return;
+    if (!confirm(`봇이 실행 중입니다. ${what}은 봇이 멈춰 있을 때만 할 수 있습니다.\n지금 중지하고 진행할까요? 진행 중인 문의 처리는 마무리하며 종료하고, 재시작은 직접 눌러야 합니다.`)) return;
     return botAction(name, { ...body, stop_first: true }, ok);
   };
   // Start, then follow the startup checks for up to START_WAIT_SECONDS, as the bot skill does.
@@ -78,7 +78,7 @@ function BotPanel({ initial }: { initial: Any }) {
     if (!r) return;
     const res = r.result || {};
     if (res.started === false && res.checks) {
-      return refreshBot(<><Notice cls="bad">시작 전 점검을 통과하지 못했습니다. 아래 항목을 고친 뒤 다시 시작해 주세요.</Notice><ChecksTable checks={res.checks} />{res.checks.bot_token !== 'present' || res.checks.app_token !== 'present' ? <TokenGuide commands={null} /> : null}</>);
+      return refreshBot(<><Notice cls="bad">시작 전 점검을 통과하지 못했습니다. 아래 항목을 고친 뒤 재시작해 주세요.</Notice><ChecksTable checks={res.checks} />{res.checks.bot_token !== 'present' || res.checks.app_token !== 'present' ? <TokenGuide commands={null} /> : null}</>);
     }
     const begin = Date.now();
     for (;;) {
@@ -87,9 +87,9 @@ function BotPanel({ initial }: { initial: Any }) {
       const s = (data.bot && data.bot.status) || {};
       const elapsed = Math.round((Date.now() - begin) / 1000);
       if (s.healthy && !s.update_required) return refreshBot(<Notice cls="ok">시작했습니다. 등록한 채널의 새 멘션을 받습니다. 기본은 자동 답변이며, 검토 모드로 설정했다면 담당자 승인 뒤 게시합니다.</Notice>);
-      if (s.healthy && s.update_required) return refreshBot(<Notice cls="warn">이전 버전이 실행 중입니다. 새 버전을 쓰려면 중지 후 다시 시작해 주세요.</Notice>);
+      if (s.healthy && s.update_required) return refreshBot(<Notice cls="warn">이전 버전이 실행 중입니다. 새 버전을 쓰려면 중지 후 재시작해 주세요.</Notice>);
       if (!s.running && (s.state === 'blocked' || s.state === 'stopped')) return refreshBot('');
-      if (elapsed >= START_WAIT_SECONDS) return refreshBot(<Notice cls="warn">아직 시작 점검 중입니다. 잠시 뒤 "상태 새로 고침"으로 확인해 주세요. 점검이 끝나기 전에는 시작이 완료된 것이 아닙니다.</Notice>);
+      if (elapsed >= START_WAIT_SECONDS) return refreshBot(<Notice cls="warn">아직 시작 점검 중입니다. 잠시 뒤 "상태 새로고침"으로 확인해 주세요. 점검이 끝나기 전에는 시작이 완료된 것이 아닙니다.</Notice>);
       botNote = <p className="hint"><RunningIcon />{` ${(s.startup && s.startup.message) || '시작 점검 중입니다.'} (${elapsed}초 경과, 최대 ${START_WAIT_SECONDS}초 확인)`}</p>;
       drawBot(data);
       await sleep(2000);
@@ -121,7 +121,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   const noteBox = <div id="bot-note">{note}</div>;
   if (!data) return <>{head}{noteBox}</>;
   const b = data.bot;
-  const refresh = <div className="row"><button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>다시 확인</button></div>;
+  const refresh = <div className="row"><button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>재확인</button></div>;
   // The GUI finds the bot runner of the same plugin; a runtime it has not prepared yet reports runtime_installed false.
   if (!b.installed || (b.status && b.status.runtime_installed === false)) {
     return <>{head}<p>Slack 봇 실행 환경이 아직 없습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 을 실행하면 실행 환경 준비, Slack 앱 토큰 등록(터미널에서 키체인으로), 채널 등록을 차례로 안내합니다. 준비한 뒤 아래 버튼을 눌러 주세요.</p>{noteBox}{refresh}</>;
@@ -146,24 +146,24 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   const mode = () => {
     const to = review ? 'automatic' : 'review';
     const text = to === 'review'
-      ? '검토 모드로 바꿀까요? 다음 시작부터 답변은 담당자가 DM 카드에서 승인한 뒤에만 게시됩니다.'
-      : '자동 답변으로 바꿀까요? 다음 시작부터 확인된 답변을 원래 스레드에 바로 게시합니다. 이미 승인 대기 중인 답변은 자동으로 게시하지 않습니다.';
+      ? '검토 모드로 변경할까요? 다음 시작부터 답변은 담당자가 DM 카드에서 승인한 뒤에만 게시됩니다.'
+      : '자동 답변으로 변경할까요? 다음 시작부터 확인된 답변을 원래 스레드에 바로 게시합니다. 이미 승인 대기 중인 답변은 자동으로 게시하지 않습니다.';
     if (confirm(text)) actions.changeWithStop('reply-mode', { mode: to }, s.running);
   };
   const rows: [string, ReactNode][] = [
     ['상태', <><BotStateChip s={s} />{s.version ? <>{' '}<span className="chip">{`v${s.version}`}</span></> : null}{s.running_version && s.running_version !== s.version ? <>{' '}<span className="chip">{`실행 중 v${s.running_version}`}</span></> : null}</>],
     ['받는 채널', (s.channels || []).length ? s.channels.map((c: string, i: number) => <Fragment key={i}>{i ? ' ' : ''}<code>{c}</code></Fragment>) : <span className="chip bad">없음</span>],
     ['내부 확인 담당자', s.approver ? <code>{s.approver}</code> : '-'],
-    ['답변 방식', <>{review ? <><span className="chip warn">검토 모드</span> 답변을 담당자가 승인한 뒤 게시</> : <><span className="chip ok">자동 답변</span> 확인된 답변을 원래 스레드에 바로 게시</>} <button type="button" className="mini" data-bot="mode" disabled={busy} onClick={mode}>{review ? '자동 답변으로 바꾸기' : '검토 모드로 바꾸기'}</button></>],
+    ['답변 방식', <>{review ? <><span className="chip warn">검토 모드</span> 답변을 담당자가 승인한 뒤 게시</> : <><span className="chip ok">자동 답변</span> 확인된 답변을 원래 스레드에 바로 게시</>} <button type="button" className="mini" data-bot="mode" disabled={busy} onClick={mode}>{review ? '자동 답변으로 변경' : '검토 모드로 변경'}</button></>],
     ['토큰', tokens],
   ];
   if (s.running) rows.push(['처리 중 문의', active.length ? <ul>{active}</ul> : '없음']);
   if (failures) rows.push(['최근 실패·확인 필요', <>{`${failures}건 `}<span className="hint">아래 전체 상태에서 오류 코드를 볼 수 있습니다.</span></>]);
   if (s.heartbeat && s.running) rows.push(['마지막 신호', tok(new Date(s.heartbeat * 1000).toLocaleTimeString('ko-KR', { hour12: false }))]);
   const stop = async () => {
-    if (!confirm('봇을 중지할까요?\n진행 중인 문의 처리를 마무리하며 종료합니다. 이미 Slack 에 보낸 요청은 되돌리지 않습니다.\n중지된 동안 올라온 새 멘션은 다시 시작해도 가져오지 않습니다. 설정·토큰·기록은 그대로 둡니다.')) return;
+    if (!confirm('봇을 중지할까요?\n진행 중인 문의 처리를 마무리하며 종료합니다. 이미 Slack 에 보낸 요청은 되돌리지 않습니다.\n중지된 동안 올라온 새 멘션은 재시작해도 가져오지 않습니다. 설정·토큰·기록은 그대로 둡니다.')) return;
     await actions.botAction('stop', {}, r => r.result.state === 'stopped' ? <Notice cls="ok">중지했습니다.</Notice>
-      : <Notice cls="warn">진행 중 작업을 마무리하는 중입니다. 잠시 뒤 상태를 다시 확인해 주세요.</Notice>);
+      : <Notice cls="warn">진행 중 작업을 마무리하는 중입니다. 잠시 뒤 상태를 재확인해 주세요.</Notice>);
   };
   const doctorRun = () => {
     const on = !!online.current?.checked;
@@ -175,7 +175,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   return (
     <>
       {head}
-      {s.update_required ? <div className="notice warn">새 버전 실행 환경이 준비됐지만 이전 버전이 실행 중입니다. 중지한 뒤 다시 시작해야 새 버전이 적용됩니다.</div> : null}
+      {s.update_required ? <div className="notice warn">새 버전 실행 환경이 준비됐지만 이전 버전이 실행 중입니다. 중지한 뒤 재시작해야 새 버전이 적용됩니다.</div> : null}
       {startup && !s.healthy ? <div className={`notice ${s.state === 'blocked' ? 'bad' : 'warn'}`}>{startup.message}</div> : null}
       {optional ? (
         <div className="panel confirm"><strong>확인이 필요한 자료 연결</strong><ul>{connections}</ul>
@@ -191,7 +191,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
         <button type="button" className="danger" data-bot="stop" disabled={busy || !s.running} onClick={stop}>중지</button>
         <button type="button" data-bot="doctor" disabled={busy} onClick={doctorRun}>점검</button>
         <label className="hint" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><input type="checkbox" id="doctor-online" ref={online} /> 온라인(Slack 채널 읽기까지)</label>
-        <button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>상태 새로 고침</button>
+        <button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>상태 새로고침</button>
       </div>
       {noteBox}
       {doctor ? <details open={!!doctorBad} style={{ marginTop: 12 }}><summary>{`마지막 점검 결과 (${doctor.online ? '온라인' : '로컬'}, ${new Date(doctor.at * 1000).toLocaleTimeString('ko-KR', { hour12: false })})`}</summary><ChecksTable checks={doctor.checks} /></details> : null}
@@ -246,7 +246,7 @@ function SlackConnectorNotice() {
   useEffect(() => { check(); }, []);
   return (
     <div id="slack-connector">{state && state !== 'ok' && state !== 'unknown' ? (
-      <div className="notice warn">{`Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 ${state === 'not_logged_in' ? '로그인되지 않았습니다' : '없습니다'}. 문의 채널 모니터링과, 봇이 답변할 때 Slack 스레드를 읽는 데 필요합니다. Claude Code 에서 `}<code>/mcp</code> 로 Slack 을 연결한 뒤 <button type="button" className="mini" data-connector-recheck="" onClick={check}>다시 확인</button> 을 눌러 주세요.</div>
+      <div className="notice warn">{`Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 ${state === 'not_logged_in' ? '로그인되지 않았습니다' : '없습니다'}. 문의 채널 모니터링과, 봇이 답변할 때 Slack 스레드를 읽는 데 필요합니다. Claude Code 에서 `}<code>/mcp</code> 로 Slack 을 연결한 뒤 <button type="button" className="mini" data-connector-recheck="" onClick={check}>재확인</button> 을 눌러 주세요.</div>
     ) : null}</div>
   );
 }
@@ -340,16 +340,16 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
   return (
     <>
       <h2 style={{ marginTop: 0 }}>Slack으로 보낼 곳</h2>
-      <p className="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 보내기"를 누르면 여기서 고른 곳으로 내 Slack 연결(Claude 의 Slack 커넥터)로 내 계정이 보냅니다.</p>
+      <p className="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 전송"을 누르면 여기서 고른 곳으로 내 Slack 연결(Claude 의 Slack 커넥터)로 내 계정이 보냅니다.</p>
       {list.length ? <ListTable className="dest-list"><tbody>{list.map((d, i) => (
         <tr key={d.id} data-id={d.id}>
           <td className="num hint">{i + 1}</td>
           <td className="dest-name">{renaming === d.id ? (
             <form className="row" style={{ margin: 0 }} onSubmit={ev => { ev.preventDefault(); change({ action: 'rename', id: d.id, name: renameRef.current?.value }); }}><input type="text" name="name" ref={renameRef} defaultValue={d.name} maxLength={40} /><button className="mini primary">저장</button><button type="button" className="mini" data-cancel="" onClick={() => draw(state)}>취소</button></form>
-          ) : <>{tok(d.name)}{state.default === d.id ? <>{' '}<span className="chip ok" title="보내기 창에서 처음 골라져 있는 곳입니다.">기본</span></> : null}</>}</td>
+          ) : <>{tok(d.name)}{state.default === d.id ? <>{' '}<span className="chip ok" title="전송 창에서 처음 골라져 있는 곳입니다.">기본</span></> : null}</>}</td>
           <td className="nowrap"><span className="chip">{destKind(d)}</span> <code className="hint">{d.target}</code></td>
-          <td className="nowrap" style={{ textAlign: 'right' }}>{state.default === d.id ? '' : <><button type="button" className="mini" data-dest="default" onClick={() => change({ action: 'default', id: d.id })}>기본으로</button>{' '}</>}<button type="button" className="mini" data-dest="rename" onClick={() => setRenaming(d.id)}>이름 바꾸기</button> <button type="button" className="mini danger" data-dest="remove" onClick={() => {
-            if (confirm(`보낼 곳 "${d.name}" 을 목록에서 지울까요? 이미 보낸 메시지는 그대로 남습니다.`)) change({ action: 'remove', id: d.id });
+          <td className="nowrap" style={{ textAlign: 'right' }}>{state.default === d.id ? '' : <><button type="button" className="mini" data-dest="default" onClick={() => change({ action: 'default', id: d.id })}>기본 지정</button>{' '}</>}<button type="button" className="mini" data-dest="rename" onClick={() => setRenaming(d.id)}>이름 변경</button> <button type="button" className="mini danger" data-dest="remove" onClick={() => {
+            if (confirm(`보낼 곳 "${d.name}" 을 목록에서 삭제할까요? 이미 보낸 메시지는 그대로 남습니다.`)) change({ action: 'remove', id: d.id });
           }}>삭제</button></td></tr>
       ))}</tbody></ListTable> : null}
       <form id="dest-add" className="dest-add" ref={formRef} onSubmit={ev => { ev.preventDefault(); submit(); }}>
@@ -392,7 +392,7 @@ export function PageBot() {
       <BotPanel initial={data} />
       <SlackConnectorNotice />
       <div className="panel"><h2 style={{ marginTop: 0 }}>문의 채널 모니터링 (dougle-schedule)</h2>
-        {schedules.length ? <ListTable><thead><tr><th className="num">#</th><th>ID</th><th data-card="main">채널</th><th>상태</th><th>문의</th><th>마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
+        {schedules.length ? <ListTable><thead><tr><th className="num">#</th><th>ID</th><th data-card="main">채널</th><th data-card="state">상태</th><th>문의</th><th data-card="time">마지막 성공 확인</th></tr></thead><tbody>{schedules.map((s, i) => (
           <tr key={i}><td className="num hint">{i + 1}</td><td>{tok(s.id)}</td><td>{tok(s.channel)}</td><td>{tok(s.status)}</td><td>{Object.entries(s.inquiries as Record<string, number>).map(([k, v], j) => <Fragment key={k}>{j ? ' ' : ''}<span className={`chip ${k === 'awaiting_approval' ? 'warn' : ''}`}>{`${k} ${v}`}</span></Fragment>)}</td><td className="nowrap">{s.last_success}</td></tr>
         ))}</tbody></ListTable> : <p className="empty">등록된 모니터링이 없습니다.</p>}</div>
       <DestPanel initial={dests} />

@@ -46,7 +46,7 @@ function QuestionCard({ runId, event }: { runId: string; event: RunEvent }) {
     <div className="approval question"><div><strong>{`${STATUS_ICON.asking} 확인이 필요합니다.`}</strong> 고르거나 직접 입력하면 이어서 진행합니다. 10분 동안 답하지 않으면 추측하지 않고 멈춘 뒤 보고합니다.</div>
       <Markdown text={event.question} />
       {choices.length ? <div className="row actions">{choices.map((c, i) => <button key={i} type="button" data-choice={i} disabled={busy} onClick={() => send(c)}>{c}</button>)}</div> : null}
-      <form className="row answer-form" onSubmit={ev => { ev.preventDefault(); send(input.current?.value || ''); }}><input type="text" name="answer" ref={input} placeholder="직접 입력" autoComplete="off" disabled={busy} /><button className="primary" disabled={busy}>보내기</button></form>
+      <form className="row answer-form" onSubmit={ev => { ev.preventDefault(); send(input.current?.value || ''); }}><input type="text" name="answer" ref={input} placeholder="직접 입력" autoComplete="off" disabled={busy} /><button className="primary" disabled={busy}>전송</button></form>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </div>
   );
@@ -151,7 +151,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       else if (event.kind === 'tool_error') {
         const text = event.text || '';
         const skipped = /permission|denied|can't be checked|requires approval|approve only/i.test(text);
-        step(skipped ? { cls: 'skip', title: text, text: '- 권한 밖이라 건너뜀 (다른 방법으로 다시 시도합니다)' } : { cls: 'err', text: `- 도구 오류: ${text}` });
+        step(skipped ? { cls: 'skip', title: text, text: '- 권한 밖이라 건너뜀 (다른 방법으로 재시도합니다)' } : { cls: 'err', text: `- 도구 오류: ${text}` });
       }
       else if (event.kind === 'connector_needed') m.connectors.push(event);
       else if (event.kind === 'stderr') step({ cls: 'err', text: `- ${event.text}` });
@@ -243,7 +243,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
     // A preparation is never the end of a publish; the job's state is in the head of its first box.
     const isStep = run?.phase === 'prepare' && m.status === 'done';
     const label = isStep ? STATUS_LABEL.step : ({ done: '완료했습니다', failed: '실패했습니다', cancelled: '취소했습니다',
-      interrupted: 'GUI 가 다시 시작되면서 중단됐습니다' } as Record<string, string>)[m.status] || m.status;
+      interrupted: 'GUI 가 재시작되면서 중단됐습니다' } as Record<string, string>)[m.status] || m.status;
     const icon = STATUS_ICON[isStep ? 'step' : m.status];
     progress = <><strong>{`${icon ? icon + ' ' : ''}${label}`}</strong>{took}</>;
   }

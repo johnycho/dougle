@@ -63,12 +63,12 @@ export function PageRuns() {
     <>
       <h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p>
       <div className="panel">
-        {t.roots.length ? <div className="row runs-filter" style={{ margin: '0 0 12px', gap: 6, flexWrap: 'wrap' }} role="radiogroup" aria-label="종류">
+        {t.roots.length ? <div className="runs-filter filter-bar" role="group" aria-label="타입">
           {t.filters.map(([k, label, n]) => (
-            <label key={k} className="pick seg"><input type="radio" name="runs-kind" value={k} checked={runsView.kind === k} onChange={() => { runsView.kind = k; runsView.page = 0; redraw(); }} />{` ${label} `}<span className="hint">{n}</span></label>
+            <button key={k} type="button" className={runsView.kind === k ? 'filter-chip on' : 'filter-chip'} data-kind={k} aria-pressed={runsView.kind === k} onClick={() => { runsView.kind = k; runsView.page = 0; redraw(); }}>{label}<small>{n}</small></button>
           ))}</div> : null}
         {t.roots.length ? <>
-          <ListTable className="runs-table"><thead><tr><th className="num">#</th><th>시각</th><th>종류</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th>상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
+          <ListTable className="runs-table"><thead><tr><th className="num">#</th><th data-card="time" data-label="">시각</th><th data-card="type">타입</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th data-card="state">상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
             const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
             const state = last.phase === 'prepare' && last.status === 'done'
               ? <UnpublishedChip />

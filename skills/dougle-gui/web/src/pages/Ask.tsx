@@ -47,7 +47,7 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
           }} /></div>
         </Fragment>
       ))}</div>
-      <form id="ask" className="panel" onSubmit={ev => { ev.preventDefault(); submit(); }}><textarea name="q" value={q} onChange={ev => setQ(ev.target.value)} onKeyDown={sendOnEnter} placeholder="예: 회송/폐기 배치는 어떤 조건으로 대상을 뽑나요? (Enter 보내기, Shift+Enter 줄바꿈)"></textarea>
+      <form id="ask" className="panel" onSubmit={ev => { ev.preventDefault(); submit(); }}><textarea name="q" value={q} onChange={ev => setQ(ev.target.value)} onKeyDown={sendOnEnter} placeholder="예: 회송/폐기 배치는 어떤 조건으로 대상을 뽑나요? (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
         <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}><button type="button" id="reset" onClick={() => { thread.session = null; thread.items = []; setItems([]); }}>새 대화</button><button className="primary" disabled={busy}>질문하기</button></div>
         {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
       </form>

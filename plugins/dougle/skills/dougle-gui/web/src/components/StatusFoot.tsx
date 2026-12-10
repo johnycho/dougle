@@ -198,7 +198,7 @@ export function StatusFoot() {
 
   const switchGh = async (to: string) => {
     if (to === who.gh) return;
-    if (!confirm(`GitHub 계정을 ${who.gh || '(없음)'} → ${to} 로 바꿀까요? 이후 가져오기·공유하기가 ${to} 계정으로 실행됩니다.`)) return;
+    if (!confirm(`GitHub 계정을 ${who.gh || '(없음)'} → ${to} 로 전환할까요? 이후 가져오기·공유하기가 ${to} 계정으로 실행됩니다.`)) return;
     setSwitching(true);
     try { await api('/api/gh/switch', { body: { login: to } }); } catch (e) { alert(message(errorCode(e as Err))); }
     whoami();
@@ -288,7 +288,7 @@ export function StatusFoot() {
         alert(now.latest ? `최신 버전(${now.installed})입니다.` : '최신 버전을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
         return;
       }
-      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 스킬은 다음 작업부터 새 버전을 쓰고, GUI 는 바로 다시 시작합니다.`)) return;
+      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 스킬은 다음 작업부터 새 버전을 쓰고, GUI 는 바로 재시작합니다.`)) return;
       setPluginButton(<><RunningIcon /> 업데이트 중…</>);
       const after = await api<PluginState & { restarting?: boolean }>('/api/plugin/update', { body: {} });
       if (after.restarting) return awaitRestart(after.installed);
@@ -301,7 +301,7 @@ export function StatusFoot() {
   const st = pluginCard;
   const pluginLabel = st ? (st.update_available ? `v${st.latest} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트') : '';
   const pluginTip = st && st.restart_needed && !st.update_available
-    ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 다시 시작하면 화면에도 적용됩니다.`
+    ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 재시작하면 화면에도 적용됩니다.`
     : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
 
   const toggle = () => setOpen(!open);
@@ -340,7 +340,7 @@ export function StatusFoot() {
           </div>
         ) : null}
         <div className="foot-card" id="plugin">{st ? (
-          <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 다시 시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? `v${st.installed}` : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
+          <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? `v${st.installed}` : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
         ) : <div className="kv" title="Dougle 버전 (스킬과 GUI)"><span className="k">Dougle</span><span className="v"><CheckingText /></span></div>}</div>
         <div className="foot-card" id="env">
           <div className="kv" title={who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.'}><span className="k">Claude</span><span className="v"><i className={`dot ${who.claude.path ? 'ok' : 'bad'}`}></i>{who.claude.path ? claude : '찾지 못함'}</span></div>

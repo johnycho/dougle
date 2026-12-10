@@ -1,7 +1,10 @@
+/// <reference types="vite/client" />
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import css from '../app.css?raw';
 import { ListTable } from '../components/ui';
 import { PageSources } from '../pages/Knowledge';
+import { PageRuns } from '../pages/Runs';
 import { stubFetch } from './fetchStub';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -38,6 +41,54 @@ describe('목록 표의 모바일 카드', () => {
     rerender(table(['S001', 'S002']));
     expect(cells()[3].dataset.card).toBe('main');
     expect(cells()[2].dataset.label).toBe('ID');
+  });
+
+  it('carries the time, type and state marks to the cells and marks a cell with nothing to say', () => {
+    render(<ListTable><thead><tr><th data-card="time" data-label="">시각</th><th data-card="type">타입</th><th data-card="main">내용</th><th>비고</th><th>선택</th><th data-card="state">상태</th></tr></thead>
+      <tbody><tr><td>12. 09. 15:05</td><td>질문</td><td>제목</td><td><span className="hint">-</span></td><td><input type="checkbox" /></td><td>✅ 완료</td></tr>
+        <tr><td>12. 09. 14:03</td><td>연결</td><td>제목 2</td><td>실행 못 한 도구 1</td><td></td><td>❌ 실패</td></tr></tbody></ListTable>);
+    const rows = [...document.querySelectorAll('tbody tr')].map(tr => [...tr.children] as HTMLElement[]);
+    expect(rows[0].map(c => c.dataset.card ?? null)).toEqual(['time', 'type', 'main', null, null, 'state']);
+    expect(rows[0][0].dataset.label).toBe('');
+    // A lone '-' and an empty cell are left out of the card; a cell holding only a control is not.
+    expect(rows.map(r => r.map(c => 'empty' in c.dataset))).toEqual([[false, false, false, true, false, false], [false, false, false, false, true, false]]);
+  });
+
+  it('작업 기록 names the type column 타입, shows the time bare and marks the card order', async () => {
+    stubFetch({ '/api/runs': [
+      { id: '000000000001', kind: 'ask', phase: 'run', title: '입하 확정 조건', status: 'done', created: 1796800000 },
+      { id: '000000000002', kind: 'connect', phase: 'run', title: '저장소 연결', status: 'failed', created: 1796790000, denials: [{ tool: 'Bash', detail: 'x' }] },
+    ] });
+    render(<PageRuns />);
+    await screen.findByText('입하 확정 조건');
+    expect([...document.querySelectorAll('.runs-table thead th')].map(th => th.textContent)).toEqual(['#', '시각', '타입', '내용', '비고', '상태']);
+    expect(document.querySelector('.runs-filter')?.getAttribute('aria-label')).toBe('타입');
+    // The type filter is a row of chips without a radio dot; the chosen one is the pressed (filled) chip.
+    const chips = [...document.querySelectorAll('.runs-filter button.filter-chip')];
+    expect(chips.map(c => [c.textContent, c.getAttribute('aria-pressed'), c.classList.contains('on')])).toEqual([['전체2', 'true', true], ['질문1', 'false', false], ['연결1', 'false', false]]);
+    expect(document.querySelector('.runs-filter input')).toBeNull();
+    expect(document.body.textContent).not.toContain('종류');
+    const cells = [...document.querySelectorAll('.runs-table tbody tr:first-child td')] as HTMLElement[];
+    expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([[null, '#'], ['time', ''], ['type', '타입'], ['main', '내용'], [null, '비고'], ['state', '상태']]);
+    // The first job denied nothing: its 비고 is '-', which the card leaves out.
+    expect('empty' in cells[4].dataset).toBe(true);
+    expect(cells[5].textContent).toBe('✅ 완료');
+  });
+
+  it('draws cards at 640px and narrower: first line, then time, type, state, with a bare time and a 20px box', () => {
+    const phone = css.slice(css.indexOf('@media (max-width: 640px)'));
+    expect(css).toContain('@media (max-width: 640px)');
+    expect(css).not.toContain('max-width: 600px');
+    const rule = (selector: string) => (phone.split('\n').find(line => line.trim().startsWith(`.table-scroll > table.list:has(> thead) > tbody > ${selector} {`)) || '');
+    expect(rule('tr > td[data-card="main"]')).toMatch(/order: -4;.*font-size: 15px; font-weight: 600;.*-webkit-line-clamp: 3/);
+    expect(rule('tr > td[data-card="time"]')).toContain('order: -3');
+    expect(rule('tr > td[data-card="type"]')).toContain('order: -2');
+    expect(rule('tr > td[data-card="state"]')).toContain('order: -1');
+    expect(rule('tr')).toMatch(/gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var\(--line\)/);
+    expect(rule('tr > td::before')).toMatch(/content: attr\(data-label\); margin-right: 6px; color: var\(--muted\); font-size: 12px/);
+    expect(phone).toContain('tr > td[data-label=""]::before');
+    expect(phone).toMatch(/td\.num,\n.*td\[data-empty\] \{ display: none; \}/);
+    expect(phone).toContain('input[type=checkbox] { width: 20px; height: 20px; margin: 0; }');
   });
 
   it('leaves a table without a header row alone', () => {

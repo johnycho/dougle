@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('error messages', () => {
   it('maps every known code to its Korean message and names an unknown one', () => {
-    expect(message('another_run_active')).toBe('다른 작업이 실행 중입니다. 끝난 뒤 다시 시도해 주세요.');
+    expect(message('another_run_active')).toBe('다른 작업이 실행 중입니다. 끝난 뒤 재시도해 주세요.');
     expect(message('send_target_required')).toBe(ERRORS.send_target_required);
     expect(message('mystery')).toBe('요청을 처리하지 못했습니다 (mystery).');
     expect(Object.values(ERRORS).every(text => text.length > 0)).toBe(true);

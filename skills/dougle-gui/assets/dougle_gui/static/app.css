@@ -363,6 +363,14 @@ details summary:hover { color: var(--accent); }
 .pick.seg.disabled { opacity: .55; cursor: not-allowed; }
 /* A count or note inside a choice sits on the label's line, without the hint's own top margin. */
 .pick .hint { margin: 0; }
+/* A list table's select box: on a phone its label is the 38px touch area around the 20px box (see the phone rules). */
+.box-hit { display: contents; }
+/* 작업 기록's type filter: chips without a radio dot; the chosen one is filled. Same shape as the deploy dashboard's. */
+.filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.filter-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 550; line-height: 20px; box-shadow: none; }
+.filter-chip small { display: inline-flex; align-items: center; justify-content: center; margin: 0 0 0 2px; padding: 0 7px; min-width: 20px; height: 18px; line-height: 18px; border-radius: 999px; background: var(--code); color: var(--muted); font-size: 12px; font-weight: 600; }
+.filter-chip.on, .filter-chip.on:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.filter-chip.on small { background: var(--accent-text); color: var(--accent); }
 /* The # column numbering the rows of a list table. */
 table.list .num { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.list td.num { margin: 0; font-size: inherit; }
@@ -449,42 +457,64 @@ table.pkg-info details ul { margin-top: 4px; }
 }
 
 /* ---- phones: nothing scrolls sideways -------------------------------------------------
-   A list table with a header row becomes cards, as johny-dev's /blog board does: the header row is hidden, the
-   `data-card="main"` cell takes the first line, and the other cells follow as a meta line, each after its column's
-   name (`data-label`, set by ListTable). A select-all column's box sits at the card's left edge. */
-@media (max-width: 600px) {
+   A list table with a header row becomes cards, as johny-dev's /blog board does: the header row is hidden and the
+   `data-card="main"` cell takes the first line (bold, three lines at most). The other cells follow as one wrapping
+   meta line: time, type, state, then the rest in table order, each after its column's name (`data-label`, set by
+   ListTable; a bare time has none). The row number and cells with nothing to say are left out. A select-all
+   column's box sits at the card's left edge. The deploy dashboard's cards use the same numbers. */
+@media (max-width: 640px) {
   .table-scroll > table.list:has(> thead) { display: block; overflow: visible; }
   .table-scroll > table.list:has(> thead) > thead { display: none; }
   .table-scroll > table.list:has(> thead) > tbody { display: block; }
-  .table-scroll > table.list:has(> thead) > tbody > tr { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.list:has(> thead) > tbody > tr { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .table-scroll > table.list:has(> thead) > tbody > tr:last-child { border-bottom: none; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td { display: block; width: auto; min-width: 0; max-width: 100%; padding: 0; border: none; font-size: 13px; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td::before { content: attr(data-label); margin-right: 6px; color: var(--muted); font-size: 12px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td { display: block; width: auto; min-width: 0; max-width: 100%; padding: 0; border: none; font-size: 13px; line-height: 1.5; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td::before { content: attr(data-label); margin-right: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-label=""]::before,
-  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card]::before { content: none; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td.num { display: none; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"] { order: -1; flex: 1 0 100%; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-  .table-scroll > table.list:has(> thead) > tbody > tr:has(> td[data-card="check"]) { padding-left: 34px; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="check"] { position: absolute; left: 4px; top: 13px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"]::before,
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="check"]::before { content: none; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td.num,
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-empty] { display: none; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"] { order: -4; flex: 1 0 100%; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="time"] { order: -3; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="type"] { order: -2; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="state"] { order: -1; }
+  .table-scroll > table.list:has(> thead) > tbody > tr:has(> td[data-card="check"]) { padding-left: 30px; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="check"] { position: absolute; left: 0; top: 13px; line-height: 0; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td.observed { flex-basis: 100%; }
   /* Of a hidden header row only the select-all box stays, named, above the cards. */
   .table-scroll > table.list > thead:has(th[data-card="check"]) { display: block; }
   .table-scroll > table.list > thead:has(th[data-card="check"]) th { display: none; }
-  .table-scroll > table.list > thead:has(th[data-card="check"]) th[data-card="check"] { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border: none; color: var(--muted); font-size: 13px; font-weight: 500; }
+  .table-scroll > table.list > thead:has(th[data-card="check"]) th[data-card="check"] { display: flex; align-items: center; gap: 10px; padding: 6px 0; border: none; color: var(--muted); font-size: 13px; font-weight: 500; }
   .table-scroll > table.list > thead th[data-card="check"]::after { content: '모두 선택'; }
   .table-scroll > table.list input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
-  /* Fingers need about 40px: the top bar's buttons and the fold-out lines grow on a phone. */
-  .topbar .icon-btn { width: 40px; height: 40px; }
+  .table-scroll > table.list .box-hit { display: grid; place-items: center; width: 38px; height: 38px; margin: -9px; cursor: pointer; }
+  .table-scroll > table.list > thead th[data-card="check"] .box-hit { margin-right: 0; }
+  /* Fingers need about 38px: icon buttons, the menu's lines, the status panel's controls, choices and fold-out
+     lines grow on a phone, and nothing is smaller than 12px. */
+  .icon-btn { width: 40px; height: 40px; }
+  .nav-toggle { width: 38px; height: 38px; }
+  .side a[data-nav] { min-height: 40px; }
+  .side-foot button.mini, .side-foot .status-summary { min-height: 38px; }
+  .side-foot .switcher { display: inline-grid; place-items: center; min-width: 38px; min-height: 38px; }
+  .side-foot .switch-row { align-items: center; min-height: 38px; }
+  .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { min-height: 38px; }
+  label > input[type=checkbox]:not(.switch), label > input[type=radio] { width: 18px; height: 18px; flex: none; }
+  .filter-chip { min-height: 38px; padding: 4px 14px; }
+  /* A placeholder longer than its field ends in an ellipsis. */
+  input[type=text] { text-overflow: ellipsis; }
   .remove-bar { top: calc(57px + env(safe-area-inset-top)); }
   details > summary { padding: 9px 0; }
   /* 상태 안내: the chip column only as wide as a chip, so the explanation gets the rest. */
   .legend td:first-child { width: 7.5em; }
-  /* 작업 기록: a long question shows its first three lines; the whole of it is on the job's page. */
-  .runs-table td[data-card="main"] a { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  /* Slack 보낼 곳 (no header row): name and target on one line, the row's buttons below at full width. */
+  /* 정리하기's impact table: its long row names wrap, so the numbers stay on the screen. */
+  table.pkg-info.impact th { width: 70%; white-space: normal; }
+  /* Slack 보낼 곳 (no header row): the name on the first line, its kind and target next, the row's buttons below at full width. */
   .table-scroll > table.dest-list, .table-scroll > table.dest-list > tbody { display: block; }
-  .table-scroll > table.dest-list > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
-  .table-scroll > table.dest-list > tbody > tr > td { display: block; padding: 0; border: none; min-width: 0; }
+  .table-scroll > table.dest-list > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.dest-list > tbody > tr > td { display: block; padding: 0; border: none; min-width: 0; font-size: 13px; line-height: 1.5; }
+  .table-scroll > table.dest-list > tbody > tr > td.dest-name { flex: 1 0 100%; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
   .table-scroll > table.dest-list > tbody > tr > td.num { display: none; }
   .table-scroll > table.dest-list > tbody > tr > td:last-child { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .table-scroll > table.dest-list .dest-name .row { flex-wrap: wrap; }

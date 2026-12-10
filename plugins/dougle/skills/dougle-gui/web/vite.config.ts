@@ -36,5 +36,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     include: ['src/**/*.test.{ts,tsx}'],
+    // Tests read the stylesheet's text (app.css?raw) to check the phone layout's rules.
+    css: { include: [/app\.css/] },
   },
 });

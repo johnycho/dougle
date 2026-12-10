@@ -77,7 +77,7 @@ export function PageKnowledge() {
       </div>
       <Legend kind="knowledge" />
       {bindings.length ? <div className="panel"><h2 style={{ marginTop: 0 }}>연결된 팀 지식 저장소</h2>
-        <ListTable><thead><tr><th className="num">#</th><th data-card="main">저장소</th><th>지식 패키지</th><th title="팀 저장소에서 마지막으로 가져온 커밋">가져온 버전</th><th>가져온 일시</th><th title="이 PC에서 마지막으로 올린 커밋">올린 버전</th><th>상태</th></tr></thead><tbody>{bindings.map((b, i) => (
+        <ListTable><thead><tr><th className="num">#</th><th data-card="main">저장소</th><th>지식 패키지</th><th title="팀 저장소에서 마지막으로 가져온 커밋">가져온 버전</th><th data-card="time">가져온 일시</th><th title="이 PC에서 마지막으로 올린 커밋">올린 버전</th><th data-card="state">상태</th></tr></thead><tbody>{bindings.map((b, i) => (
           <tr key={b.id || b.repository + b.project}>
             <td className="num hint">{i + 1}</td>
             <td><a href={`https://${b.repository}`} target="_blank" rel="noopener noreferrer">{tok(b.repository.replace(/^github\.com\//, ''))}</a></td>
@@ -87,7 +87,7 @@ export function PageKnowledge() {
             <td>{b.published ? <CommitLink repository={b.repository} sha={b.published} /> : '없음'}</td>
             <td>{b.pending ? <span className="chip warn">작업 미완료</span> : <span className="chip ok">정상</span>}</td></tr>
         ))}</tbody></ListTable>
-        <HintList summary="지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving)." points={['저장소 하나에 여러 패키지가 있을 수 있습니다.', "팀 지식 저장소에서 가져온 내용은 이 PC에서 원본을 직접 확인한 것이 아니라 모두 '재확인 필요'로 표시됩니다.", '관련 질문을 하면 그때 원본을 다시 확인하고 답합니다.']} /></div> : null}
+        <HintList summary="지식 패키지는 팀 저장소에 공유되는 단위입니다(예: receiving)." points={['저장소 하나에 여러 패키지가 있을 수 있습니다.', "팀 지식 저장소에서 가져온 내용은 이 PC에서 원본을 직접 확인한 것이 아니라 모두 '재확인 필요'로 표시됩니다.", '관련 질문을 하면 그때 원본을 재확인하고 답합니다.']} /></div> : null}
       <Search />
       <h2>{`토픽 ${topics.length}개`}</h2>
       <div className="grid">{topics.map(t => (
@@ -155,7 +155,7 @@ export function PageSources() {
     <>
       <h1>소스</h1><p className="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
       <Legend kind="source" />
-      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th className="fit">ID</th><th className="target" data-card="main">대상</th><th className="fit">상태</th><th className="observed">관찰</th></tr></thead><tbody>
+      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th className="fit">ID</th><th className="target" data-card="main">대상</th><th className="fit" data-card="state">상태</th><th className="observed">관찰</th></tr></thead><tbody>
         {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="observed"><ObservedList observed={s.observed} location={s.location} /></td></tr>)}
       </tbody></ListTable>
         {sources.length ? null : <p className="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>}</div>
