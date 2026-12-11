@@ -54,7 +54,7 @@ export function frameError(doc: Document): string | null {
 
 // The skill's last line: {"date":…,"no":…,"title":…,"file":…,"verified":{"checked":…,"removed":…}} on success,
 // {"date":…,"error":…} on failure.
-export function issueLine(text: string | null | undefined): { date: string; no?: number; title?: string; error?: string; verified?: Issue['verified'] } | null {
+export function issueLine(text: string | null | undefined): { date: string; no?: number; title?: string; file?: string; error?: string; verified?: Issue['verified'] } | null {
   const lines = String(text || '').trim().split('\n').map(l => l.trim()).filter(Boolean);
   const last = lines[lines.length - 1] || '';
   if (!last.startsWith('{')) return null;
@@ -62,15 +62,36 @@ export function issueLine(text: string | null | undefined): { date: string; no?:
     const data = JSON.parse(last);
     if (!data || typeof data.date !== 'string' || !isDate(data.date)) return null;
     return { date: data.date, no: typeof data.no === 'number' ? data.no : undefined,
-      title: typeof data.title === 'string' ? data.title : undefined, error: typeof data.error === 'string' ? data.error : undefined,
+      title: typeof data.title === 'string' ? data.title : undefined, file: typeof data.file === 'string' ? data.file : undefined, error: typeof data.error === 'string' ? data.error : undefined,
       verified: verifiedText(data.verified) ? data.verified : undefined };
   } catch (_) { return null; }
 }
 
-// How a link or a heading names an issue: "2026-12-11 · 1호 · 재고실사: 장부 수량과 …" (the title whole; the page
-// wraps it). Parts that are not known yet (a run's line without a number or title) are left out.
-export function issueLabel(issue: { date: string; no?: number | null; title?: string | null }): string {
-  return [issue.date, issue.no ? `${issue.no}호` : '', (issue.title || '').trim()].filter(Boolean).join(' · ');
+// The topic part of an issue's address and file name: the title before its ':' with no character a file name
+// cannot hold (/ \\ : * ? " < > | and controls), spaces as '-', '-' and '.' trimmed, at most 40 characters.
+// An index entry whose file already names its topic (`<date>_<topic>.html`) gives that topic.
+export function issueTopic(issue: { date: string; title?: string | null; file?: string | null }): string {
+  const prefix = `${issue.date}_`;
+  const file = issue.file || '';
+  if (file.startsWith(prefix) && file.endsWith('.html') && file.length > prefix.length + 5) return file.slice(prefix.length, -5);
+  const head = (issue.title || '').split(':')[0];
+  const cleaned = head.replace(/[/\\:*?"<>|\u0000-\u001f\u007f-\u009f]/g, '').trim().replace(/\s+/g, '-');
+  return Array.from(cleaned.replace(/^[-.]+|[-.]+$/g, '')).slice(0, 40).join('').replace(/[-.]+$/, '');
+}
+
+// The GUI address of an issue: #/magazine/2026-12-11_재고실사 (just the date when there is no topic). The page finds
+// the issue by the first ten characters, so an old date-only address or a changed topic still opens it.
+export function issuePath(issue: { date: string; title?: string | null; file?: string | null }): string {
+  const topic = issueTopic(issue);
+  return `#/magazine/${issue.date}${topic ? `_${encodeURIComponent(topic)}` : ''}`;
+}
+
+// The date an issue address names: its first ten characters.
+export const routeDate = (route: string) => route.slice(0, 10);
+// Two addresses that differ only in how their Korean is encoded are the same.
+export function sameAddress(a: string, b: string): boolean {
+  const plain = (v: string) => { try { return decodeURIComponent(v); } catch (_) { return v; } };
+  return plain(a) === plain(b);
 }
 
 // "검증 42항목 · 뺀 항목 3" for valid counts, '' otherwise.

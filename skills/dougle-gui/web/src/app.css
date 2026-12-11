@@ -347,15 +347,27 @@ details summary:hover { color: var(--accent); }
 .chain > .run + .run, .chain > .panel { margin-top: 12px; }
 /* 진행 과정 as a terminal window, dark in both themes. Contrast on #0d1117: text 16.0:1, time and prompt 5.1:1,
    tool 9.7:1, error 7.5:1, skipped 6.2:1 (its tag 9.7:1), allowed and done 12.3:1; the bar 5.6:1 (all above 4.5:1). */
-.term { margin: 6px 0; border: 1px solid #30363d; border-radius: var(--radius-sm); overflow: hidden; background: #0d1117; }
-.term-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #161b22; border-bottom: 1px solid #30363d; color: #8b949e; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* Always open, 80 columns by 24 lines like a new macOS Terminal window: the font is set on the window, so 80ch is 80
+   characters of it; a narrower page shrinks it (no sideways page scroll). */
+.term { --term-lh: 1.55; position: relative; width: var(--term-w, calc(80ch + 26px)); max-width: 100%; min-width: min(calc(40ch + 26px), 100%); margin: 6px 0; border: 1px solid #30363d; border-radius: var(--radius-sm); overflow: hidden; background: #0d1117; font: 12px/var(--term-lh) ui-monospace, SFMono-Regular, Menlo, monospace; }
+.term-bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; background: #161b22; border-bottom: 1px solid #30363d; color: #8b949e; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.term-dots { display: inline-flex; gap: 6px; }
 .term-bar i { width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
 .term-bar i:nth-child(2) { background: #febc2e; }
 .term-bar i:nth-child(3) { background: #28c840; }
-.term-bar span { margin-left: 6px; }
-.steps { color: #e6edf3; background: #0d1117; max-height: 260px; overflow-y: auto; overflow-x: hidden; margin: 0; padding: 8px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55; scrollbar-color: #30363d #0d1117; }
-.steps:empty { display: none; }
-.steps div { padding: 1px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term-name { margin-left: 6px; }
+/* The wrap switch: dim when off, bright with a ring when on. */
+.term-btn { display: inline-grid; place-items: center; width: 24px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: #8b949e; box-shadow: none; }
+.term-btn:hover { color: #e6edf3; background: #21262d; }
+.term-wrap { margin-left: auto; }
+.term-wrap[aria-pressed="true"] { color: #e6edf3; border-color: #30363d; background: #21262d; }
+.steps { color: #e6edf3; background: #0d1117; height: var(--term-h, calc(24 * var(--term-lh) * 1em + 16px)); min-height: calc(6 * var(--term-lh) * 1em + 16px); max-height: 85vh; overflow-y: auto; overflow-x: hidden; margin: 0; padding: 8px 12px; font: inherit; scrollbar-color: #30363d #0d1117; }
+.term[data-wrap="off"] .steps { overflow-x: auto; }
+/* The corner to drag (or move with the arrow keys): width and height; on a phone only the height. */
+.term-grip { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: none; border-radius: 0; background: none; color: #8b949e; box-shadow: none; cursor: nwse-resize; touch-action: none; }
+.term-grip:hover, .term-grip:focus-visible { color: #e6edf3; }
+.term[data-wrap="off"] .steps div { white-space: pre; overflow-wrap: normal; width: max-content; min-width: 100%; }
+.steps div { padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .steps .ts { color: #7d8590; margin-right: 8px; font-variant-numeric: tabular-nums; }
 .steps .ts:empty { display: none; }
 .steps .ps { color: #7d8590; margin-right: 6px; }
@@ -579,4 +591,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .thread .q { overflow-wrap: anywhere; }
   /* The answer grows with the page instead of scrolling in a box of its own, so it reads from its first line. */
   .run .answer { max-height: none; overflow-y: visible; padding-right: 0; }
+  /* The terminal keeps the page's width; its corner changes the height only. */
+  .term { width: 100%; }
+  .term-grip { cursor: ns-resize; }
 }

@@ -1,9 +1,10 @@
 /// <reference types="vite/client" />
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import css from '../app.css?raw';
+import runBox from '../components/RunBox.tsx?raw';
 import { SendPanel } from '../components/SlackSend';
-import { Terminal, type Step } from '../components/Terminal';
+import { clampSize, DEFAULT_SIZE, MIN_SIZE, savedSize, savedWrap, SIZE_KEY, Terminal, WRAP_KEY, type Step } from '../components/Terminal';
 import { COPY_SHOWN_MS, CopyButton } from '../components/ui';
 import { stubFetch } from './fetchStub';
 
@@ -22,7 +23,7 @@ describe('진행 과정 터미널', () => {
       { kind: 'done', tag: '종료', text: '완료' },
     ];
     render(<Terminal steps={steps} />);
-    expect(document.querySelectorAll('.term > .term-bar i').length).toBe(3);
+    expect(document.querySelectorAll('.term > .term-bar .term-dots i').length).toBe(3);
     const lines = [...document.querySelectorAll('.term .steps > .line')] as HTMLElement[];
     expect(lines.map(l => l.className)).toEqual(['line tool', 'line err', 'line skip', 'line ok', 'line done']);
     expect(lines.map(l => l.querySelector('.tag')?.textContent)).toEqual(['Bash', '도구 오류', '건너뜀', '승인', '종료']);
@@ -34,15 +35,152 @@ describe('진행 과정 터미널', () => {
     expect(document.querySelector('.steps')?.getAttribute('role')).toBe('log');
   });
 
-  it('stays a dark terminal in both themes, wraps long lines and never scrolls sideways', () => {
-    expect(rule('.steps')).toMatch(/color: #e6edf3; background: #0d1117;.*overflow-y: auto; overflow-x: hidden;.*font-family: ui-monospace/);
+  it('stays a dark terminal in both themes and wraps long lines by default', () => {
+    expect(rule('.steps')).toMatch(/color: #e6edf3; background: #0d1117;.*overflow-y: auto; overflow-x: hidden;.*font: inherit/);
     expect(rule('.term')).toContain('background: #0d1117');
+    expect(rule('.term')).toContain('font: 12px/var(--term-lh) ui-monospace');
     expect(rule('.steps div')).toContain('white-space: pre-wrap; overflow-wrap: anywhere');
     // The terminal's colours are fixed values, not theme variables, so a light page keeps it dark.
-    for (const sel of ['.steps', '.steps .ts', '.steps .tool .tag', '.steps .err, .steps .err .tag', '.steps .skip', '.steps .ok .tag, .steps .done .tag']) {
-      expect(rule(sel)).not.toContain('var(--');
+    for (const sel of ['.term', '.steps', '.steps .ts', '.steps .tool .tag', '.steps .err, .steps .err .tag', '.steps .skip', '.steps .ok .tag, .steps .done .tag']) {
+      expect(rule(sel)).not.toMatch(/var\(--(?!term-|radius)/);
     }
     expect(rule('.steps .err, .steps .err .tag')).toContain('#ff7b72');
+  });
+
+  it('is 80 columns by 24 lines like a new macOS Terminal window, narrower only when the page is', () => {
+    // 80ch of the window's own monospace font plus the 12px side padding and the 1px border on each side.
+    expect(rule('.term')).toMatch(/--term-lh: 1\.55; position: relative; width: var\(--term-w, calc\(80ch \+ 26px\)\); max-width: 100%; min-width: min\(calc\(40ch \+ 26px\), 100%\);/);
+    // 24 lines of the same line height plus the 8px top and bottom padding; past that the log scrolls down.
+    expect(rule('.steps')).toMatch(/height: var\(--term-h, calc\(24 \* var\(--term-lh\) \* 1em \+ 16px\)\); min-height: calc\(6 \* var\(--term-lh\) \* 1em \+ 16px\); max-height: 85vh;.*padding: 8px 12px;/);
+    expect(rule('.steps div')).toContain('padding: 0;');
+  });
+
+  it('is always open: no fold, no summary line', () => {
+    render(<Terminal steps={[{ kind: 'tool', tag: 'Bash', text: 'ls' }]} />);
+    expect(document.querySelector('details, summary')).toBeNull();
+    expect(screen.getByRole('log', { name: '진행 과정' }).textContent).toContain('Bash ls');
+    expect(css).not.toMatch(/details\.log|\.log summary/);
+    // Every screen shows a run's progress through the run box, which draws the terminal without a fold.
+    expect(runBox).toContain('<Terminal steps={m.steps} logRef={stepsRef} />');
+    expect(runBox).not.toMatch(/<details|<summary>진행 과정/);
+  });
+
+  it('switches between wrapping and one line with sideways scroll, and remembers the choice per browser', () => {
+    const kept = new Map<string, string>();
+    const localStorage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } };
+    vi.stubGlobal('localStorage', localStorage);
+    expect(rule('.term[data-wrap="off"] .steps')).toContain('overflow-x: auto');
+    expect(rule('.term[data-wrap="off"] .steps div')).toContain('white-space: pre; overflow-wrap: normal;');
+    render(<Terminal steps={[]} />);
+    const term = document.querySelector('.term') as HTMLElement;
+    const button = screen.getByRole('button', { name: '줄바꿈' });
+    expect(term.dataset.wrap).toBe('on');
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.title).toMatch(/^줄바꿈 켜짐/);
+    fireEvent.click(button);
+    expect(term.dataset.wrap).toBe('off');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.title).toMatch(/^줄바꿈 꺼짐/);
+    expect(localStorage.getItem(WRAP_KEY)).toBe('off');
+    cleanup();
+    // A new terminal (another run, a reload) starts with the remembered choice.
+    render(<Terminal steps={[]} />);
+    expect((document.querySelector('.term') as HTMLElement).dataset.wrap).toBe('off');
+    fireEvent.click(screen.getByRole('button', { name: '줄바꿈' }));
+    expect(localStorage.getItem(WRAP_KEY)).toBe('on');
+  });
+
+  it('still switches when the browser refuses storage, starting from wrapping', () => {
+    const refuse = () => { throw new Error('SecurityError'); };
+    vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse });
+    expect(savedWrap()).toBe(true);
+    render(<Terminal steps={[]} />);
+    const button = screen.getByRole('button', { name: '줄바꿈' });
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('터미널 크기 조절', () => {
+  const memory = () => {
+    const kept = new Map<string, string>();
+    const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } };
+    vi.stubGlobal('localStorage', store);
+    return kept;
+  };
+  // jsdom has no PointerEvent: a mouse event with a pointer id stands in, so the pointer's position reaches the grip.
+  class FakePointer extends MouseEvent { pointerId: number; constructor(type: string, init: MouseEventInit & { pointerId?: number } = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; } }
+  beforeEach(() => { vi.stubGlobal('PointerEvent', FakePointer); });
+  const vars = (el: Element) => [(el as HTMLElement).style.getPropertyValue('--term-w'), (el as HTMLElement).style.getPropertyValue('--term-h')];
+
+  it('keeps a size between 40 columns by 6 lines and the page width (or 85% of the window height)', () => {
+    expect(DEFAULT_SIZE).toEqual({ w: 602, h: 462 });
+    expect(MIN_SIZE).toEqual({ w: 314, h: 128 });
+    expect(clampSize({ w: 100, h: 20 }, { w: 900, h: 700 })).toEqual({ w: 314, h: 128 });
+    expect(clampSize({ w: 2000, h: 5000 }, { w: 900, h: 700 })).toEqual({ w: 900, h: 700 });
+    expect(clampSize({ w: 700.4, h: 300.6 }, { w: 900, h: 700 })).toEqual({ w: 700, h: 301 });
+    expect(clampSize({ h: 300 }, { w: 900, h: 700 })).toEqual({ w: undefined, h: 300 });
+    // A page narrower than the minimum keeps the minimum (CSS then holds it at 100%).
+    expect(clampSize({ w: 500 }, { w: 200, h: 700 }).w).toBe(314);
+  });
+
+  it('resizes from its corner by dragging, keeps the size per browser and restores it in a new terminal', () => {
+    const kept = memory();
+    render(<Terminal steps={[]} />);
+    const term = document.querySelector('.term') as HTMLElement;
+    expect(vars(term)).toEqual(['', '']);
+    const grip = screen.getByRole('button', { name: '터미널 크기 조절' });
+    fireEvent.pointerDown(grip, { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerMove(grip, { clientX: 200, clientY: 50, pointerId: 1 });
+    // While dragging the window follows the pointer; the size is kept only when the pointer is let go.
+    expect(vars(term)).toEqual(['702px', '412px']);
+    expect(kept.has(SIZE_KEY)).toBe(false);
+    fireEvent.pointerUp(grip, { clientX: 260, clientY: 40, pointerId: 1 });
+    expect(vars(term)).toEqual(['762px', '402px']);
+    expect(JSON.parse(kept.get(SIZE_KEY) || '{}')).toEqual({ w: 762, h: 402 });
+    cleanup();
+    render(<Terminal steps={[]} />);
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['762px', '402px']);
+    expect(savedSize()).toEqual({ w: 762, h: 402 });
+  });
+
+  it('goes back to 80 columns by 24 lines with 기본 크기, and every terminal on the page takes the same size', () => {
+    const kept = memory();
+    render(<><Terminal steps={[]} /><Terminal steps={[]} /></>);
+    const [one, two] = [...document.querySelectorAll('.term')];
+    const grip = screen.getAllByRole('button', { name: '터미널 크기 조절' })[0];
+    fireEvent.keyDown(grip, { key: 'ArrowDown' });
+    fireEvent.keyDown(grip, { key: 'ArrowRight' });
+    expect(vars(one)).toEqual(['660px', '481px']);
+    expect(vars(two)).toEqual(vars(one));
+    const reset = screen.getAllByRole('button', { name: '기본 크기' })[1];
+    expect(reset.getAttribute('title')).toContain('80열 × 24줄');
+    fireEvent.click(reset);
+    expect(vars(one)).toEqual(['', '']);
+    expect(vars(two)).toEqual(['', '']);
+    expect(kept.has(SIZE_KEY)).toBe(false);
+  });
+
+  it('changes only the height on a phone', () => {
+    memory();
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('640px'), media: q, addEventListener() {}, removeEventListener() {} }));
+    render(<Terminal steps={[]} />);
+    const grip = screen.getByRole('button', { name: '터미널 크기 조절' });
+    fireEvent.pointerDown(grip, { clientX: 100, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(grip, { clientX: 300, clientY: 160, pointerId: 1 });
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '522px']);
+    expect(css.slice(css.indexOf('@media (max-width: 640px)'))).toContain('  .term { width: 100%; }');
+  });
+
+  it('still resizes when the browser refuses storage', () => {
+    const refuse = () => { throw new Error('SecurityError'); };
+    vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse, removeItem: refuse });
+    expect(savedSize()).toEqual({});
+    render(<Terminal steps={[]} />);
+    fireEvent.keyDown(screen.getByRole('button', { name: '터미널 크기 조절' }), { key: 'ArrowUp' });
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '443px']);
+    fireEvent.click(screen.getByRole('button', { name: '기본 크기' }));
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '']);
   });
 });
 

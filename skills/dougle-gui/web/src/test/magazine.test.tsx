@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fitFrame, frameError, isDate, issueLabel, issueLine, issueSrc, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
+import { fitFrame, frameError, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
@@ -30,12 +30,12 @@ describe('매거진 목록', () => {
     await screen.findByText('입하를 확정하면 WMS 재고가 생깁니다.');
     expect([...document.querySelectorAll('.magazine-table thead th')].map(th => th.textContent)).toEqual(['호', '날짜', '제목', '요약']);
     const rows = [...document.querySelectorAll('.magazine-table tbody tr')];
-    expect(rows.map(r => r.querySelector('a')?.getAttribute('href'))).toEqual(['#/magazine/2026-12-10', '#/magazine/2026-12-09']);
+    // Each issue's address carries its topic (made from the title when its file has none).
+    expect(rows.map(r => decodeURIComponent(r.querySelector('a')?.getAttribute('href') || ''))).toEqual(['#/magazine/2026-12-10_입하-확정과-재고', '#/magazine/2026-12-09_회송-메일']);
     const cells = [...rows[0].children] as HTMLElement[];
     expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([[null, '호'], ['time', ''], ['main', '제목'], [null, '요약']]);
     expect(cells[0].textContent).toBe('제2호');
-    // The link names the issue by date, number and its whole title.
-    expect(rows.map(r => r.querySelector('a')?.textContent)).toEqual(['2026-12-10 · 2호 · 입하 확정과 재고', '2026-12-09 · 1호 · 회송 메일']);
+    expect(rows.map(r => r.querySelector('a')?.textContent)).toEqual(['입하 확정과 재고', '회송 메일']);
     expect(rows[0].textContent).toContain('입하를 확정하면 WMS 재고가 생깁니다.');
   });
 
@@ -60,7 +60,7 @@ describe('매거진 목록', () => {
 
   it("turns the button off while today's issue exists, a run is going or the index is broken", async () => {
     const cases: [Partial<MagazineState>, string][] = [
-      [{ today_exists: true, issues: [{ ...ISSUES[0], no: 3, date: '2026-12-11' }, ...ISSUES] }, '2026-12-11 · 3호 · 입하 확정과 재고'],
+      [{ today_exists: true, issues: [{ ...ISSUES[0], no: 3, date: '2026-12-11' }, ...ISSUES] }, '제3호 보기'],
       [{ active: { id: 'aaaaaaaaaaaa', kind: 'magazine' } }, '오늘 호를 만드는 중입니다.'],
       [{ active: { id: 'bbbbbbbbbbbb', kind: 'ask' } }, '다른 작업이 실행 중입니다.'],
       [{ index_error: 'magazine_index_invalid' }, '매거진 목록 파일'],
@@ -91,14 +91,14 @@ describe('매거진 보기', () => {
 
   it('shows the issue in a sandboxed frame loaded from its own address, so its in-page links stay inside it', async () => {
     const calls = stubFetch({ '/api/magazine': state() });
-    render(<PageIssue date="2026-12-10" />);
+    render(<PageIssue route="2026-12-10" />);
     const frame = await waitFor(() => { const f = document.querySelector('iframe.magazine-frame'); if (!f) throw new Error('no frame'); return f as HTMLIFrameElement; });
     expect(frame.getAttribute('sandbox')?.split(' ').sort()).toEqual(['allow-popups', 'allow-popups-to-escape-sandbox', 'allow-same-origin']);
     expect(frame.getAttribute('sandbox')).not.toContain('allow-scripts');
     expect(frame.getAttribute('src')).toBe('./api/magazine/2026-12-10');
     expect(frame.hasAttribute('srcdoc')).toBe(false);
     expect(frame.getAttribute('title')).toBe('입하 확정과 재고');
-    expect(document.querySelector('.magazine-meta')?.textContent).toBe('2026-12-10 · 2호 · 입하 확정과 재고 · 검증 42항목 · 뺀 항목 3');
+    expect(document.querySelector('.magazine-meta')?.textContent).toBe('제2호 · 2026-12-10 · 검증 42항목 · 뺀 항목 3');
     // The page itself is fetched once, by the frame; the GUI only reads the list.
     expect(calls.map(c => c.url)).toEqual(['/api/magazine']);
   });
@@ -111,16 +111,16 @@ describe('매거진 보기', () => {
   });
 
   it('refuses a date that is not real and shows a missing issue as an error', async () => {
-    render(<PageIssue date="2026-13-01" />);
+    render(<PageIssue route="2026-13-01" />);
     expect(await screen.findByText(/실제 있는 날짜/)).toBeTruthy();
     cleanup();
     stubFetch({ '/api/magazine': state() });
-    render(<PageIssue date="2026-12-01" />);
+    render(<PageIssue route="2026-12-01" />);
     expect(await screen.findByText(/호를 찾지 못했습니다/)).toBeTruthy();
     expect(document.querySelector('iframe')).toBeNull();
     cleanup();
     stubFetch({ '/api/magazine': state({ issues: [], index_error: 'magazine_index_invalid' }) });
-    render(<PageIssue date="2026-12-10" />);
+    render(<PageIssue route="2026-12-10" />);
     expect(await screen.findByText(/매거진 목록 파일/)).toBeTruthy();
   });
 
@@ -184,17 +184,40 @@ describe('매거진 보기', () => {
     expect(fitFrame(document.createElement('iframe'))).toBe(0);
   });
 
-  it('names an issue by date, number and whole title wherever it links to one', () => {
-    const title = '재고실사: 장부 수량과 실제 수량을 맞추는 하루 작업, 지시서 업로드부터 WMS 재고 반영까지 한 번에 따라가기';
-    expect(issueLabel({ date: '2026-12-11', no: 1, title })).toBe(`2026-12-11 · 1호 · ${title}`);
-    // A run's last line gives the same words for its "보기" link.
-    const line = issueLine(`끝났습니다.\n{"date":"2026-12-11","no":1,"title":"${title}","file":"2026-12-11_재고실사.html"}`);
-    expect(issueLabel(line!)).toBe(`2026-12-11 · 1호 · ${title}`);
-    expect(issueLabel({ date: '2026-12-11' })).toBe('2026-12-11');
+  it('puts the topic in an issue address the way the file name does, from the file or else the title', () => {
+    expect(issueTopic({ date: '2026-12-11', title: '재고실사: 장부 수량과 실제 수량을 맞추는 하루 작업', file: '2026-12-11.html' })).toBe('재고실사');
+    expect(issueTopic({ date: '2026-12-11', title: '다른 제목', file: '2026-12-11_재고실사.html' })).toBe('재고실사');
+    expect(issueTopic({ date: '2026-12-11', title: '입하 / 확정 * "조건" | 정리' })).toBe('입하-확정-조건-정리');
+    expect(issueTopic({ date: '2026-12-11', title: '  .회송 메일. ' })).toBe('회송-메일');
+    expect(Array.from(issueTopic({ date: '2026-12-11', title: '가'.repeat(60) })).length).toBe(40);
+    expect(issueTopic({ date: '2026-12-11', title: '???' })).toBe('');
+    expect(decodeURIComponent(issuePath({ date: '2026-12-11', title: '재고실사: 하루 작업', file: '2026-12-11.html' }))).toBe('#/magazine/2026-12-11_재고실사');
+    expect(issuePath({ date: '2026-12-11', title: '' })).toBe('#/magazine/2026-12-11');
+    // A run's last line carries the file name, so its link has the same address.
+    const line = issueLine('끝났습니다.\n{"date":"2026-12-11","no":1,"title":"재고실사: 하루","file":"2026-12-11_재고실사.html"}');
+    expect(decodeURIComponent(issuePath(line!))).toBe('#/magazine/2026-12-11_재고실사');
+    expect(routeDate('2026-12-11_재고실사') + routeDate('2026-12-11')).toBe('2026-12-112026-12-11');
+    expect(sameAddress('#/magazine/2026-12-11_%EC%9E%AC%EA%B3%A0%EC%8B%A4%EC%82%AC', '#/magazine/2026-12-11_재고실사')).toBe(true);
+    // The router decodes the Korean of an address, and a stray % does not break it.
+    expect(parseRoute('#/magazine/2026-12-11_%EC%9E%AC%EA%B3%A0%EC%8B%A4%EC%82%AC').parts).toEqual(['magazine', '2026-12-11_재고실사']);
+    expect(parseRoute('#/magazine/2026-12-11_%E0%A4%A').parts[1]).toBe('2026-12-11_%E0%A4%A');
+  });
+
+  it('opens an issue from an old date-only address or a changed topic, and sets the current address', async () => {
+    for (const route of ['2026-12-10', '2026-12-10_예전-주제', '2026-12-10_입하-확정과-재고']) {
+      location.hash = `#/magazine/${encodeURIComponent(route)}`;
+      stubFetch({ '/api/magazine': state() });
+      render(<PageIssue route={route} />);
+      const frame = await waitFor(() => { const f = document.querySelector('iframe.magazine-frame'); if (!f) throw new Error('no frame'); return f as HTMLIFrameElement; });
+      // The page and its frame still use the date: the API path has no topic.
+      expect(frame.getAttribute('src')).toBe('./api/magazine/2026-12-10');
+      expect(decodeURIComponent(location.hash)).toBe('#/magazine/2026-12-10_입하-확정과-재고');
+      cleanup();
+    }
   });
 
   it("reads the skill's last line", () => {
-    expect(issueLine('요약입니다.\n{"date":"2026-12-11","no":3,"title":"입하","file":"2026-12-11.html"}')).toEqual({ date: '2026-12-11', no: 3, title: '입하', error: undefined, verified: undefined });
+    expect(issueLine('요약입니다.\n{"date":"2026-12-11","no":3,"title":"입하","file":"2026-12-11.html"}')).toEqual({ date: '2026-12-11', no: 3, title: '입하', file: '2026-12-11.html', error: undefined, verified: undefined });
     expect(issueLine('{"date":"2026-12-11","no":3,"title":"입하","file":"2026-12-11.html","verified":{"checked":40,"removed":2}}')?.verified).toEqual({ checked: 40, removed: 2 });
     expect(issueLine('{"date":"2026-12-11","no":3,"verified":{"checked":"40","removed":2}}')?.verified).toBeUndefined();
     expect(verifiedText({ checked: 5, removed: 0 })).toBe('검증 5항목 · 뺀 항목 0');
