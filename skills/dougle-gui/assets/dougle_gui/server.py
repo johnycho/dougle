@@ -28,6 +28,7 @@ from . import __version__, account, bot
 from .account import AccountError
 from .bot import BotError, bot_status
 from .destinations import Destinations
+from .magazine import ISSUE_CSP, Magazine, MagazineError
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
 from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal
@@ -103,6 +104,10 @@ class App:
     ):
         self.store = store
         self.runner = runner
+        # A magazine run writes the magazine folder of the store this GUI shows.
+        if runner.store_root is None:
+            runner.store_root = store.root
+        self.magazine = Magazine(store.root)
         self.bot_bin = bot_bin
         self.token = token
         self.remote = remote or Remote()
@@ -361,7 +366,7 @@ def make_handler(app: App):
                 self._get(url.path, query)
             except StoreError as exc:
                 self._error(HTTPStatus.NOT_FOUND if str(exc) == "not_found" else HTTPStatus.BAD_REQUEST, str(exc))
-            except (RunError, RemoteError, AccountError, PluginError) as exc:
+            except (RunError, RemoteError, AccountError, PluginError, MagazineError) as exc:
                 self._error(exc.status, exc.code)
             except BotError as exc:
                 self._json(exc.status, {"error": exc.code, **exc.extra})
@@ -419,6 +424,14 @@ def make_handler(app: App):
                 return self._json(200, bot.secrets_guide(app.bot_bin))
             if path == "/api/slack/destinations":
                 return self._json(200, app.destinations.list())
+            if path == "/api/magazine":
+                active = app.runner.active()
+                return self._json(200, app.magazine.overview()
+                                  | {"active": {"id": active.id, "kind": active.kind} if active else None})
+            if match := re.fullmatch(r"/api/magazine/([^/]{1,40})", path):
+                # The date is checked before it names a file, so nothing outside the magazine folder can be read.
+                body = app.magazine.html(unquote(match.group(1)))
+                return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)
                 return self._json(200, [r.summary() for r in runs])

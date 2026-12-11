@@ -28,7 +28,7 @@ export const MARKS: Record<'conflict' | 'local' | 'imported', Label> = {
 };
 
 // ---- run states (shared by ask / connect / publish / runs) ------------
-export const KIND_LABEL: Record<string, string> = { ask: '질문', connect: '연결', fetch: '가져오기', publish: '공유', remove: '정리' };
+export const KIND_LABEL: Record<string, string> = { ask: '질문', connect: '연결', fetch: '가져오기', publish: '공유', remove: '정리', magazine: '매거진' };
 // Every state shown on the page (run list, run head, progress line, sidebar, tab title) takes its emoji and words
 // from here: `waiting` is an open approval, `asking` an open question from the skill, `unpublished` a publish
 // preparation not confirmed yet, and `step` a finished run that a later step of the same job continued.

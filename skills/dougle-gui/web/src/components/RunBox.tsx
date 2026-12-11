@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
+import { issueLine, verifiedText } from '../lib/magazine';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { SlackBar } from './SlackSend';
@@ -28,6 +29,14 @@ interface RunEvent {
   denials?: { tool: string; detail: string }[];
 }
 interface Step { cls: string; title?: string; text: string }
+
+// A finished magazine run links to the issue its last line names (an issue that already existed included).
+function IssueLink({ text }: { text: string }) {
+  const line = issueLine(text);
+  if (!line || line.error) return null;
+  const checked = verifiedText(line.verified);
+  return <p className="magazine-link"><a href={`#/magazine/${line.date}`}>{`${line.no ? `제${line.no}호` : line.date} 보기`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
+}
 export interface RunReport { status: string; pending: number; asking: number; phase?: string }
 
 // A question from the skill (the ask_user tool): one button per choice and a free-text answer. The skill waits for it.
@@ -177,6 +186,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         step({ cls: event.answer != null ? '' : 'skip', title: question, text: `- 질문: ${question} → ${result}` });
         report(); refreshActive();
       }
+      else if (event.kind === 'approval_blocked') step({ cls: 'skip', text: `- 매거진 범위 밖이라 거부: ${event.tool} ${event.detail}` });
       else if (event.kind === 'approval_auto') step({ cls: 'skip', text: `- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${event.tool} ${event.detail}` });
       else if (event.kind === 'text') { answerChanged(); m.live = { text: event.text || '', at: event.at }; }
       else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') addSend(event as SendRecord);
@@ -285,6 +295,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
           {m.turns.map((t, i) => block(t.text, t.at, '', `t${i}`))}
           {m.live ? block(m.live.text, m.live.at, ' live', 'live') : null}
           {m.meta ? <p className="hint">{m.meta}</p> : null}
+          {run && run.kind === 'magazine' && m.status === 'done' && last ? <IssueLink text={last.text} /> : null}
           {m.answerErrors.map((e, i) => <ErrorBox key={`e${i}`} err={e} />)}
         </>}
       </div>

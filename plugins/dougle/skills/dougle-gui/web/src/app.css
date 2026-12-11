@@ -304,6 +304,10 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 .obs-date { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .table-scroll { overflow-x: auto; scrollbar-width: thin; }
 .empty { color: var(--muted); padding: 36px 0; text-align: center; }
+/* Magazine: an issue is its own page in a sandboxed frame, as tall as its content (no inner scroll bar). */
+.magazine-frame { display: block; width: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.magazine-meta { margin: -10px 0 12px; }
+.magazine-make .hint { margin: 10px 0 0; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details summary:hover { color: var(--accent); }
 .legend summary { font-size: 14px; color: var(--text); font-weight: 600; }

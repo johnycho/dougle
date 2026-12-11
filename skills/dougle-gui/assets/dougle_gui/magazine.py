@@ -1,0 +1,164 @@
+"""Read-only view of the Dougle magazine (<store>/magazine): the issue index, an issue's HTML and its settings.
+
+The dougle-magazine skill writes every file here; the GUI only lists the issues, serves an issue's page under a
+strict content policy and reads the settings that decide what a magazine run may fetch.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+# An issue page is shown in a sandboxed frame: no script, no request anywhere, inline styles and data: images only.
+ISSUE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+# A walkthrough added later can carry screenshots as data: images, so an issue may be several megabytes.
+MAX_ISSUE_BYTES = 64_000_000
+MAX_INDEX_BYTES = 4_000_000
+MAX_CONFIG_BYTES = 200_000
+MAX_STYLE_SOURCES = 20
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+class MagazineError(Exception):
+    def __init__(self, code: str, status: int = 400):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def valid_date(value: object) -> bool:
+    """A real calendar date written YYYY-MM-DD (nothing else, so it is safe as a file name)."""
+    if not isinstance(value, str) or not _DATE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def today() -> str:
+    """Today in this PC's local time, the same clock the skill reads."""
+    return datetime.date.today().isoformat()
+
+
+def _verified(value: object) -> dict | None:
+    """The verification counts of an issue ({"checked": N, "removed": M}), or None when absent or malformed."""
+    if not isinstance(value, dict):
+        return None
+    counts = {name: value.get(name) for name in ("checked", "removed")}
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts.values()):
+        return None
+    return counts
+
+
+def _strings(value: object, limit: int = 50) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [" ".join(v.split())[:200] for v in value if isinstance(v, str) and v.strip()][:limit]
+
+
+class Magazine:
+    def __init__(self, store_root: Path):
+        self.root = Path(store_root).expanduser() / "magazine"
+
+    def _file(self, name: str, limit: int) -> bytes | None:
+        """A regular file directly in the magazine folder (no link, nothing outside), or None when absent."""
+        path = self.root / name
+        if self.root.is_symlink() or path.is_symlink():
+            raise MagazineError("magazine_unsafe_path", 403)
+        if not path.exists():
+            return None
+        if not path.is_file() or path.resolve().parent != self.root.resolve():
+            raise MagazineError("magazine_unsafe_path", 403)
+        if path.stat().st_size > limit:
+            raise MagazineError("magazine_too_large", 413)
+        return path.read_bytes()
+
+    def raw_index(self) -> dict:
+        """The index as written, or an empty one; anything that is not the agreed shape is refused."""
+        body = self._file("index.json", MAX_INDEX_BYTES)
+        if body is None:
+            return {"version": 1, "issues": []}
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise MagazineError("magazine_index_invalid", 422) from exc
+        if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("issues"), list):
+            raise MagazineError("magazine_index_invalid", 422)
+        return data
+
+    def issues(self) -> list[dict]:
+        """Valid entries, newest first; an entry that does not follow the format is left out, not repaired."""
+        result = []
+        for item in self.raw_index()["issues"]:
+            if not isinstance(item, dict) or not valid_date(item.get("date")):
+                continue
+            no = item.get("no")
+            if not isinstance(no, int) or isinstance(no, bool) or no < 1 or item.get("file") != f"{item['date']}.html":
+                continue
+            result.append({
+                "no": no,
+                "date": item["date"],
+                "title": " ".join(str(item.get("title") or "").split())[:300],
+                "summary": " ".join(str(item.get("summary") or "").split())[:1000],
+                "topics": _strings(item.get("topics")),
+                "systems": _strings(item.get("systems")),
+                "file": item["file"],
+                "created_at": str(item.get("created_at") or "")[:40],
+                "verified": _verified(item.get("verified")),
+            })
+        return sorted(result, key=lambda i: (i["date"], i["no"]), reverse=True)
+
+    def has(self, date: str) -> bool:
+        """Whether the index already holds an issue of that date (any entry naming it, valid or not)."""
+        return any(isinstance(i, dict) and i.get("date") == date for i in self.raw_index()["issues"])
+
+    def overview(self) -> dict:
+        day = today()
+        try:
+            issues, error = self.issues(), None
+        except MagazineError as exc:
+            issues, error = [], exc.code
+        return {"issues": issues, "today": day, "today_exists": any(i["date"] == day for i in issues),
+                "index_error": error, "folder": str(self.root)}
+
+    def html(self, date: str) -> bytes:
+        """The page of an issue in the index; a file the index does not name is an unfinished run's leftover."""
+        if not valid_date(date):
+            raise MagazineError("invalid_date")
+        if not any(i["date"] == date for i in self.issues()):
+            raise MagazineError("magazine_not_found", 404)
+        body = self._file(f"{date}.html", MAX_ISSUE_BYTES)
+        if body is None:
+            raise MagazineError("magazine_not_found", 404)
+        return body
+
+    def style_sources(self) -> list[str]:
+        """The http(s) style source URLs of config.json; a missing or malformed file gives none."""
+        try:
+            body = self._file("config.json", MAX_CONFIG_BYTES)
+            data = json.loads(body.decode("utf-8")) if body else {}
+        except (MagazineError, OSError, UnicodeDecodeError, ValueError):
+            return []
+        urls = data.get("style_sources") if isinstance(data, dict) else None
+        if not isinstance(urls, list):
+            return []
+        return [u.strip() for u in urls if isinstance(u, str) and urlparse(u.strip()).scheme in ("http", "https")
+                and urlparse(u.strip()).hostname][:MAX_STYLE_SOURCES]
+
+
+def fetch_hosts(urls: list[str]) -> list[str]:
+    """Host names a magazine run may fetch: each style source's host (a GitHub page also serves its raw file)."""
+    hosts: list[str] = []
+    for url in urls:
+        host = (urlparse(url).hostname or "").lower()
+        if not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+            continue
+        hosts.append(host)
+        if host == "github.com":
+            hosts.append("raw.githubusercontent.com")
+    return list(dict.fromkeys(hosts))
