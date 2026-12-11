@@ -62,7 +62,7 @@ export function findIssue(issues: Issue[], route: string): Issue | undefined {
 }
 
 // "제3호 · 2026-12-12", with whichever of the two the page says.
-export const issueLabel = (issue: Issue) => [issue.no ? `제${issue.no}호` : '', issue.date || ''].filter(Boolean).join(' · ');
+export const issueLabel = (issue: Issue) => issue.date || '';
 
 // Inside the frame: the GUI's theme, and links that open a new tab (only web links; anything else loses its href).
 export function prepareIssue(doc: Document, theme: string) {

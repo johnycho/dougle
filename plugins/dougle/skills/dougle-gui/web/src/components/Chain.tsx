@@ -71,12 +71,12 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
       {plan.add.length || plan.remove.length ? GROUPS.map(section) : <p className="empty">원격과 다른 점이 없습니다. 올릴 것이 없습니다.</p>}
       {plan.kept.length ? <details><summary>{`지울 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{item.id}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
-      <div className="row" style={{ justifyContent: 'flex-end' }}><span className="hint" data-picked="" style={{ marginRight: 'auto' }}>{`올림 ${up}개 · 삭제 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down)}
+      <div className="actions"><span className="hint" data-picked="">{`올림 ${up}개 · 삭제 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down)}
         onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
       <div data-review-box="">{review ? <>
         <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
         {list('add', '올림', review.add)}{list('remove', '삭제', review.remove)}
-        <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
+        <div className="actions"><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
           onClick={() => { setGoing(true); confirm({ selection: { add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>이대로 반영</button></div>
         {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
       </> : null}</div>
@@ -89,7 +89,7 @@ function SimpleConfirm({ confirm }: { confirm: Confirm }) {
   const [busy, setBusy] = useState(false);
   return (
     <div className="panel confirm"><div className="notice warn">위 준비 결과에서 올라갈 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요. 확인을 누르면 같은 세션에서 원격 저장소에 올립니다.</div>
-      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}
+      <div className="actions"><button className="primary" disabled={busy}
         onClick={() => { setBusy(true); confirm({}, e => { setErrors(l => [...l, e]); setBusy(false); }); }}>이 내용으로 게시</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </div>
@@ -144,7 +144,7 @@ function FollowBox({ done, onStart }: { done: Run; onStart: (run: Run) => void }
       ))}</div> : null}
       <textarea name="text" ref={text} disabled={busy} onKeyDown={sendOnEnter} placeholder="같은 세션에서 이어서 할 일을 적어 주세요. (Enter 전송, Shift+Enter 줄바꿈)" />
       <p className="hint">{publish ? '이어서 지시해도 게시 준비 단계로 실행되어 원격 저장소에는 쓰지 않습니다. 실제 반영은 위의 확인 버튼으로만 합니다.' : '같은 작업의 대화를 이어 갑니다. 앞에서 읽은 내용과 진행 기록을 그대로 씁니다.'}</p>
-      <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}>전송</button></div>
+      <div className="actions"><button className="primary" disabled={busy}>전송</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </form>
   );

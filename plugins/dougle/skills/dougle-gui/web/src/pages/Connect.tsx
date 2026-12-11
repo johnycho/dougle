@@ -16,7 +16,7 @@ export function PageConnect() {
         <label htmlFor="connect-target" style={{ marginTop: 0 }}>연결할 자료</label>
         <input type="text" id="connect-target" name="target" ref={target} placeholder="로컬 경로, GitHub, Confluence 링크 등 (예: ~/work/receiving-service)" />
         <p className="hint">Confluence, DB 등은 Claude 에 해당 서비스 연결이 있어야 읽을 수 있습니다.</p>
-        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}><button className="primary">연결하기</button></div></form>
+        <div className="actions"><button className="primary">연결하기</button></div></form>
       {out.node}
     </>
   );

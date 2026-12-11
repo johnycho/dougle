@@ -5,6 +5,7 @@ import { KIND_LABEL } from '../lib/labels';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
+import css from '../app.css?raw';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); location.hash = ''; });
 beforeEach(() => { location.hash = '#/magazine'; });
@@ -35,26 +36,59 @@ describe('매거진 목록 (Confluence)', () => {
     stubFetch({ '/api/magazine': state() });
     render(<PageMagazine />);
     await screen.findByText('재고실사: 장부 수량과 실제 수량');
-    expect([...document.querySelectorAll('.magazine-table thead th')].map(th => th.textContent)).toEqual(['호', '날짜', '제목']);
+    expect(document.querySelector('.sub')?.textContent).toBe('RMS 기능을 실제 화면과 함께 하루 한 편씩 소개합니다.');
+    // Only the date and the title: no issue number, no link to Confluence.
+    expect([...document.querySelectorAll('.magazine-table thead th')].map(th => th.textContent)).toEqual(['날짜', '제목']);
     const rows = [...document.querySelectorAll('.magazine-table tbody tr')];
     expect(rows.map(r => r.querySelector('a')?.getAttribute('href'))).toEqual(['#/magazine/6201', '#/magazine/6200', '#/magazine/6199']);
     expect(rows.map(r => [...r.children].map(c => c.textContent))).toEqual([
-      ['제2호', '2026-12-12', '입고 CAPA 예약: 미리 확보'], ['제1호', '2026-12-11', '재고실사: 장부 수량과 실제 수량'], ['', '', '회의록']]);
+      ['2026-12-12', '입고 CAPA 예약: 미리 확보'], ['2026-12-11', '재고실사: 장부 수량과 실제 수량'], ['', '회의록']]);
     const cells = [...rows[0].children] as HTMLElement[];
-    expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([[null, '호'], ['time', ''], ['main', '제목']]);
-    const parent = screen.getByText('Confluence에서 보기') as HTMLAnchorElement;
-    expect([parent.href, parent.target]).toEqual([state().parent, '_blank']);
+    expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([['time', ''], ['main', '제목']]);
+    expect(document.body.textContent).not.toMatch(/제\d+호|Confluence에서 보기/);
+    expect(document.querySelectorAll('a[target="_blank"]').length).toBe(0);
     // Nothing is made here any more: no button that starts an issue, no drafts.
     expect(screen.queryByRole('button', { name: '오늘 호 만들기' })).toBeNull();
     expect(document.querySelector('.magazine-drafts')).toBeNull();
   });
 
-  it('asks the server again at once with 새로 고침', async () => {
-    const calls = stubFetch({ '/api/magazine': state(), '/api/magazine?refresh=1': state() });
+  it('asks the server again at once with the 새로 고침 arrow, which spins and waits while the list loads', async () => {
+    let answer: () => void = () => {};
+    const slow = new Promise<void>(resolve => { answer = resolve; });
+    // The refreshed list arrives only when the test says so.
+    const calls = stubFetch({ '/api/magazine': (_: unknown, url: string) => (url.includes('refresh=1') ? slow.then(() => state()) : state()) });
+    render(<PageMagazine />);
+    const button = await screen.findByRole('button', { name: '새로 고침' }) as HTMLButtonElement;
+    expect(button.title).toBe('새로 고침');
+    expect(button.textContent).toBe('');
+    const svg = button.querySelector('svg') as SVGElement;
+    expect([svg.getAttribute('viewBox'), svg.getAttribute('stroke'), svg.getAttribute('stroke-width'), svg.getAttribute('aria-hidden')]).toEqual(['0 0 24 24', 'currentColor', '2', 'true']);
+    expect([...svg.querySelectorAll('path')].map(p => p.getAttribute('d'))).toEqual(['M21 12a9 9 0 1 1-2.64-6.36', 'M21 3v6h-6']);
+    expect([button.disabled, button.classList.contains('busy')]).toEqual([false, false]);
+    await act(async () => { fireEvent.click(button); });
+    expect([button.disabled, button.classList.contains('busy'), button.getAttribute('aria-busy')]).toEqual([true, true, 'true']);
+    await act(async () => { answer(); await slow; });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(button.classList.contains('busy')).toBe(false);
+    expect(calls.map(c => c.url)).toEqual(['/api/magazine', '/api/magazine?refresh=1']);
+  });
+
+  it('puts the arrow, an ordinary icon button, at the right end of the title line instead of a line of its own', async () => {
+    stubFetch({ '/api/magazine': state() });
     render(<PageMagazine />);
     const button = await screen.findByRole('button', { name: '새로 고침' });
-    await act(async () => { fireEvent.click(button); });
-    expect(calls.map(c => c.url)).toEqual(['/api/magazine', '/api/magazine?refresh=1']);
+    expect(button.className).toBe('icon-btn refresh-btn');
+    const head = button.parentElement as HTMLElement;
+    expect([head.className, head.firstElementChild?.tagName, head.lastElementChild]).toEqual(['page-head', 'H1', button]);
+    expect(document.querySelector('.panel')?.firstElementChild?.className).toContain('table-scroll');
+    expect(document.querySelector('.magazine-tools')).toBeNull();
+    // Only the arrow turns, half a turn when pressed; the button's box stays still.
+    const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';
+    expect(rule('button.refresh-btn:active:not(:disabled) svg')).toContain('transform: rotate(-180deg);');
+    expect(rule('button.refresh-btn:active')).toBe('');
+    expect(rule('button.refresh-btn.busy svg')).toContain('animation: refresh-spin');
+    expect(css).toContain('@media (prefers-reduced-motion: reduce) { button.refresh-btn.busy svg { animation: none; } }');
+    expect(rule('.page-head')).toContain('justify-content: space-between;');
   });
 
   it('says so when nothing is published yet, and shows the last list with a notice when Confluence fails', async () => {
@@ -107,7 +141,7 @@ describe('매거진 보기 (Confluence)', () => {
       findIssue(ISSUES, '9999'), findIssue(ISSUES, '../x')]).toEqual(['6200', '6200', '6200', undefined, undefined]);
   });
 
-  it("shows the issue's attached HTML in a sandboxed frame from its own address, with a link to Confluence", async () => {
+  it("shows the issue's attached HTML in a sandboxed frame from its own address, under its date only", async () => {
     const calls = stubFetch({ '/api/magazine': state() });
     location.hash = '#/magazine/6200';
     render(<PageIssue route="6200" />);
@@ -118,8 +152,9 @@ describe('매거진 보기 (Confluence)', () => {
     expect(frame.hasAttribute('srcdoc')).toBe(false);
     expect(frame.getAttribute('title')).toBe('재고실사: 장부 수량과 실제 수량');
     const meta = document.querySelector('.magazine-meta') as HTMLElement;
-    expect(meta.textContent).toBe('제1호 · 2026-12-11 · Confluence에서 보기');
-    expect([(meta.querySelector('a') as HTMLAnchorElement).href, (meta.querySelector('a') as HTMLAnchorElement).target]).toEqual([ISSUES[1].url, '_blank']);
+    expect(meta.textContent).toBe('2026-12-11');
+    expect(meta.querySelector('a')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/제\d+호|Confluence에서 보기/);
     expect(location.hash).toBe('#/magazine/6200');
     // The page itself is fetched once, by the frame; the GUI only reads the list.
     expect(calls.map(c => c.url)).toEqual(['/api/magazine']);
