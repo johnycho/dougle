@@ -65,6 +65,15 @@ export const ERRORS: Record<string, string> = {
   package_already_removed: '이미 정리한 지식 패키지입니다. 화면을 새로고침해 주세요.',
   preparation_stale: '게시 준비 뒤에 연결하기·가져오기·정리하기가 끝나 비교 결과가 달라졌을 수 있습니다. "다시 준비"로 새로 비교해 주세요.',
   body_too_large: '보낼 내용이 너무 깁니다. 줄여서 재시도해 주세요.',
+  // Magazine
+  invalid_date: '날짜는 2026-12-11 처럼 실제 있는 날짜여야 합니다.',
+  invalid_magazine_date: '매거진 입력은 YYYY-MM-DD 날짜로 시작해야 합니다.',
+  magazine_exists: '이 날짜의 호가 이미 있습니다. 같은 날짜로 새로 만들지 않습니다.',
+  magazine_not_found: '이 날짜의 호를 찾지 못했습니다. 목록에서 다시 골라 주세요.',
+  magazine_index_invalid: '매거진 목록 파일(magazine/index.json)을 읽지 못했습니다. 파일 형식을 확인해 주세요. 그대로 두면 새 호를 만들지 않습니다.',
+  magazine_unsafe_path: '매거진 파일이 안전하지 않아 열지 않았습니다(심볼릭 링크 또는 폴더 밖 파일).',
+  magazine_too_large: '매거진 파일이 너무 커서 열지 않았습니다.',
+  magazine_unavailable: '지식 저장소 위치를 몰라 매거진을 만들 수 없습니다.',
   // Slack bot and sending
   bot_not_installed: 'dougle-bot 을 찾지 못했습니다. Claude Code 에서 /dougle:dougle-bot 으로 실행 환경을 준비해 주세요.',
   bot_timeout: 'dougle-bot 이 제한 시간 안에 답하지 않았습니다. 잠시 뒤 상태를 재확인해 주세요.',

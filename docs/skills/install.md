@@ -39,7 +39,7 @@
    $dougle-connect 연결할_URL을 읽고 업무 지식으로 정리해 줘.
    ```
 
-현재 프리뷰 **스킬 0.8.57 / 봇 0.1.28**는 등록된 GitHub 코드에서 선택형 Graphify 탐색을 지원합니다. 그래프는 파일·호출 관계의 후보만 제공하고 원격 커밋의 원문 확인은 유지합니다. 기존 `Fact-v1` 정리·퍼블리시 비교, 선택형 압축 정책, BigQuery 전체 0건 안내도 유지합니다. [봇 코드 그래프 준비](../../dougle-bot/README.md#선택형-코드-그래프-탐색)
+현재 프리뷰 **스킬 0.8.58 / 봇 0.1.28**는 등록된 GitHub 코드에서 선택형 Graphify 탐색을 지원합니다. 그래프는 파일·호출 관계의 후보만 제공하고 원격 커밋의 원문 확인은 유지합니다. 기존 `Fact-v1` 정리·퍼블리시 비교, 선택형 압축 정책, BigQuery 전체 0건 안내도 유지합니다. [봇 코드 그래프 준비](../../dougle-bot/README.md#선택형-코드-그래프-탐색)
 
 봇 업데이트 시 표식 없는 이전 `max_parallel = 1`은 메모리에서만 4로 적용됩니다. 명시적으로 1을 유지하려면 `[engine]`의 `max_parallel = 1`과 `parallelism_version = 1`을 함께 설정하세요. 기존 설정 파일을 읽는 것만으로 파일을 변경하지 않습니다. [설정 안내](../../dougle-bot/README.md)를 참고하세요.
 
@@ -100,7 +100,7 @@ Codex 대화창에서 갱신을 요청합니다.
 ```text
 https://github.com/thisisnew/dougle 의 최신 main 기준으로
 현재 설치된 dougle-connect, dougle-ask,
-dougle-publish, dougle-fetch, dougle-schedule, dougle-bot, i-have-adhd, plain-language를 갱신해 줘.
+dougle-publish, dougle-fetch, dougle-schedule, dougle-bot, dougle-magazine, i-have-adhd, plain-language를 갱신해 줘.
 
 실제로 로드되는 설치 경로를 먼저 확인하고 그 위치를 업데이트해.
 개인 수정본은 보존하고, ~/.dougle/의 업무 지식은 건드리지 마.
@@ -140,7 +140,7 @@ Claude 플러그인은 플러그인 관리에서 제거합니다. 폴더로 설�
 <details>
 <summary>Claude에 폴더로 직접 설치하려면</summary>
 
-배포물의 모든 스킬 폴더를 `~/.claude/skills/`에 복사하세요. 이때 명령은 `/dougle-connect`, `/dougle-ask`, `/dougle-publish`, `/dougle-fetch`, `/dougle-schedule`, `/dougle-bot`입니다. 답변 정리용 두 스킬은 내부 호출용입니다. 플러그인 설치의 `/dougle:` 접두사는 붙이지 않습니다.
+배포물의 모든 스킬 폴더를 `~/.claude/skills/`에 복사하세요. 이때 명령은 `/dougle-connect`, `/dougle-ask`, `/dougle-publish`, `/dougle-fetch`, `/dougle-schedule`, `/dougle-bot`, `/dougle-magazine`입니다. 답변 정리용 두 스킬은 내부 호출용입니다. 플러그인 설치의 `/dougle:` 접두사는 붙이지 않습니다.
 
 명령이 중복되지 않도록 개인 폴더 설치와 플러그인 설치 중 하나만 사용하세요.
 

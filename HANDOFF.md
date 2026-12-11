@@ -1,5 +1,11 @@
 # 작업 인계
 
+## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴 (미배포)
+
+2026-12-11 `dougle-magazine` 스킬을 추가했습니다. 날짜(생략 시 오늘)마다 `~/.dougle/magazine/index.json`의 기존 호와 topic key·제목이 겹치지 않는 주제를 골라, dougle-ask 조사·근거·최신성 규약으로 확인한 내용만 단일 HTML(`<date>.html`, [형식](skills/dougle-magazine/references/issue.md))로 쓰고 index를 임시 파일 후 `mv`로 교체합니다. `config.json`의 `style_sources`는 매번 새로 받아야 하며 하나라도 실패하면 호를 만들지 않습니다. 근거가 있을 때만 화면과 서버(화면 → API → 테이블 흐름·내부 API 스펙), 시스템 연계 스펙(HTTP·메시지·배치·DB 연동, 가상 예시 JSON), 개발 구현 관점(테이블·상태 흐름·ERD·키가 맞물리는 가상 예시 데이터)을 넣습니다. 모든 내용은 Dougle 경로(공통 저장소와 등록 소스)로만 조사하고, 초안 뒤 별도 검증 단계에서 사실 문장·표 행·스펙 필드·관계도 연결을 근거와 대조해 `verified: {checked, removed}`를 마지막 JSON과 index에 남깁니다. 외부 도구가 나중에 끼워 넣는 `section.walkthrough`(data: PNG/JPEG 스크린샷)를 허용 형식으로 두었고 스킬은 이를 만들지 않습니다.
+
+GUI에 실행 종류 `magazine`(쓰기는 `magazine/`만, WebFetch는 style source 호스트만, Slack·원격 쓰기 차단, 범위 밖 승인 요청은 자동 승인 전에 거부), `GET /api/magazine`, `GET /api/magazine/<date>`(날짜 검증, 목록에 있는 호만, sandbox CSP), 매거진 메뉴(목록·sandbox iframe 보기·오늘 호 만들기)를 추가했습니다. GUI pytest·ruff·vitest·웹 빌드·필수 검사를 통과했습니다. 실제 Claude로 호를 만드는 모델 행동 평가와 실제 GUI 실행은 하지 않았습니다. `--allow-tool`로 서버 전체를 허용한 커넥터의 쓰기 도구는 CLI가 바로 실행하므로 매거진 실행에서도 막지 못합니다(README 6절에 안내).
+
 ## 0.8.30 / 0.1.27: 업무 건수 자동 답변, 기대 실패 두 건 수정
 
 2026-11-10 사용자가 기존 기대 실패 두 건의 수정을 요청했습니다. 보호된 registries/query-plans.json에 호스트가 실제 자료를 검토한 질문·채널·도구·테이블·SQL·범위·증거 해시를 등록하면, 현재 호출의 완료된 COUNT 결과와 정확히 대조해 업무 건수를 자동 답변합니다. 0건은 동일 안내, 0→1은 새 결과로 렌더링합니다. 모델의 잘못된 숫자를 사용하지 않으며 오류/미완료/다른 테이블·필터·기간·문맥/정의 변경은 보류합니다. fingerprint를 초안과 원자적으로 저장하고 게시 직전에 재검사합니다. 일반 질문의 고정 프롬프트는 늘리지 않았습니다.

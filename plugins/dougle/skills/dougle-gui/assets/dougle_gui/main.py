@@ -56,6 +56,7 @@ def cli(argv: list[str] | None = None) -> int:
         auto_approve=not args.no_approval,
         store=RunStore(args.home / "runs"),
         plan_dir=args.home / "plans",
+        store_root=args.store,
     )
     # Without a usable Tailscale the GUI still opens on this PC; the reason is printed after the address.
     tailnet, unavailable = None, None

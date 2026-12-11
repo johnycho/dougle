@@ -8,6 +8,7 @@ import { PageBot } from './pages/Bot';
 import { PageConnect } from './pages/Connect';
 import { PageFetch } from './pages/Fetch';
 import { PageKnowledge, PageSource, PageSources, PageTopic } from './pages/Knowledge';
+import { PageIssue, PageMagazine } from './pages/Magazine';
 import { PagePublish } from './pages/Publish';
 import { PageRemove } from './pages/Remove';
 import { PageRun, PageRuns } from './pages/Runs';
@@ -57,6 +58,7 @@ function Page({ hash }: { hash: string }) {
     case 'fetch': return <PageFetch />;
     case 'publish': return <PagePublish />;
     case 'remove': return <PageRemove />;
+    case 'magazine': return parts[1] ? <PageIssue date={parts[1]} /> : <PageMagazine />;
     case 'bot': return <PageBot />;
     case 'runs': return <PageRuns />;
     case 'run': return <PageRun runId={parts[1]} />;
@@ -142,6 +144,7 @@ export function App() {
             <NavLink nav="publish" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M7 14l5-5 5 5M5 3h14" /></svg>공유하기</NavLink>
             <NavLink nav="remove" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>정리하기</NavLink>
           </div>
+          <NavLink nav="magazine" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13v16H6a2 2 0 0 1-2-2zM17 8h3v10a2 2 0 0 1-2 2M8 8h5M8 12h5M8 16h3" /></svg>매거진</NavLink>
           <NavLink nav="bot" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v18M15 3v18M3 9h18M3 15h18" /></svg>Slack</NavLink>
           <NavLink nav="runs" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z" /></svg>작업 기록</NavLink>
           <div className="side-foot"><ActiveRunLink /><StatusFoot /></div>

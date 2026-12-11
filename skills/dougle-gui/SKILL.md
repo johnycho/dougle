@@ -1,6 +1,6 @@
 ---
 name: dougle-gui
-description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and run ask, connect, fetch, publish and cleanup (remove) from a browser page on this PC. Checks Python 3.12+, the Claude CLI, the optional GitHub CLI and, for Slack features, the Dougle Slack bot and the Slack connector first, and walks the user through setting up what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
+description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and the daily magazine, and run ask, connect, fetch, publish, cleanup (remove) and magazine from a browser page on this PC. Checks Python 3.12+, the Claude CLI, the optional GitHub CLI and, for Slack features, the Dougle Slack bot and the Slack connector first, and walks the user through setting up what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
 ---
 
 # Dougle GUI
@@ -64,4 +64,4 @@ The GUI runs from the plugin's install folder. Its sidebar checks the marketplac
 
 ## Boundaries
 
-The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forwards this PC's tailnet name to it (inside the tailnet, never the LAN or the internet). Each button starts the matching Dougle skill through the local Claude CLI, so that skill's rules (read-only sources, evidence records, merge and sensitive-data checks) apply unchanged. Knowledge stays in `~/.dougle/`; GUI settings and run history stay in `~/.dougle-gui/`.
+The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forwards this PC's tailnet name to it (inside the tailnet, never the LAN or the internet). Each button starts the matching Dougle skill through the local Claude CLI, so that skill's rules (read-only sources, evidence records, merge and sensitive-data checks) apply unchanged. A magazine run may write only `~/.dougle/magazine/`, fetch only its configured style sources and never write outside this PC; the GUI serves issue pages under a sandbox content policy. Knowledge stays in `~/.dougle/`; GUI settings and run history stay in `~/.dougle-gui/`.
