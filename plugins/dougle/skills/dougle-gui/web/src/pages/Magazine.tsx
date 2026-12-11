@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
-  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, enableZoom, fitIssueToPhone, prepareIssue, scrollToTarget, verifiedText,
+  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, fitIssueToPhone, fitZoom, prepareIssue, scrollToTarget, verifiedText,
   type Draft, type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
@@ -99,10 +99,14 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
     if (!frame) return;
     let observer: ResizeObserver | null = null;
     let seen = '';
-    // The frame follows its content's height; a table that became wider or narrower than the frame (a turned
-    // phone, a resized window) gets or loses the line saying it scrolls sideways first.
+    // The frame follows its content's height (a picture tapped larger or back, an image decoded); a table that
+    // became wider or narrower than the frame (a turned phone, a resized window) gets or loses the line saying it
+    // scrolls sideways first, and a screenshot decoded meanwhile gets its own width for the tap.
     const fit = () => {
-      if (frame.contentDocument) fitTables(frame.contentDocument);
+      if (frame.contentDocument) {
+        fitTables(frame.contentDocument);
+        fitZoom(frame.contentDocument);
+      }
       fitFrame(frame);
     };
     const theme = () => { if (frame.contentDocument) prepareIssue(frame.contentDocument, currentTheme()); };
@@ -125,9 +129,9 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       if (code) { failed.current?.(code); return; }
       prepareIssue(doc, currentTheme());
       fitIssueToPhone(doc);
-      enableZoom(doc, fit);
       fit();
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
+      // WebKit runs no listener on a node inside the frame; there the ResizeObserver below sees the new size.
       doc.querySelectorAll('img').forEach(img => img.addEventListener('load', fit));
       try { frame.contentWindow?.addEventListener('hashchange', follow); } catch (_) { /* the timer still follows */ }
       observer?.disconnect();

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { enableZoom, fitFrame, fitIssueToPhone, frameError, PHONE_CSS, PHONE_STYLE_ID, toggleZoom, ZOOM_ATTR, zoomWidth, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
+import { fitFrame, fitIssueToPhone, fitZoom, frameError, PHONE_CSS, PHONE_STYLE_ID, ZOOM_CLASS, ZOOM_HIT_CLASS, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
@@ -296,47 +296,67 @@ describe('매거진 보기', () => {
     expect(phone).toMatch(/:root table\{display:block;width:auto;max-width:100%;overflow-x:auto/);
     expect(phone).toMatch(/:root figure svg,:root figure img\{width:100%;max-width:100%;height:auto/);
     // Light and dark stay the issue's own: the phone view sets no colour but the muted hint that follows the issue.
-    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888', '#888']);
+    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888']);
     expect(doc.documentElement.getAttribute('data-theme')).toBe('light');
   });
 
-  it('shows a diagram drawn smaller than its width larger on a tap, in a box that scrolls sideways, and back', () => {
+  // On an iPhone a tap on a picture did nothing: the GUI listened for it on the frame's document, and WebKit runs no
+  // listener on a node inside a frame that may not run scripts. The picture is now a <label> for a hidden checkbox,
+  // so the browser itself switches it, with no button and no line of text under it.
+  it('makes every picture its own switch: a tap shows it larger in a box that scrolls sideways, another tap puts it back', () => {
     render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
-    const doc = fill(frame, '<figure><svg viewBox="0 0 680 260" width="680" height="260"><rect width="10" height="10"/></svg><figcaption>흐름</figcaption></figure><figure><svg width="300" viewBox="0 0 300 100"></svg></figure>');
-    const [big, small] = [...doc.querySelectorAll('figure')] as HTMLElement[];
-    for (const fig of [big, small]) Object.defineProperty(fig, 'clientWidth', { configurable: true, value: 350 });
-    const svg = big.querySelector('svg') as SVGSVGElement;
-    svg.getBoundingClientRect = () => ({ left: 0, width: 350 }) as DOMRect;
-    (small.querySelector('svg') as SVGSVGElement).getBoundingClientRect = () => ({ left: 0, width: 300 }) as DOMRect;
+    const doc = fill(frame, '<figure class="diagram"><svg viewBox="0 0 680 260" width="680" height="260"><rect width="10" height="10"/></svg><figcaption>흐름</figcaption></figure>'
+      + '<figure class="screenshot"><img alt="화면" src="data:image/png;base64,AA=="></figure>'
+      + '<figure><svg width="100%"></svg></figure>'
+      + '<figure><a href="https://example.com/"><svg width="680"></svg></a></figure><figure><p>그림 없음</p></figure>');
     let height = 900;
     Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => height });
+    const listen = vi.spyOn(doc, 'addEventListener');
     fireEvent.load(frame);
     expect(frame.style.height).toBe('900px');
+    // Nothing listens for a tap inside the frame.
+    expect(listen.mock.calls.map(c => c[0]).filter(t => /click|pointer|touch/.test(t))).toEqual([]);
+    const [diagram, shot, plain, linked, empty] = [...doc.querySelectorAll('figure')];
+    const parts = (f: Element) => [...f.children].map(c => c.tagName.toLowerCase() + (c.className ? `.${c.className}` : ''));
+    expect(parts(diagram)).toEqual([`input.${ZOOM_CLASS}`, `label.${ZOOM_HIT_CLASS}`, 'figcaption']);
+    const box = diagram.querySelector('input') as HTMLInputElement;
+    const hit = diagram.querySelector('label') as HTMLLabelElement;
+    expect([box.type, box.id, hit.htmlFor, box.getAttribute('aria-label')]).toEqual(['checkbox', `${ZOOM_CLASS}-0`, `${ZOOM_CLASS}-0`, '그림 크게 보기']);
+    expect(hit.firstElementChild?.tagName.toLowerCase()).toBe('svg');
+    // The width it was drawn for; a diagram of unknown width (100%) gets none and is shown at twice the column.
+    expect(hit.style.getPropertyValue('--dougle-natural')).toBe('680px');
+    expect((plain.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('');
+    // A tap anywhere on the picture ticks the box; another clears it.
+    fireEvent.click(hit.querySelector('rect') as Element);
+    expect(box.checked).toBe(true);
+    fireEvent.click(hit.querySelector('svg') as Element);
+    expect(box.checked).toBe(false);
+    // A screenshot's width is known once it is decoded: the next fit gives it.
+    const img = shot.querySelector('img') as HTMLImageElement;
+    expect((shot.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('');
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 1512 });
     height = 1300;
-    fireEvent.click(svg.querySelector('rect') as Element, { clientX: 175 });
-    expect(big.hasAttribute(ZOOM_ATTR)).toBe(true);
-    expect(svg.style.width).toBe('680px');
-    expect(big.scrollLeft).toBe(165);
-    // The frame follows the new height.
+    fireEvent.load(img);
+    expect((shot.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('1512px');
     expect(frame.style.height).toBe('1300px');
-    fireEvent.click(big.querySelector('figcaption') as Element);
-    expect(big.hasAttribute(ZOOM_ATTR)).toBe(false);
-    expect(svg.style.width).toBe('');
-    // A picture already shown at its own width is left as it is.
-    fireEvent.click(small.querySelector('svg') as Element);
-    expect(small.hasAttribute(ZOOM_ATTR)).toBe(false);
-    // A screenshot many times wider than the column is shown at most three times the column.
-    expect(zoomWidth(1512, 350)).toBe(1050);
-    expect(zoomWidth(400, 350)).toBe(525);
-    expect(zoomWidth(680, 350)).toBe(680);
-    expect(toggleZoom(document.createElement('figure'))).toBe(false);
-    const other = document.implementation.createHTMLDocument('x');
-    const changed = vi.fn();
-    enableZoom(other, changed);
-    other.body.innerHTML = '<figure><a href="#s1"><svg width="680"></svg></a></figure>';
-    (other.querySelector('svg') as Element).dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(changed).not.toHaveBeenCalled();
+    // A picture inside a link stays a link; a figure with no picture is left as it is; running again adds nothing.
+    expect(parts(linked)).toEqual(['a']);
+    expect(parts(empty)).toEqual(['p']);
+    fitZoom(doc);
+    fitIssueToPhone(doc);
+    expect(doc.querySelectorAll(`.${ZOOM_CLASS}`).length).toBe(3);
+    expect(doc.querySelectorAll(`.${ZOOM_HIT_CLASS}`).length).toBe(3);
+    expect(new Set([...doc.querySelectorAll(`.${ZOOM_CLASS}`)].map(b => b.id)).size).toBe(3);
+  });
+
+  it('draws the picture by the box in CSS, larger by one and a half to three times the column, with no hint text', () => {
+    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}`);
+    expect(PHONE_CSS).toContain(`:root .${ZOOM_HIT_CLASS}{display:block;cursor:zoom-in;`);
+    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}{overflow-x:auto;overscroll-behavior-x:contain;cursor:zoom-out}`);
+    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>svg,:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>img{width:clamp(150%,var(--dougle-natural,200%),300%);max-width:none}`);
+    // No button-like line under a picture any more.
+    expect(PHONE_CSS).not.toMatch(/::after|content:|눌러서|다시 누르면/);
   });
 
   it('sizes the frame from the document box, so the frame also shrinks when the text gets smaller', () => {
