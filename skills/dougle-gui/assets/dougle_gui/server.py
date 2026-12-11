@@ -101,13 +101,12 @@ class App:
         remote_hosts: tuple[str, ...] = (),
         remote_path: str = "",
         remote_https: str | None = None,
+        magazine: Magazine | None = None,
     ):
         self.store = store
         self.runner = runner
-        # A magazine run writes the magazine folder of the store this GUI shows.
-        if runner.store_root is None:
-            runner.store_root = store.root
-        self.magazine = Magazine(store.root)
+        # The magazine is read from Confluence with the settings in the GUI home.
+        self.magazine = magazine or Magazine(home)
         self.bot_bin = bot_bin
         self.token = token
         self.remote = remote or Remote()
@@ -425,16 +424,14 @@ def make_handler(app: App):
             if path == "/api/slack/destinations":
                 return self._json(200, app.destinations.list())
             if path == "/api/magazine":
-                active = app.runner.active()
-                return self._json(200, app.magazine.overview()
-                                  | {"active": {"id": active.id, "kind": active.kind} if active else None})
-            if match := re.fullmatch(r"/api/magazine/([^/]{1,40})", path):
-                # The date is checked before it names a file, so nothing outside the magazine folder can be read.
-                body = app.magazine.html(unquote(match.group(1)))
+                return self._json(200, app.magazine.overview(force=(query.get("refresh") or [""])[0] == "1"))
+            if match := re.fullmatch(r"/api/magazine/(\d{1,20})", path):
+                # Only a page of the list (under the configured parent) is served.
+                body = app.magazine.html(match.group(1))
                 return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
-            if match := re.fullmatch(r"/api/magazine/([^/]{1,40})/figure/(\d{1,4})", path):
+            if match := re.fullmatch(r"/api/magazine/(\d{1,20})/figure/(\d{1,4})", path):
                 # One picture of an issue, opened in a new tab by a tap on it; the same policy as the issue page.
-                body = app.magazine.figure(unquote(match.group(1)), int(match.group(2)))
+                body = app.magazine.figure(match.group(1), int(match.group(2)))
                 return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)

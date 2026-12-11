@@ -1,18 +1,28 @@
-"""Read-only view of the Dougle magazine (<store>/magazine): the issue index, an issue's HTML and its settings.
+"""Read-only view of the Dougle magazine published on Confluence.
 
-The dougle-magazine skill writes every file here; the GUI only lists the issues, serves an issue's page under a
-strict content policy and reads the settings that decide what a magazine run may fetch.
+An outside automation writes each issue and publishes it as a page under one parent page, with the issue's HTML
+attached. The GUI lists the parent's child pages and shows an issue's attached HTML under a strict content policy;
+it never writes to Confluence.
+
+Settings live in <GUI home>/magazine.json ({"site": "https://<name>.atlassian.net", "parent": "<page id>",
+"email": "<account e-mail>"}); the API token is read from the macOS Keychain (service KEYCHAIN_SERVICE, account the
+e-mail), which the user fills in a terminal. The token is never taken through the GUI, printed or logged.
 """
 
 from __future__ import annotations
 
-import datetime
+import base64
 import html
 import json
 import re
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
 
 # An issue page is shown in a sandboxed frame at its own address (so its "#s3" links move within it): no script, no
 # request anywhere, inline styles and data: images only, framed only by the GUI. It keeps the GUI's origin, as the
@@ -20,15 +30,17 @@ from urllib.parse import urlparse
 # no allow-scripts nothing in the page can use that origin. Links may open a new tab.
 ISSUE_CSP = ("sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
              "style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'")
-# A walkthrough added later can carry screenshots as data: images, so an issue may be several megabytes.
+CONFIG_NAME = "magazine.json"
+KEYCHAIN_SERVICE = "dougle-gui-confluence"
+# An issue carries its screenshots as data: images, so it may be several megabytes.
 MAX_ISSUE_BYTES = 64_000_000
-MAX_INDEX_BYTES = 4_000_000
-MAX_CONFIG_BYTES = 200_000
-MAX_STYLE_SOURCES = 20
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# Characters a topic in an issue's file name may not hold: path and shell-special ones, whitespace and controls.
-_NOT_IN_TOPIC = re.compile(r'[/\\:*?"<>|\s\x00-\x1f\x7f-\x9f]')
-MAX_TOPIC_CHARS = 40
+MAX_JSON_BYTES = 20_000_000
+MAX_CONFIG_BYTES = 20_000
+MAX_PAGES = 1000
+LIST_SECONDS = 60
+TIMEOUT = 30
+_TITLE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(.*?)(?:\s+\((\d+)호\))?$")
+_SIGNATURE = re.compile(r"dougle 매거진\s*(\d+)\s*호")
 
 
 class MagazineError(Exception):
@@ -38,45 +50,64 @@ class MagazineError(Exception):
         self.status = status
 
 
-def valid_date(value: object) -> bool:
-    """A real calendar date written YYYY-MM-DD (nothing else, so it is safe as a file name)."""
-    if not isinstance(value, str) or not _DATE.fullmatch(value):
-        return False
+def keychain_token(account: str) -> str | None:
+    """The API token saved with `security add-generic-password -s dougle-gui-confluence -a <e-mail> -w`, or None."""
     try:
-        datetime.date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
-
-
-def issue_file(date: str, name: object) -> bool:
-    """Whether an index entry's file name belongs to its date: `<date>.html` (the first rule) or `<date>_<topic>.html`
-    with a topic of at most 40 characters and no separator, special character or whitespace. A name of another date,
-    a path or anything else is refused, so the index can only name a file directly in the magazine folder."""
-    if not isinstance(name, str) or not valid_date(date):
-        return False
-    if name == f"{date}.html":
-        return True
-    prefix, suffix = f"{date}_", ".html"
-    if not (name.startswith(prefix) and name.endswith(suffix)):
-        return False
-    topic = name[len(prefix):-len(suffix)]
-    return 0 < len(topic) <= MAX_TOPIC_CHARS and not _NOT_IN_TOPIC.search(topic)
-
-
-def today() -> str:
-    """Today in this PC's local time, the same clock the skill reads."""
-    return datetime.date.today().isoformat()
-
-
-def _verified(value: object) -> dict | None:
-    """The verification counts of an issue ({"checked": N, "removed": M}), or None when absent or malformed."""
-    if not isinstance(value, dict):
+        done = subprocess.run(["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account, "-w"],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
         return None
-    counts = {name: value.get(name) for name in ("checked", "removed")}
-    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts.values()):
+    token = done.stdout.strip() if done.returncode == 0 else ""
+    return token or None
+
+
+def read_config(home: Path) -> dict | None:
+    """The Confluence settings, or None without a file; a file that is not the agreed shape is refused."""
+    path = Path(home).expanduser() / CONFIG_NAME
+    if not path.is_file():
         return None
-    return counts
+    try:
+        if path.stat().st_size > MAX_CONFIG_BYTES:
+            raise ValueError
+        data = json.loads(path.read_text(encoding="utf-8"))
+        site = urllib.parse.urlparse(str(data.get("site") or "").strip())
+        if not site.scheme and site.path:  # "name.atlassian.net" without https://
+            site = urllib.parse.urlparse("https://" + str(data["site"]).strip())
+        parent, email = str(data.get("parent") or "").strip(), str(data.get("email") or "").strip()
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError, KeyError) as exc:
+        raise MagazineError("magazine_config_invalid", 422) from exc
+    if site.scheme != "https" or not site.hostname or not re.fullmatch(r"\d{1,20}", parent) \
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
+        raise MagazineError("magazine_config_invalid", 422)
+    return {"site": f"https://{site.hostname}", "parent": parent, "email": email}
+
+
+class _SameSiteRedirect(urllib.request.HTTPRedirectHandler):
+    """An attachment download is redirected to Atlassian's media store; the account's credentials stay behind."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
+            new.remove_header("Authorization")
+        return new
+
+
+_OPENER = urllib.request.build_opener(_SameSiteRedirect)
+
+
+def http_get(url: str, headers: dict, limit: int) -> bytes:
+    """GET with a size limit; Confluence's answers become MagazineError codes (no response text, no credentials)."""
+    try:
+        with _OPENER.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as res:
+            body = res.read(limit + 1)
+    except urllib.error.HTTPError as exc:
+        code = {401: "confluence_auth_failed", 403: "confluence_auth_failed", 404: "confluence_not_found"}
+        raise MagazineError(code.get(exc.code, "confluence_failed"), 502) from None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise MagazineError("confluence_unreachable", 502) from None
+    if len(body) > limit:
+        raise MagazineError("magazine_too_large", 413)
+    return body
 
 
 class _Figure(HTMLParser):
@@ -157,108 +188,166 @@ FIGURE_CSS = ("html{-webkit-text-size-adjust:100%;text-size-adjust:100%}"
               "body>figure svg,body>figure img{display:block;max-width:100%;height:auto;margin:0 auto}")
 
 
-def _strings(value: object, limit: int = 50) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    return [" ".join(v.split())[:200] for v in value if isinstance(v, str) and v.strip()][:limit]
+def _issue(page: dict, site: str) -> dict:
+    """A child page as an issue: the date and title from its title ("2026-12-11 재고실사: …", a repeated title ending
+    in " (3호)"), its version, when it was made and its Confluence address."""
+    title = " ".join(str(page.get("title") or "").split())
+    match = _TITLE.match(title)
+    webui = str((page.get("_links") or {}).get("webui") or "")
+    version = (page.get("version") or {}).get("number")
+    return {
+        "id": str(page.get("id") or ""),
+        "title": match.group(2) if match else title,
+        "date": match.group(1) if match else None,
+        "no": int(match.group(3)) if match and match.group(3) else None,
+        "version": version if isinstance(version, int) else 0,
+        "created": str((page.get("history") or {}).get("createdDate") or "")[:40],
+        "updated": str((page.get("version") or {}).get("when") or "")[:40],
+        "url": f"{site}/wiki{webui}" if webui.startswith("/") else "",
+    }
 
 
 class Magazine:
-    def __init__(self, store_root: Path):
-        self.root = Path(store_root).expanduser() / "magazine"
+    """The issues under the configured parent page. The list is kept for a minute and an issue's HTML while its page
+    version stays the same; when Confluence fails the last copy is shown with the error."""
 
-    def _file(self, name: str, limit: int) -> bytes | None:
-        """A regular file directly in the magazine folder (no link, nothing outside), or None when absent."""
-        path = self.root / name
-        if self.root.is_symlink() or path.is_symlink():
-            raise MagazineError("magazine_unsafe_path", 403)
-        if not path.exists():
-            return None
-        if not path.is_file() or path.resolve().parent != self.root.resolve():
-            raise MagazineError("magazine_unsafe_path", 403)
-        if path.stat().st_size > limit:
-            raise MagazineError("magazine_too_large", 413)
-        return path.read_bytes()
+    def __init__(self, home: Path | None, get=http_get, token=keychain_token, clock=time.time):
+        # Without a GUI home (a test App) there are no settings: never connected.
+        self.home = Path(home).expanduser() if home else None
+        self._get, self._token, self._clock = get, token, clock
+        self._lock = threading.Lock()
+        self._list: dict | None = None  # {"key", "at", "issues"}
+        self._numbers: dict[tuple[str, int], int | None] = {}
+        self._html: dict[str, tuple[int, bytes]] = {}
 
-    def raw_index(self) -> dict:
-        """The index as written, or an empty one; anything that is not the agreed shape is refused."""
-        body = self._file("index.json", MAX_INDEX_BYTES)
-        if body is None:
-            return {"version": 1, "issues": []}
+    # ---- Confluence ------------------------------------------------------------------------------------------
+    def _connection(self) -> tuple[dict | None, str | None, str | None]:
+        """(settings, token, reason it is not connected)."""
         try:
-            data = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
-            raise MagazineError("magazine_index_invalid", 422) from exc
-        if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("issues"), list):
-            raise MagazineError("magazine_index_invalid", 422)
+            config = read_config(self.home) if self.home else None
+        except MagazineError as exc:
+            return None, None, exc.code
+        if config is None:
+            return None, None, "magazine_not_configured"
+        token = self._token(config["email"])
+        return (config, token, None) if token else (config, None, "magazine_no_token")
+
+    def _call(self, config: dict, token: str, path: str, limit: int = MAX_JSON_BYTES) -> bytes:
+        auth = base64.b64encode(f"{config['email']}:{token}".encode()).decode()
+        url = path if path.startswith("https://") else config["site"] + path
+        return self._get(url, {"Authorization": "Basic " + auth, "Accept": "application/json"}, limit)
+
+    def _json(self, config: dict, token: str, path: str) -> dict:
+        try:
+            data = json.loads(self._call(config, token, path).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise MagazineError("confluence_failed", 502) from None
+        if not isinstance(data, dict):
+            raise MagazineError("confluence_failed", 502)
         return data
 
-    def issues(self) -> list[dict]:
-        """Valid entries, newest first; an entry that does not follow the format is left out, not repaired."""
-        result = []
-        for item in self.raw_index()["issues"]:
-            if not isinstance(item, dict) or not valid_date(item.get("date")):
-                continue
-            no = item.get("no")
-            if not isinstance(no, int) or isinstance(no, bool) or no < 1 or not issue_file(item["date"], item.get("file")):
-                continue
-            result.append({
-                "no": no,
-                "date": item["date"],
-                "title": " ".join(str(item.get("title") or "").split())[:300],
-                "summary": " ".join(str(item.get("summary") or "").split())[:1000],
-                "topics": _strings(item.get("topics")),
-                "systems": _strings(item.get("systems")),
-                "file": item["file"],
-                "created_at": str(item.get("created_at") or "")[:40],
-                "verified": _verified(item.get("verified")),
-                # Published unless marked otherwise: a draft waits for an outside step; an unknown value is not
-                # shown as finished either.
-                "state": "published" if item.get("state") in (None, "published") else "draft",
-            })
-        return sorted(result, key=lambda i: (i["date"], i["no"]), reverse=True)
+    def _fetch_list(self, config: dict, token: str) -> list[dict]:
+        issues, start = [], 0
+        while start < MAX_PAGES:
+            data = self._json(config, token, f"/wiki/rest/api/content/{config['parent']}/child/page"
+                                             f"?limit=100&start={start}&expand=version,history")
+            results = data.get("results") if isinstance(data.get("results"), list) else []
+            issues += [_issue(page, config["site"]) for page in results if isinstance(page, dict) and page.get("id")]
+            if not results or not (data.get("_links") or {}).get("next"):
+                break
+            start += len(results)
+        for issue in issues:
+            if issue["no"] is None:
+                issue["no"] = self._number(config, token, issue)
+        # Newest first: the date in the title, then when the page was made.
+        return sorted(issues, key=lambda i: (i["date"] or "", i["created"]), reverse=True)
 
-    def has(self, date: str) -> bool:
-        """Whether the index already holds an issue of that date (any entry naming it, valid or not)."""
-        return any(isinstance(i, dict) and i.get("date") == date for i in self.raw_index()["issues"])
+    def _number(self, config: dict, token: str, issue: dict) -> int | None:
+        """The issue number from the page's signature ("✦ dougle 매거진 3호 · 2026-12-13"), read once per version."""
+        key = (issue["id"], issue["version"])
+        if key not in self._numbers:
+            try:
+                page = self._json(config, token, f"/wiki/rest/api/content/{issue['id']}?expand=body.storage")
+                body = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+                match = _SIGNATURE.search(html.unescape(re.sub(r"<[^>]+>", "", body[:20000])))
+                self._numbers[key] = int(match.group(1)) if match else None
+            except MagazineError:
+                return None  # not kept: asked again on the next list
+        return self._numbers[key]
 
-    def overview(self) -> dict:
-        day = today()
-        try:
-            every, error = self.issues(), None
-        except MagazineError as exc:
-            every, error = [], exc.code
-        # The list shows published issues; drafts (finished later by an outside step) only as previews. A draft
-        # still takes its date, so today's issue exists once either is there.
-        issues = [i for i in every if i["state"] == "published"]
-        drafts = [{"date": i["date"], "no": i["no"], "title": i["title"], "file": i["file"]} for i in every
-                  if i["state"] == "draft"]
-        return {"issues": issues, "drafts": drafts, "today": day, "today_exists": any(i["date"] == day for i in every),
-                "index_error": error, "folder": str(self.root)}
+    # ---- what the GUI asks -----------------------------------------------------------------------------------
+    def overview(self, force: bool = False) -> dict:
+        config, token, reason = self._connection()
+        base = {"service": KEYCHAIN_SERVICE, "config": str(self.home / CONFIG_NAME) if self.home else CONFIG_NAME}
+        if reason:
+            return base | {"configured": False, "reason": reason, "issues": [], "error": None, "stale": False}
+        key = (config["site"], config["parent"])
+        with self._lock:
+            cached = self._list if self._list and self._list["key"] == key else None
+            fresh = cached and not force and self._clock() - cached["at"] < LIST_SECONDS
+            error = None
+            if not fresh:
+                try:
+                    self._list = cached = {"key": key, "at": self._clock(), "issues": self._fetch_list(config, token)}
+                except MagazineError as exc:
+                    error = exc.code
+            issues = cached["issues"] if cached else []
+        return base | {"configured": True, "reason": None, "issues": issues, "error": error,
+                       "stale": bool(error and cached), "parent": f"{config['site']}/wiki/pages/viewpage.action?pageId={config['parent']}"}
 
-    def html(self, date: str) -> bytes:
-        """The page of an issue in the index; a file the index does not name is an unfinished run's leftover."""
-        if not valid_date(date):
-            raise MagazineError("invalid_date")
-        found = next((i for i in self.issues() if i["date"] == date), None)
+    def issue(self, page_id: str) -> dict:
+        """An issue of the list (a page under the parent; any other page is not served)."""
+        if not re.fullmatch(r"\d{1,20}", page_id):
+            raise MagazineError("magazine_not_found", 404)
+        state = self.overview()
+        if not state["configured"]:
+            raise MagazineError(state["reason"], 503)
+        found = next((i for i in state["issues"] if i["id"] == page_id), None)
         if found is None:
-            raise MagazineError("magazine_not_found", 404)
-        body = self._file(found["file"], MAX_ISSUE_BYTES)
-        if body is None:
-            raise MagazineError("magazine_not_found", 404)
+            raise MagazineError(state["error"] or "magazine_not_found", 502 if state["error"] else 404)
+        return found
+
+    def html(self, page_id: str) -> bytes:
+        """The issue's attached HTML (the `.html` attachment, the one named after its date first), downloaded again
+        only when the page has a new version; the last copy when Confluence fails."""
+        found = self.issue(page_id)
+        with self._lock:
+            kept = self._html.get(page_id)
+        if kept and kept[0] == found["version"]:
+            return kept[1]
+        config, token, reason = self._connection()
+        try:
+            if reason:
+                raise MagazineError(reason, 503)
+            data = self._json(config, token, f"/wiki/rest/api/content/{page_id}/child/attachment?limit=100")
+            names = [a for a in data.get("results") or [] if isinstance(a, dict)
+                     and str(a.get("title") or "").lower().endswith(".html")]
+            if not names:
+                raise MagazineError("magazine_html_missing", 404)
+            names.sort(key=lambda a: not str(a.get("title")).startswith(found["date"] or "\0"))
+            link = str((names[0].get("_links") or {}).get("download") or "")
+            if not link.startswith("/"):
+                raise MagazineError("magazine_html_missing", 404)
+            body = self._call(config, token, "/wiki" + link, MAX_ISSUE_BYTES)
+        except MagazineError:
+            if kept:
+                return kept[1]
+            raise
+        with self._lock:
+            self._html[page_id] = (found["version"], body)
         return body
 
-    def figure(self, date: str, number: int) -> bytes:
+    def figure(self, page_id: str, number: int) -> bytes:
         """A page holding only the first picture of the issue's figure `number` (from 0, in document order), for a
         new tab: a screenshot is a data: image, which a browser does not open as an address of its own."""
-        text = self.html(date).decode("utf-8", errors="replace")
+        text = self.html(page_id).decode("utf-8", errors="replace")
         found = _Figure(text, number)
         found.feed(text)
         found.close()
         picture = found.picture()
         if picture is None:
             raise MagazineError("magazine_figure_not_found", 404)
-        title = next((i["title"] for i in self.issues() if i["date"] == date), "") or date
+        title = self.issue(page_id)["title"] or page_id
         styles = "".join(found.styles).replace("</", "<\\/")
         cls = f' class="{html.escape(found.cls)}"' if found.cls else ""
         page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8">'
@@ -266,29 +355,3 @@ class Magazine:
                 f"<title>{html.escape(title)} · 그림 {number + 1}</title><style>{styles}</style><style>{FIGURE_CSS}</style>"
                 f"</head><body><figure{cls}>{picture}</figure></body></html>")
         return page.encode("utf-8")
-
-    def style_sources(self) -> list[str]:
-        """The http(s) style source URLs of config.json; a missing or malformed file gives none."""
-        try:
-            body = self._file("config.json", MAX_CONFIG_BYTES)
-            data = json.loads(body.decode("utf-8")) if body else {}
-        except (MagazineError, OSError, UnicodeDecodeError, ValueError):
-            return []
-        urls = data.get("style_sources") if isinstance(data, dict) else None
-        if not isinstance(urls, list):
-            return []
-        return [u.strip() for u in urls if isinstance(u, str) and urlparse(u.strip()).scheme in ("http", "https")
-                and urlparse(u.strip()).hostname][:MAX_STYLE_SOURCES]
-
-
-def fetch_hosts(urls: list[str]) -> list[str]:
-    """Host names a magazine run may fetch: each style source's host (a GitHub page also serves its raw file)."""
-    hosts: list[str] = []
-    for url in urls:
-        host = (urlparse(url).hostname or "").lower()
-        if not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
-            continue
-        hosts.append(host)
-        if host == "github.com":
-            hosts.append("raw.githubusercontent.com")
-    return list(dict.fromkeys(hosts))

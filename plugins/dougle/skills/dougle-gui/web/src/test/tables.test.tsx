@@ -90,7 +90,7 @@ describe('휴대폰 표', () => {
     expect(phone).toMatch(new RegExp(`:root th\\[${NARROW_ATTR}\\],:root td\\[${NARROW_ATTR}\\]\\{min-width:0;white-space:nowrap\\}`));
     expect(phone).toMatch(/:root td \.nowrap,:root th \.nowrap\{white-space:nowrap\}/);
     expect(PHONE_CSS).not.toMatch(HINT);
-    render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
+    render(<IssueFrame src="./api/magazine/6201" title="t" />);
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
     const doc = frame.contentDocument as Document;
     if (!doc.documentElement) doc.appendChild(doc.createElement('html'));

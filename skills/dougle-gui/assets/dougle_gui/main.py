@@ -27,7 +27,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--new-token", action="store_true", help="접속 토큰을 새로 만들어 이전 주소를 무효화 (--token 포함)")
     p.add_argument("--tailscale", action="store_true",
                    help="Tailscale Serve 로 이 PC의 tailnet 주소 /dougle 에서도 열기 (같은 tailnet의 내 휴대폰에서 열기, Tailscale 을 쓸 수 없으면 이 PC 에서만 열기)")
-    p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록, Slack 보낼 곳 목록 slack-destinations.json)")
+    p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록, Slack 보낼 곳 목록 slack-destinations.json, 매거진 Confluence 설정 magazine.json)")
     p.add_argument("--store", type=Path, default=Path.home() / ".dougle", help="지식 저장소 위치")
     p.add_argument("--claude-bin", default="claude", help="Claude CLI 이름 또는 경로")
     p.add_argument("--bot-bin", default="dougle-bot", help="dougle-bot 이름 또는 경로")
@@ -56,7 +56,6 @@ def cli(argv: list[str] | None = None) -> int:
         auto_approve=not args.no_approval,
         store=RunStore(args.home / "runs"),
         plan_dir=args.home / "plans",
-        store_root=args.store,
     )
     # Without a usable Tailscale the GUI still opens on this PC; the reason is printed after the address.
     tailnet, unavailable = None, None

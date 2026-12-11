@@ -1,5 +1,40 @@
 # 작업 인계
 
+## 0.8.67: 매거진 작성 제거, GUI 매거진은 Confluence 보기 (미배포)
+
+2026-12-11 사용자 결정 두 가지입니다.
+1. 매거진 작성 전체(주제 선정, 조사 지시, 구성, HTML 형식, 문장 규칙)는 inbound-rules 자동화가 맡고, Dougle은 내용 조사와 사실 검증(`dougle-ask`)만 합니다.
+2. GUI 매거진 화면은 Confluence에 첨부된 HTML로 보여 줍니다.
+
+**제거한 것**
+- `skills/dougle-magazine`과 배포 사본
+- GUI의 매거진 실행: `KINDS`의 `magazine`, `build_prompt`, `magazine_tools`·`magazine_refusal`과 승인 전 차단, Runner `store_root`, "오늘 호 만들기", 실행 결과의 "제N호 보기" 링크
+- 로컬 `~/.dougle/magazine` 읽기(`index.json`, `config.json`, 초안 `drafts`)
+- check-skills의 호 형식·스킬 단계 검사. 대신 `dougle-magazine` 폴더가 없음을 검사합니다.
+- 설치 문서의 명령 목록. Codex 갱신 안내에는 dougle-reload처럼 기존 설치본 정리를 넣었습니다.
+
+**남긴 것**
+- 예전 `magazine` 실행 기록은 작업 기록에 "매거진"으로 남습니다. 새로 시작하면 `400 invalid_kind`입니다.
+
+**새 보기**
+- 설정: `<GUI home>/magazine.json`(`site` https, `parent` 숫자, `email`)과 macOS 키체인(service `dougle-gui-confluence`, account 이메일)의 API 토큰. 토큰은 사용자가 `security add-generic-password -U -s dougle-gui-confluence -a '<이메일>' -w`로 넣습니다. GUI·채팅으로 받지 않고, 출력·로그에도 남기지 않습니다. 저장소에 회사 사이트·페이지·이메일 기본값은 없습니다.
+- 설정·토큰이 없으면 "연결 안 됨"과 두 단계 안내만 보여 줍니다(`reason`: `magazine_not_configured`·`magazine_config_invalid`·`magazine_no_token`).
+- 목록: `GET /wiki/rest/api/content/<parent>/child/page?expand=version,history`(100개씩, 최대 1,000)
+  - 제목 `<날짜> <호 제목>`(중복이면 ` (N호)`)에서 날짜·제목·번호를 읽습니다. 번호가 제목에 없으면 본문 서명 `✦ dougle 매거진 N호`에서 읽고, 페이지 버전마다 한 번만 읽습니다.
+  - 최신순으로 1분 캐시하고, `?refresh=1`이면 바로 다시 받습니다.
+- 보기: `GET /api/magazine/<페이지 ID>`. 목록(부모 아래)에 있는 페이지만 엽니다.
+  - `.html` 첨부 중 이름이 호 날짜로 시작하는 것을 먼저 고릅니다.
+  - 페이지 버전이 같으면 받아 둔 HTML을 다시 씁니다.
+  - 내려받기가 다른 호스트(미디어 저장소)로 넘어가면 Authorization을 빼고 따라갑니다.
+- Confluence가 실패하면 마지막 목록·HTML과 실패 안내를 보여 줍니다(메모리 캐시, GUI를 다시 시작하면 비워짐).
+- `/figure/<n>`은 Confluence에서 받은 HTML 기준입니다. 휴대폰 CSS·표 최소 폭·글자 자동 확대 끔·그림 새 탭·높이 맞춤은 그대로입니다.
+- 주소 `#/magazine/<페이지 ID>`. 예전 `#/magazine/<날짜>_<주제>`는 그 날짜의 호로 열고 주소를 바꿉니다. 보기 위에 "Confluence에서 보기" 링크가 있습니다.
+
+**검증**
+- pytest는 가짜 Confluence로 확인했습니다: 목록, 번호, 캐시, 실패 시 캐시, 첨부 선택, 버전 캐시, 범위 밖 페이지, 그림 페이지, 리다이렉트 인증 제거, 키체인 조회 인자, 매거진 실행 거부.
+- vitest는 목록, 새로 고침, 연결 안 됨 안내, 보기, 예전 주소, 실패 안내를 확인했습니다.
+- 실제 Confluence 읽기는 키체인 토큰이 없어 확인하지 않았습니다. 그 대신 호 1·2 사본을 주는 가짜 Confluence로 390px 표시를 확인했습니다.
+
 ## 0.8.66: 휴대폰 글자 자동 확대, 매거진 그림 새 탭, 표 안내 줄 제거 (미배포)
 
 2026-12-11 사용자 실기기 보고 세 건입니다.
@@ -19,7 +54,7 @@
 
 ## 0.8.64: 휴대폰 표 칸 폭 (미배포)
 
-2026-12-11 0.8.63을 390×844로 보면 매거진 표의 첫 열이 39~74px로 좁아져 "🏭 입고지", "📦 일별 CAPA"가 단어마다 줄을 바꿨습니다(셀은 이미 `keep-all`). 같은 기준(짧은 라벨의 단어마다 줄바꿈, 20자 이하 단어 잘림, 페이지 너비)으로 GUI의 모든 표 형태를 실제 데이터 사본(임시 HOME, 지식 31개·소스 59개·작업 기록 105건·호 2개, 207개 화면)으로 측정했습니다. 그 결과 단어마다 줄바꿈된 칸이 143개(매거진 33, 주제 41, 작업 결과 69), 20자 이하 단어 잘림이 1,153개였고, 목록 표(휴대폰 카드)와 `pkg-info` 표에는 없었습니다. 판단: 라벨 | 설명 표를 카드로 바꾸면 SKU·UNIT 같은 비교 표와 섞여 일관성이 깨지고 표의 훑어보기도 잃으므로 표를 유지하고, 열 최소 폭과 표 안 가로 스크롤로 해결했습니다. `lib/tables.ts`의 `markColumns`는 모든 칸이 5자 이하인 열에 `data-dougle-narrow`를 붙이고, `markWide`는 상자보다 넓은 표에 `data-dougle-wide`와 표 위 안내 줄(`.dougle-table-hint`)을 넣거나 뺍니다. `Markdown`은 그리기·창 크기 변경 때, `IssueFrame`은 불러올 때와 높이 맞춤 때 `fitTables`를 부릅니다. CSS(`.md`와 `PHONE_CSS`, 640px 이하)는 표 `display:block; overflow-x:auto`, 칸 `min-width: 7em; keep-all; overflow-wrap: break-word`, 첫 열 6em, 짧은 값 열 `min-width: 0; nowrap`입니다. 휴대폰에서 `.nowrap`을 풀던 규칙을 없앴고, 매거진 칸에도 `keepTokens`를 적용합니다. `tokenParts`는 괄호·가운뎃점으로 이은 20자 이하 낱말도 `nowrap`으로 둡니다. 측정 후: 단어마다 줄바꿈 143 → 0, 20자 이하 잘림 1,153 → 46(긴 설명 칸 안의 21~30자 식별자 경계 등), 표 안 가로 스크롤 0 → 49, 207개 화면 모두 페이지 너비 390px. 매거진 [호 형식](skills/dougle-magazine/references/issue.md#reader-and-tone)에 "Tables on a phone" 규칙, `class="num"` 허용, 스타일 템플릿의 휴대폰 `@media` 규칙, 확인 목록 한 줄을 넣고 스킬 10단계에도 적었습니다. 기존 1·2호 파일은 고치지 않았습니다(GUI CSS로 해결). 실제 휴대폰 기기와 모델로 새 호를 만드는 평가는 하지 않았습니다.
+2026-12-11 0.8.63을 390×844로 보면 매거진 표의 첫 열이 39~74px로 좁아져 "🏭 입고지", "📦 일별 CAPA"가 단어마다 줄을 바꿨습니다(셀은 이미 `keep-all`). 같은 기준(짧은 라벨의 단어마다 줄바꿈, 20자 이하 단어 잘림, 페이지 너비)으로 GUI의 모든 표 형태를 실제 데이터 사본(임시 HOME, 지식 31개·소스 59개·작업 기록 105건·호 2개, 207개 화면)으로 측정했습니다. 그 결과 단어마다 줄바꿈된 칸이 143개(매거진 33, 주제 41, 작업 결과 69), 20자 이하 단어 잘림이 1,153개였고, 목록 표(휴대폰 카드)와 `pkg-info` 표에는 없었습니다. 판단: 라벨 | 설명 표를 카드로 바꾸면 SKU·UNIT 같은 비교 표와 섞여 일관성이 깨지고 표의 훑어보기도 잃으므로 표를 유지하고, 열 최소 폭과 표 안 가로 스크롤로 해결했습니다. `lib/tables.ts`의 `markColumns`는 모든 칸이 5자 이하인 열에 `data-dougle-narrow`를 붙이고, `markWide`는 상자보다 넓은 표에 `data-dougle-wide`와 표 위 안내 줄(`.dougle-table-hint`)을 넣거나 뺍니다. `Markdown`은 그리기·창 크기 변경 때, `IssueFrame`은 불러올 때와 높이 맞춤 때 `fitTables`를 부릅니다. CSS(`.md`와 `PHONE_CSS`, 640px 이하)는 표 `display:block; overflow-x:auto`, 칸 `min-width: 7em; keep-all; overflow-wrap: break-word`, 첫 열 6em, 짧은 값 열 `min-width: 0; nowrap`입니다. 휴대폰에서 `.nowrap`을 풀던 규칙을 없앴고, 매거진 칸에도 `keepTokens`를 적용합니다. `tokenParts`는 괄호·가운뎃점으로 이은 20자 이하 낱말도 `nowrap`으로 둡니다. 측정 후: 단어마다 줄바꿈 143 → 0, 20자 이하 잘림 1,153 → 46(긴 설명 칸 안의 21~30자 식별자 경계 등), 표 안 가로 스크롤 0 → 49, 207개 화면 모두 페이지 너비 390px. 매거진 호 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)에 "Tables on a phone" 규칙, `class="num"` 허용, 스타일 템플릿의 휴대폰 `@media` 규칙, 확인 목록 한 줄을 넣고 스킬 10단계에도 적었습니다. 기존 1·2호 파일은 고치지 않았습니다(GUI CSS로 해결). 실제 휴대폰 기기와 모델로 새 호를 만드는 평가는 하지 않았습니다.
 
 ## 0.8.63: GUI 휴대폰 표시 2건 (미배포)
 
@@ -27,11 +62,11 @@
 
 ## 0.8.62: 매거진 작성 규칙 전 항목 점검 (미배포)
 
-2026-12-11 사용자 결정으로 매거진 문장 규칙은 스킬에 따로 두지 않고 `style_sources`(원격 작성 규칙)를 단일 기준으로 합니다. 이 PR에서 잠시 넣었던 별도 Reading flow 목록은 뺐고, 빠져 있던 항목(이유 없는 괄호 참조, 소개하지 않은 예시 값, 절 제목과 예시 불일치, 예시 결론 누락)은 원격 규칙(phrasing-style #39~42)에 들어갔습니다. 11단계 검증에 작성 규칙 전 항목 판단 점검(규칙 문서를 새로 받아 번호 체크리스트 처음~끝, 낱말 목록, 작성 가이드 문장 규칙을 하나씩 대조, 기계 스캔은 보조, `checked`에 포함)을 두고, 설명마다 이유를 본문에 적되 출처 번호·링크·섹션은 넣지 않는 규칙을 [호 형식](skills/dougle-magazine/references/issue.md#say-why-without-citing)에 넣었습니다. 모델로 새 호를 만드는 평가는 하지 않았습니다.
+2026-12-11 사용자 결정으로 매거진 문장 규칙은 스킬에 따로 두지 않고 `style_sources`(원격 작성 규칙)를 단일 기준으로 합니다. 이 PR에서 잠시 넣었던 별도 Reading flow 목록은 뺐고, 빠져 있던 항목(이유 없는 괄호 참조, 소개하지 않은 예시 값, 절 제목과 예시 불일치, 예시 결론 누락)은 원격 규칙(phrasing-style #39~42)에 들어갔습니다. 11단계 검증에 작성 규칙 전 항목 판단 점검(규칙 문서를 새로 받아 번호 체크리스트 처음~끝, 낱말 목록, 작성 가이드 문장 규칙을 하나씩 대조, 기계 스캔은 보조, `checked`에 포함)을 두고, 설명마다 이유를 본문에 적되 출처 번호·링크·섹션은 넣지 않는 규칙을 호 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)에 넣었습니다. 모델로 새 호를 만드는 평가는 하지 않았습니다.
 
 ## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기 (미배포)
 
-2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다([index 규약](skills/dougle-magazine/references/issue.md#issue-index)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
+2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다(index 규약(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
 
 ## 0.8.60: GUI 진행 과정 터미널
 
@@ -39,13 +74,13 @@
 
 ## 0.8.59: 매거진 스타일·파일 이름·내부 링크
 
-2026-12-11 매거진 1호 피드백(처음 판 66KB 반려, 최종본 채택)을 일반화해 [호 형식](skills/dougle-magazine/references/issue.md)과 스킬 절차를 바꿨습니다. 그림·표·카드 위주로 절마다 핵심 한두 문장과 시각 요소 하나, 그림은 근거가 있을 때 전체 흐름·시스템 연계·상태·화면 → API → 테이블·ERD 각 한 장, 개발 내용은 큰 흐름만(핵심 테이블 2~3개, 연계는 한 줄씩, 필드 목록·오류 응답·긴 JSON 없음), 같은 가상 예시 값 유지, 분량 제한(그림 밖 마크업 20KB·파일 36KB 이하). 화면에는 출처 섹션·출처 번호·근거 분류 표시("해석입니다" 등)를 넣지 않고, 확인 안 된 추론은 검증 단계에서 뺍니다. 근거 위치는 `<날짜>_<주제>.sources.json`에 둡니다. 호 파일은 `<날짜>_<주제>.html`(주제 40자 이내)이며 GUI는 이전 `<날짜>.html`도 엽니다. 절 `<h2 id="sN">`와 표 행 id·`#` 링크 규칙을 추가했습니다.
+2026-12-11 매거진 1호 피드백(처음 판 66KB 반려, 최종본 채택)을 일반화해 호 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)과 스킬 절차를 바꿨습니다. 그림·표·카드 위주로 절마다 핵심 한두 문장과 시각 요소 하나, 그림은 근거가 있을 때 전체 흐름·시스템 연계·상태·화면 → API → 테이블·ERD 각 한 장, 개발 내용은 큰 흐름만(핵심 테이블 2~3개, 연계는 한 줄씩, 필드 목록·오류 응답·긴 JSON 없음), 같은 가상 예시 값 유지, 분량 제한(그림 밖 마크업 20KB·파일 36KB 이하). 화면에는 출처 섹션·출처 번호·근거 분류 표시("해석입니다" 등)를 넣지 않고, 확인 안 된 추론은 검증 단계에서 뺍니다. 근거 위치는 `<날짜>_<주제>.sources.json`에 둡니다. 호 파일은 `<날짜>_<주제>.html`(주제 40자 이내)이며 GUI는 이전 `<날짜>.html`도 엽니다. 절 `<h2 id="sN">`와 표 행 id·`#` 링크 규칙을 추가했습니다.
 
 GUI 매거진 보기는 `srcdoc` 대신 `GET /api/magazine/<날짜>`(토큰은 `?token=`)를 `src`로 불러와 호 안의 `#…` 링크가 같은 문서로 이동합니다. 틀은 높이 맞춤으로 자체 스크롤이 없으므로 부모가 틀의 hash를 읽어(hashchange와 250ms 확인) GUI 화면을 대상 위치로 스크롤하고 hash를 지워 같은 링크를 다시 눌러도 동작합니다. 서버 CSP는 `sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`이고 스크립트는 계속 막습니다. 실제 브라우저에서의 링크 스크롤과 실제 Claude로 새 형식의 호를 만드는 평가는 하지 않았습니다(jsdom 테스트만). GUI 표시도 정리했습니다. 작업 기록 목록은 열 폭을 고정해(`table-layout: fixed`) 타입 필터나 쪽을 바꿔도 "전체"와 같은 폭을 유지하고, 제목·긴 링크·식별자를 자르지 않고 줄바꿈해 가로 스크롤이 생기지 않습니다. 작업 제목은 200자에서 자르지 않고 입력 전체(최대 4,000자)를 저장해 목록과 상세에 모두 보여 줍니다. 휴대폰 카드 제목의 3줄 제한, 지식 토픽 카드 설명의 2줄 제한, 넓은 화면 진행 과정 줄의 가로 스크롤, 봇 화면 진행 중 문의의 5건 제한도 없앴습니다. 매거진 목록·보기 화면 머리·끝난 실행의 링크는 날짜만이 아니라 "날짜 · 호수 · 제목"(예: `2026-12-11 · 1호 · 재고실사: …`)으로 호를 부릅니다. 작업의 진행 과정은 라이트·다크 테마 모두 검은 터미널 창(시각·`$`는 흐리게, 도구·오류·건너뜀·허용·종료는 색으로 구분, 긴 줄은 줄바꿈)으로 보이고, Slack 보내기 영역의 "Slack 미리보기" 탭은 "미리보기"로, "Slack에 붙여 넣기용 복사" 버튼은 복사 아이콘 버튼(성공하면 체크와 "복사됨", 실패하면 "복사 실패"를 1.8초 보여 줌)으로 바꿨습니다.
 
 ## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴 (미배포)
 
-2026-12-11 `dougle-magazine` 스킬을 추가했습니다. 날짜(생략 시 오늘)마다 `~/.dougle/magazine/index.json`의 기존 호와 topic key·제목이 겹치지 않는 주제를 골라, dougle-ask 조사·근거·최신성 규약으로 확인한 내용만 단일 HTML(`<date>.html`, [형식](skills/dougle-magazine/references/issue.md))로 쓰고 index를 임시 파일 후 `mv`로 교체합니다. `config.json`의 `style_sources`는 매번 새로 받아야 하며 하나라도 실패하면 호를 만들지 않습니다. 근거가 있을 때만 화면과 서버(화면 → API → 테이블 흐름·내부 API 스펙), 시스템 연계 스펙(HTTP·메시지·배치·DB 연동, 가상 예시 JSON), 개발 구현 관점(테이블·상태 흐름·ERD·키가 맞물리는 가상 예시 데이터)을 넣습니다. 모든 내용은 Dougle 경로(공통 저장소와 등록 소스)로만 조사하고, 초안 뒤 별도 검증 단계에서 사실 문장·표 행·스펙 필드·관계도 연결을 근거와 대조해 `verified: {checked, removed}`를 마지막 JSON과 index에 남깁니다. 외부 도구가 나중에 끼워 넣는 `section.walkthrough`(data: PNG/JPEG 스크린샷)를 허용 형식으로 두었고 스킬은 이를 만들지 않습니다.
+2026-12-11 `dougle-magazine` 스킬을 추가했습니다. 날짜(생략 시 오늘)마다 `~/.dougle/magazine/index.json`의 기존 호와 topic key·제목이 겹치지 않는 주제를 골라, dougle-ask 조사·근거·최신성 규약으로 확인한 내용만 단일 HTML(`<date>.html`, 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서))로 쓰고 index를 임시 파일 후 `mv`로 교체합니다. `config.json`의 `style_sources`는 매번 새로 받아야 하며 하나라도 실패하면 호를 만들지 않습니다. 근거가 있을 때만 화면과 서버(화면 → API → 테이블 흐름·내부 API 스펙), 시스템 연계 스펙(HTTP·메시지·배치·DB 연동, 가상 예시 JSON), 개발 구현 관점(테이블·상태 흐름·ERD·키가 맞물리는 가상 예시 데이터)을 넣습니다. 모든 내용은 Dougle 경로(공통 저장소와 등록 소스)로만 조사하고, 초안 뒤 별도 검증 단계에서 사실 문장·표 행·스펙 필드·관계도 연결을 근거와 대조해 `verified: {checked, removed}`를 마지막 JSON과 index에 남깁니다. 외부 도구가 나중에 끼워 넣는 `section.walkthrough`(data: PNG/JPEG 스크린샷)를 허용 형식으로 두었고 스킬은 이를 만들지 않습니다.
 
 GUI에 실행 종류 `magazine`(쓰기는 `magazine/`만, WebFetch는 style source 호스트만, Slack·원격 쓰기 차단, 범위 밖 승인 요청은 자동 승인 전에 거부), `GET /api/magazine`, `GET /api/magazine/<date>`(날짜 검증, 목록에 있는 호만, sandbox CSP), 매거진 메뉴(목록·sandbox iframe 보기·오늘 호 만들기)를 추가했습니다. GUI pytest·ruff·vitest·웹 빌드·필수 검사를 통과했습니다. 실제 Claude로 호를 만드는 모델 행동 평가와 실제 GUI 실행은 하지 않았습니다. `--allow-tool`로 서버 전체를 허용한 커넥터의 쓰기 도구는 CLI가 바로 실행하므로 매거진 실행에서도 막지 못합니다(README 6절에 안내).
 

@@ -2,85 +2,73 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
-  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget, verifiedText,
-  type Draft, type Issue, type MagazineState,
+  clearFrameHash, findIssue, fitFrame, frameError, frameHash, issueLabel, issuePath, issueSrc, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget,
+  type Issue, type MagazineState,
 } from '../lib/magazine';
-import { onActive, startRun } from '../lib/runs';
 import { focusView } from '../lib/view';
 
 const currentTheme = () => (window.dougleTheme ? window.dougleTheme.get() : 'light');
+
+const NOT_CONNECTED: Record<string, string> = {
+  magazine_not_configured: '설정 파일이 아직 없습니다.',
+  magazine_config_invalid: '설정 파일의 형식이 맞지 않습니다. 아래 예와 같은 세 항목인지 확인해 주세요.',
+  magazine_no_token: '키체인에 Confluence API 토큰이 없습니다.',
+};
+
+// Without the settings file or the Keychain token the magazine says so and how to connect, nothing else. The token
+// is never asked for here: it goes into the Keychain from a terminal.
+export function NotConnected({ state }: { state: MagazineState }) {
+  return (
+    <div className="panel magazine-setup">
+      <h2>Confluence에 연결 안 됨</h2>
+      <p>{NOT_CONNECTED[state.reason || ''] || message(state.reason || '')} 매거진은 Confluence에 게시된 호를 읽어 보여 줍니다. 한 번만 설정하면 됩니다.</p>
+      <ol>
+        <li>{tok(state.config)} 파일에 사이트, 매거진 부모 페이지 ID, Atlassian 계정 이메일을 적습니다.
+          <pre><code>{'{"site": "https://<사이트>.atlassian.net", "parent": "<부모 페이지 ID>", "email": "<계정 이메일>"}'}</code></pre></li>
+        <li>터미널에서 Atlassian API 토큰을 키체인에 넣습니다. 명령을 실행하면 토큰을 물어봅니다. 이 화면이나 대화에는 토큰을 적지 마세요.
+          <pre><code>{`security add-generic-password -U -s ${state.service} -a '<계정 이메일>' -w`}</code></pre></li>
+      </ol>
+      <p className="hint">둘 다 마치면 이 화면을 새로 고치세요. GUI를 다시 시작하지 않아도 됩니다.</p>
+    </div>
+  );
+}
 
 export function PageMagazine() {
   const [state, setState] = useState<MagazineState | null>(null);
   const [error, setError] = useState<Err | null>(null);
   const [busy, setBusy] = useState(false);
-  const [startError, setStartError] = useState<Err | null>(null);
-  const activeId = useRef<string | null | undefined>(undefined);
-  const load = async () => {
+  const load = async (refresh = false) => {
+    setBusy(true);
     try {
-      const data = await api<MagazineState>('/api/magazine');
-      activeId.current = data.active ? data.active.id : null;
-      setState(data);
+      setState(await api<MagazineState>(`/api/magazine${refresh ? '?refresh=1' : ''}`));
       setError(null);
     } catch (e) { setError(e as Err); }
+    setBusy(false);
   };
-  useEffect(() => {
-    load().then(focusView);
-    // A run starting or ending (here or elsewhere) changes the button; the sidebar poll tells us.
-    return onActive(active => {
-      const id = active ? active.id : null;
-      if (activeId.current !== undefined && id !== activeId.current) load();
-    });
-  }, []);
+  useEffect(() => { load().then(focusView); }, []);
 
-  const make = async () => {
-    if (!state) return;
-    setBusy(true);
-    setStartError(null);
-    try {
-      const run = await startRun('magazine', state.today);
-      location.hash = `#/run/${run.id}`;
-    } catch (e) {
-      setStartError(e as Err);
-      setBusy(false);
-      load();
-    }
-  };
-
-  const head = <><h1>매거진</h1><p className="sub">연결한 업무 지식에서 매일 한 주제를 골라, 처음 보는 사람도 읽을 수 있게 정리한 글입니다.</p></>;
+  const head = <><h1>매거진</h1><p className="sub">Confluence에 게시된 매거진 호를 읽습니다. 호는 외부 자동화가 쓰고, Dougle은 내용 조사와 사실 검증을 맡습니다.</p></>;
   if (error) return <>{head}<ErrorBox err={error} /></>;
   if (!state) return <>{head}<Loading /></>;
-  const { disabled, reason } = makeState(state, busy);
-  const todayIssue = state.issues.find(i => i.date === state.today);
-  const drafts = state.drafts || [];
-  const todayDraft = drafts.find(d => d.date === state.today);
+  if (!state.configured) return <>{head}<NotConnected state={state} /></>;
   return (
     <>
       {head}
-      <div className="panel magazine-make">
-        <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <span>{`오늘(${state.today}) 호`}</span>
-          <button type="button" className="primary" id="magazine-make" disabled={disabled} onClick={make}>오늘 호 만들기</button>
-        </div>
-        {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={issuePath(todayIssue)}>{`제${todayIssue.no}호 보기`}</a></p> : null}
-        {reason === 'today' && !todayIssue && todayDraft ? <p className="hint">오늘 호를 작성 중입니다. <a href={issuePath(todayDraft)}>{`제${todayDraft.no}호 미리 보기`}</a></p> : null}
-        {reason === 'making' && state.active ? <p className="hint">오늘 호를 만드는 중입니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
-        {reason === 'busy' && state.active ? <p className="hint">다른 작업이 실행 중입니다. 끝난 뒤 만들 수 있습니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
-        {reason === 'index' ? <div className="notice bad">{message(state.index_error || '')}</div> : null}
-        {startError ? <ErrorBox err={startError} /> : null}
-      </div>
-      {drafts.length ? <details className="panel magazine-drafts"><summary>{`작성 중 ${drafts.length}건`}</summary>
-        <p className="hint">외부 단계(실습·다듬기·게시)가 끝나면 목록에 나옵니다. 지금은 미리 보기만 할 수 있습니다.</p>
-        <ul>{drafts.map(d => <li key={d.date}><a href={issuePath(d)}>{`제${d.no}호 · ${d.date} · ${d.title || d.date}`}</a> <span className="chip warn">미리 보기</span></li>)}</ul>
-      </details> : null}
+      {state.error ? <div className={`notice ${state.stale ? 'warn' : 'bad'} magazine-error`}>
+        {state.stale ? `Confluence에서 새 목록을 받지 못해 마지막으로 받은 목록을 보여 줍니다. ${message(state.error)}` : message(state.error)}
+      </div> : null}
       <div className="panel">
+        <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          {state.parent ? <a href={state.parent} target="_blank" rel="noopener noreferrer">Confluence에서 보기</a> : <span />}
+          <button type="button" id="magazine-refresh" disabled={busy} onClick={() => load(true)}>새로 고침</button>
+        </div>
         {state.issues.length ? (
-          <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th><th>요약</th></tr></thead>
+          <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
             <tbody>{state.issues.map(i => (
-              <tr key={i.date}><td className="nowrap">{`제${i.no}호`}</td><td className="nowrap">{i.date}</td>
-                <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.date)}</a></td><td>{i.summary}</td></tr>
+              <tr key={i.id}><td className="nowrap">{i.no ? `제${i.no}호` : ''}</td><td className="nowrap">{i.date || ''}</td>
+                <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.id)}</a></td></tr>
             ))}</tbody></ListTable>
-        ) : <p className="empty">아직 만든 호가 없습니다.</p>}
+        ) : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : '아직 게시된 호가 없습니다.'}</p>}
       </div>
     </>
   );
@@ -151,41 +139,41 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
   return <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />;
 }
 
-// `route` is the address part after #/magazine/: `2026-12-11_재고실사`, or an older `2026-12-11`. The issue is found by
-// the date (its first ten characters); the address is then set to the issue's current one without a new history entry.
+// `route` is the address part after #/magazine/: a Confluence page id, or an address from before (a date and a topic),
+// which opens the issue of that date; the address is then set to the issue's own without a new history entry.
 export function PageIssue({ route }: { route: string }) {
-  const date = routeDate(route);
-  const [issue, setIssue] = useState<(Partial<Issue> & Draft) | null>(null);
+  const [state, setState] = useState<MagazineState | null>(null);
+  const [issue, setIssue] = useState<Issue | null>(null);
   const [error, setError] = useState<Err | null>(null);
   useEffect(() => {
-    if (!isDate(date)) { setError('invalid_date'); return; }
     let live = true;
     setIssue(null);
     setError(null);
     // The list says whether the issue exists, so a missing one is an error here instead of a page in the frame.
-    api<MagazineState>('/api/magazine').then(state => {
+    api<MagazineState>('/api/magazine').then(data => {
       if (!live) return;
-      if (state.index_error) { setError(state.index_error); return; }
-      // A draft opens too, as a preview.
-      const draft = (state.drafts || []).find(d => d.date === date);
-      const found = state.issues.find(i => i.date === date) || (draft ? { ...draft, state: 'draft' as const } : undefined);
-      if (!found) { setError('magazine_not_found'); return; }
+      setState(data);
+      if (!data.configured) return;
+      const found = findIssue(data.issues, route);
+      if (!found) { setError(data.error || 'magazine_not_found'); return; }
       setIssue(found);
       const path = issuePath(found);
-      if (!sameAddress(location.hash, path)) history.replaceState(history.state, '', path);
+      if (location.hash !== path) history.replaceState(history.state, '', path);
       focusView();
     }, e => { if (live) setError(e as Err); });
     return () => { live = false; };
   }, [route]);
   const back = <p className="sub"><a href="#/magazine">← 매거진</a></p>;
   if (error) return <>{back}<ErrorBox err={error} /></>;
-  if (!issue) return <>{back}<Loading /></>;
+  if (state && !state.configured) return <>{back}<NotConnected state={state} /></>;
+  if (!issue || !state) return <>{back}<Loading /></>;
   return (
     <>
       {back}
-      {issue.state === 'draft' ? <div className="notice warn magazine-preview">미리 보기입니다. 작성 중인 호라 외부 단계(실습·다듬기·게시)가 끝나면 목록에 나옵니다.</div> : null}
-      <p className="hint magazine-meta">{[`제${issue.no}호`, issue.date, verifiedText(issue.verified)].filter(Boolean).join(' · ')}</p>
-      <IssueFrame src={issueSrc(date)} title={issue.title || `매거진 ${date}`} onError={setError} />
+      {state.error ? <div className="notice warn magazine-error">{`Confluence에 연결하지 못해 마지막으로 받은 내용을 보여 줍니다. ${message(state.error)}`}</div> : null}
+      <p className="hint magazine-meta">{issueLabel(issue)}{issueLabel(issue) && issue.url ? ' · ' : ''}
+        {issue.url ? <a href={issue.url} target="_blank" rel="noopener noreferrer">Confluence에서 보기</a> : null}</p>
+      <IssueFrame src={issueSrc(issue.id)} title={issue.title || `매거진 ${issue.id}`} onError={setError} />
     </>
   );
 }
