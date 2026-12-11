@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.62: 매거진 작성 규칙 전 항목 점검 (미배포)
+
+2026-12-11 사용자 결정으로 매거진 문장 규칙은 스킬에 따로 두지 않고 `style_sources`(원격 작성 규칙)를 단일 기준으로 합니다. 이 PR에서 잠시 넣었던 별도 Reading flow 목록은 뺐고, 빠져 있던 항목(이유 없는 괄호 참조, 소개하지 않은 예시 값, 절 제목과 예시 불일치, 예시 결론 누락)은 원격 규칙(phrasing-style #39~42)에 들어갔습니다. 11단계 검증에 작성 규칙 전 항목 판단 점검(규칙 문서를 새로 받아 번호 체크리스트 처음~끝, 낱말 목록, 작성 가이드 문장 규칙을 하나씩 대조, 기계 스캔은 보조, `checked`에 포함)을 두고, 설명마다 이유를 본문에 적되 출처 번호·링크·섹션은 넣지 않는 규칙을 [호 형식](skills/dougle-magazine/references/issue.md#say-why-without-citing)에 넣었습니다. 모델로 새 호를 만드는 평가는 하지 않았습니다.
+
 ## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기 (미배포)
 
 2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다([index 규약](skills/dougle-magazine/references/issue.md#issue-index)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
