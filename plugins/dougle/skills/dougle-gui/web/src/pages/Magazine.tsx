@@ -3,7 +3,7 @@ import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
   clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, prepareIssue, scrollToTarget, verifiedText,
-  type Issue, type MagazineState,
+  type Draft, type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
 import { focusView } from '../lib/view';
@@ -52,6 +52,8 @@ export function PageMagazine() {
   if (!state) return <>{head}<Loading /></>;
   const { disabled, reason } = makeState(state, busy);
   const todayIssue = state.issues.find(i => i.date === state.today);
+  const drafts = state.drafts || [];
+  const todayDraft = drafts.find(d => d.date === state.today);
   return (
     <>
       {head}
@@ -61,11 +63,16 @@ export function PageMagazine() {
           <button type="button" className="primary" id="magazine-make" disabled={disabled} onClick={make}>오늘 호 만들기</button>
         </div>
         {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={issuePath(todayIssue)}>{`제${todayIssue.no}호 보기`}</a></p> : null}
+        {reason === 'today' && !todayIssue && todayDraft ? <p className="hint">오늘 호를 작성 중입니다. <a href={issuePath(todayDraft)}>{`제${todayDraft.no}호 미리 보기`}</a></p> : null}
         {reason === 'making' && state.active ? <p className="hint">오늘 호를 만드는 중입니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'busy' && state.active ? <p className="hint">다른 작업이 실행 중입니다. 끝난 뒤 만들 수 있습니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'index' ? <div className="notice bad">{message(state.index_error || '')}</div> : null}
         {startError ? <ErrorBox err={startError} /> : null}
       </div>
+      {drafts.length ? <details className="panel magazine-drafts"><summary>{`작성 중 ${drafts.length}건`}</summary>
+        <p className="hint">외부 단계(실습·다듬기·게시)가 끝나면 목록에 나옵니다. 지금은 미리 보기만 할 수 있습니다.</p>
+        <ul>{drafts.map(d => <li key={d.date}><a href={issuePath(d)}>{`제${d.no}호 · ${d.date} · ${d.title || d.date}`}</a> <span className="chip warn">미리 보기</span></li>)}</ul>
+      </details> : null}
       <div className="panel">
         {state.issues.length ? (
           <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th><th>요약</th></tr></thead>
@@ -143,7 +150,7 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
 // the date (its first ten characters); the address is then set to the issue's current one without a new history entry.
 export function PageIssue({ route }: { route: string }) {
   const date = routeDate(route);
-  const [issue, setIssue] = useState<Issue | null>(null);
+  const [issue, setIssue] = useState<(Partial<Issue> & Draft) | null>(null);
   const [error, setError] = useState<Err | null>(null);
   useEffect(() => {
     if (!isDate(date)) { setError('invalid_date'); return; }
@@ -154,7 +161,9 @@ export function PageIssue({ route }: { route: string }) {
     api<MagazineState>('/api/magazine').then(state => {
       if (!live) return;
       if (state.index_error) { setError(state.index_error); return; }
-      const found = state.issues.find(i => i.date === date);
+      // A draft opens too, as a preview.
+      const draft = (state.drafts || []).find(d => d.date === date);
+      const found = state.issues.find(i => i.date === date) || (draft ? { ...draft, state: 'draft' as const } : undefined);
       if (!found) { setError('magazine_not_found'); return; }
       setIssue(found);
       const path = issuePath(found);
@@ -169,6 +178,7 @@ export function PageIssue({ route }: { route: string }) {
   return (
     <>
       {back}
+      {issue.state === 'draft' ? <div className="notice warn magazine-preview">미리 보기입니다. 작성 중인 호라 외부 단계(실습·다듬기·게시)가 끝나면 목록에 나옵니다.</div> : null}
       <p className="hint magazine-meta">{[`제${issue.no}호`, issue.date, verifiedText(issue.verified)].filter(Boolean).join(' · ')}</p>
       <IssueFrame src={issueSrc(date)} title={issue.title || `매거진 ${date}`} onError={setError} />
     </>

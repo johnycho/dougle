@@ -22,14 +22,18 @@ function saveWrap(on: boolean) {
 }
 
 // The window's size, set by dragging its corner: `w` the whole width, `h` the log's height, in px. One size per
-// browser (localStorage), shared live by every terminal on the page; nothing saved means 80 columns by 24 lines.
+// browser (localStorage), shared live by every terminal on the page; nothing saved means the default, 120 columns
+// by 30 lines.
 export interface TermSize { w?: number; h?: number }
 export const SIZE_KEY = 'dougle-gui-terminal-size';
 const SIZE_EVENT = 'dougle-terminal-size';
-// The font is 12px monospace with a 1.55 line height: a column is about 7.2px and a line 18.6px; the window adds
-// 26px of padding and border across and the log 16px of padding down.
-const COL = 7.2, LINE = 18.6;
-export const DEFAULT_SIZE = { w: Math.round(80 * COL + 26), h: Math.round(24 * LINE + 16) };
+// The font is 12px monospace with a 1.4 line height: a column is about 7.2px and a line 16.8px; the window adds
+// 26px of padding and border across and the log 16px of padding down. The default is 120 columns by 30 lines
+// (a log of about 890 × 520px, 1.7:1, like the macOS Terminal window it is measured on), as app.css draws it
+// when no size is kept; a narrower page shrinks it at the same shape.
+const COL = 7.2, LINE = 16.8;
+export const DEFAULT_COLS = 120, DEFAULT_LINES = 30;
+export const DEFAULT_SIZE = { w: Math.round(DEFAULT_COLS * COL + 26), h: Math.round(DEFAULT_LINES * LINE + 16) };
 export const MIN_SIZE = { w: Math.round(40 * COL + 26), h: Math.round(6 * LINE + 16) };
 export function clampSize(size: TermSize, max: { w: number; h: number }): TermSize {
   const fit = (v: number | undefined, lo: number, hi: number) => v === undefined || !Number.isFinite(v) ? undefined
@@ -69,8 +73,8 @@ const WRAP_ICON = (
   </svg>
 );
 
-// The progress log drawn as a terminal window, always open: dark in both themes, monospace, 80 columns by 24 lines
-// like a new macOS Terminal window by default (narrower when the page is), resizable from its corner, the time and
+// The progress log drawn as a terminal window, always open: dark in both themes, monospace, 120 columns by 30 lines
+// wider than tall like a macOS Terminal window by default (narrower when the page is), resizable from its corner, the time and
 // prompt dimmed, the kind of each line in its colour. Past its height it scrolls down; the run box keeps it at the
 // bottom while lines arrive.
 export function Terminal({ steps, logRef }: { steps: Step[]; logRef?: Ref<HTMLDivElement> }) {
@@ -139,13 +143,13 @@ export function Terminal({ steps, logRef }: { steps: Step[]; logRef?: Ref<HTMLDi
     ...(size.h !== undefined ? { '--term-h': `${size.h}px` } : {}),
   } as CSSProperties;
   return (
-    <div className="term" ref={term} data-wrap={wrap ? 'on' : 'off'} style={style}>
+    <div className="term" ref={term} data-wrap={wrap ? 'on' : 'off'} data-sized={size.h !== undefined ? 'h' : undefined} style={style}>
       <div className="term-bar">
         <span className="term-dots" aria-hidden="true"><i /><i /><i /></span><span className="term-name">dougle</span>
         <button type="button" className="term-btn term-wrap" aria-pressed={wrap} aria-label="줄바꿈"
           title={wrap ? '줄바꿈 켜짐: 누르면 한 줄로 보고 좌우로 스크롤합니다' : '줄바꿈 꺼짐: 누르면 긴 줄을 줄바꿈합니다'}
           onClick={toggle}>{WRAP_ICON}</button>
-        <button type="button" className="term-btn term-reset" aria-label="기본 크기" title="기본 크기(80열 × 24줄)로 되돌립니다"
+        <button type="button" className="term-btn term-reset" aria-label="기본 크기" title={`기본 크기(${DEFAULT_COLS}열 × ${DEFAULT_LINES}줄)로 되돌립니다`}
           onClick={reset}>{RESET_ICON}</button>
       </div>
       <div className="steps" ref={logRef} role="log" aria-live="off" aria-label="진행 과정" tabIndex={0}>

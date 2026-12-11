@@ -42,17 +42,40 @@ describe('진행 과정 터미널', () => {
     expect(rule('.steps div')).toContain('white-space: pre-wrap; overflow-wrap: anywhere');
     // The terminal's colours are fixed values, not theme variables, so a light page keeps it dark.
     for (const sel of ['.term', '.steps', '.steps .ts', '.steps .tool .tag', '.steps .err, .steps .err .tag', '.steps .skip', '.steps .ok .tag, .steps .done .tag']) {
-      expect(rule(sel)).not.toMatch(/var\(--(?!term-|radius)/);
+      expect(rule(sel)).not.toMatch(/var\(--(?!term-|radius|gap)/);
     }
     expect(rule('.steps .err, .steps .err .tag')).toContain('#ff7b72');
   });
 
-  it('is 80 columns by 24 lines like a new macOS Terminal window, narrower only when the page is', () => {
-    // 80ch of the window's own monospace font plus the 12px side padding and the 1px border on each side.
-    expect(rule('.term')).toMatch(/--term-lh: 1\.55; position: relative; width: var\(--term-w, calc\(80ch \+ 26px\)\); max-width: 100%; min-width: min\(calc\(40ch \+ 26px\), 100%\);/);
-    // 24 lines of the same line height plus the 8px top and bottom padding; past that the log scrolls down.
-    expect(rule('.steps')).toMatch(/height: var\(--term-h, calc\(24 \* var\(--term-lh\) \* 1em \+ 16px\)\); min-height: calc\(6 \* var\(--term-lh\) \* 1em \+ 16px\); max-height: 85vh;.*padding: 8px 12px;/);
+  it('is 120 columns by 30 lines at a 1.4 line height, about 1.72:1, and shrinks at the same shape', () => {
+    // 120ch of the window's own monospace font plus the 12px side padding and the 1px border on each side.
+    expect(rule('.term')).toMatch(/--term-lh: 1\.4; position: relative; width: var\(--term-w, calc\(120ch \+ 26px\)\); max-width: 100%; min-width: min\(calc\(40ch \+ 26px\), 100%\);/);
+    // The log keeps 120 × 0.6em : 30 × 1.4em = 12:7 (1.71:1, the measured window is 860 × 499px, 1.72:1) at any width.
+    expect(rule('.steps')).toMatch(/height: auto; aspect-ratio: 12 \/ 7; min-height: calc\(6 \* var\(--term-lh\) \* 1em \+ 16px\); max-height: 85vh;.*padding: 8px 12px;/);
+    expect((120 * 0.6) / (30 * 1.4)).toBeCloseTo(12 / 7, 5);
+    expect(Math.abs(12 / 7 - 860 / 499)).toBeLessThan(0.02);
+    // A height chosen by hand replaces the shape.
+    expect(rule('.term[data-sized="h"] .steps')).toBe('.term[data-sized="h"] .steps { height: var(--term-h); aspect-ratio: auto; }');
     expect(rule('.steps div')).toContain('padding: 0;');
+    expect(DEFAULT_SIZE).toEqual({ w: 890, h: 520 });
+    expect(DEFAULT_SIZE.w / DEFAULT_SIZE.h).toBeCloseTo(1.71, 2);
+  });
+
+  it('keeps the page gap (16px) above and below, like the other blocks', () => {
+    expect(css).toMatch(/:root \{\n  --gap: 16px;/);
+    expect(rule('.term')).toContain('margin: var(--gap) 0;');
+    expect(rule('.panel')).toContain('margin-bottom: var(--gap);');
+    // The corner grip sits inside the window, so it never covers what follows.
+    expect(rule('.term-grip')).toMatch(/^\.term-grip \{ position: absolute; right: 0; bottom: 0;/);
+    expect(rule('.term')).toMatch(/position: relative;.*overflow: hidden;/);
+  });
+
+  it("shows a run's answer whole on every screen: no height limit, no scroll box, no following its end", () => {
+    const answer = css.split('\n').filter(line => /^\s*\.run \.answer \{/.test(line));
+    expect(answer).toEqual(['.run .answer { max-height: none; overflow: visible; }']);
+    expect(runBox).not.toMatch(/answerRef|answerAtBottom|scrollAnswer/);
+    // Only the terminal keeps to its bottom while lines arrive.
+    expect(runBox).toContain('stepsRef.current.scrollTop = stepsRef.current.scrollHeight');
   });
 
   it('is always open: no fold, no summary line', () => {
@@ -114,9 +137,8 @@ describe('터미널 크기 조절', () => {
   const vars = (el: Element) => [(el as HTMLElement).style.getPropertyValue('--term-w'), (el as HTMLElement).style.getPropertyValue('--term-h')];
 
   it('keeps a size between 40 columns by 6 lines and the page width (or 85% of the window height)', () => {
-    expect(DEFAULT_SIZE).toEqual({ w: 602, h: 462 });
-    expect(MIN_SIZE).toEqual({ w: 314, h: 128 });
-    expect(clampSize({ w: 100, h: 20 }, { w: 900, h: 700 })).toEqual({ w: 314, h: 128 });
+    expect(MIN_SIZE).toEqual({ w: 314, h: 117 });
+    expect(clampSize({ w: 100, h: 20 }, { w: 900, h: 700 })).toEqual({ w: 314, h: 117 });
     expect(clampSize({ w: 2000, h: 5000 }, { w: 900, h: 700 })).toEqual({ w: 900, h: 700 });
     expect(clampSize({ w: 700.4, h: 300.6 }, { w: 900, h: 700 })).toEqual({ w: 700, h: 301 });
     expect(clampSize({ h: 300 }, { w: 900, h: 700 })).toEqual({ w: undefined, h: 300 });
@@ -133,30 +155,33 @@ describe('터미널 크기 조절', () => {
     fireEvent.pointerDown(grip, { clientX: 100, clientY: 100, pointerId: 1 });
     fireEvent.pointerMove(grip, { clientX: 200, clientY: 50, pointerId: 1 });
     // While dragging the window follows the pointer; the size is kept only when the pointer is let go.
-    expect(vars(term)).toEqual(['702px', '412px']);
+    expect(vars(term)).toEqual(['990px', '470px']);
     expect(kept.has(SIZE_KEY)).toBe(false);
     fireEvent.pointerUp(grip, { clientX: 260, clientY: 40, pointerId: 1 });
-    expect(vars(term)).toEqual(['762px', '402px']);
-    expect(JSON.parse(kept.get(SIZE_KEY) || '{}')).toEqual({ w: 762, h: 402 });
+    expect(vars(term)).toEqual(['1050px', '460px']);
+    // A height set by hand turns the default shape off.
+    expect(term.dataset.sized).toBe('h');
+    expect(JSON.parse(kept.get(SIZE_KEY) || '{}')).toEqual({ w: 1050, h: 460 });
     cleanup();
     render(<Terminal steps={[]} />);
-    expect(vars(document.querySelector('.term') as Element)).toEqual(['762px', '402px']);
-    expect(savedSize()).toEqual({ w: 762, h: 402 });
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['1050px', '460px']);
+    expect(savedSize()).toEqual({ w: 1050, h: 460 });
   });
 
-  it('goes back to 80 columns by 24 lines with 기본 크기, and every terminal on the page takes the same size', () => {
+  it('goes back to 120 columns by 30 lines with 기본 크기, and every terminal on the page takes the same size', () => {
     const kept = memory();
     render(<><Terminal steps={[]} /><Terminal steps={[]} /></>);
     const [one, two] = [...document.querySelectorAll('.term')];
     const grip = screen.getAllByRole('button', { name: '터미널 크기 조절' })[0];
     fireEvent.keyDown(grip, { key: 'ArrowDown' });
     fireEvent.keyDown(grip, { key: 'ArrowRight' });
-    expect(vars(one)).toEqual(['660px', '481px']);
+    expect(vars(one)).toEqual(['948px', '537px']);
     expect(vars(two)).toEqual(vars(one));
     const reset = screen.getAllByRole('button', { name: '기본 크기' })[1];
-    expect(reset.getAttribute('title')).toContain('80열 × 24줄');
+    expect(reset.getAttribute('title')).toContain('120열 × 30줄');
     fireEvent.click(reset);
     expect(vars(one)).toEqual(['', '']);
+    expect((one as HTMLElement).dataset.sized).toBeUndefined();
     expect(vars(two)).toEqual(['', '']);
     expect(kept.has(SIZE_KEY)).toBe(false);
   });
@@ -168,7 +193,7 @@ describe('터미널 크기 조절', () => {
     const grip = screen.getByRole('button', { name: '터미널 크기 조절' });
     fireEvent.pointerDown(grip, { clientX: 100, clientY: 100, pointerId: 1 });
     fireEvent.pointerUp(grip, { clientX: 300, clientY: 160, pointerId: 1 });
-    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '522px']);
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '580px']);
     expect(css.slice(css.indexOf('@media (max-width: 640px)'))).toContain('  .term { width: 100%; }');
   });
 
@@ -178,7 +203,7 @@ describe('터미널 크기 조절', () => {
     expect(savedSize()).toEqual({});
     render(<Terminal steps={[]} />);
     fireEvent.keyDown(screen.getByRole('button', { name: '터미널 크기 조절' }), { key: 'ArrowUp' });
-    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '443px']);
+    expect(vars(document.querySelector('.term') as Element)).toEqual(['', '503px']);
     fireEvent.click(screen.getByRole('button', { name: '기본 크기' }));
     expect(vars(document.querySelector('.term') as Element)).toEqual(['', '']);
   });

@@ -180,11 +180,13 @@ a[href^="#"]{color:inherit;text-decoration:underline dotted;text-underline-offse
 `magazine/index.json`:
 
 ```json
-{"version":1,"issues":[{"no":1,"date":"YYYY-MM-DD","title":"...","summary":"한두 문장","topics":["<topic key>"],"systems":["RMS","WMS"],"file":"YYYY-MM-DD_재고실사.html","created_at":"2026-12-11T09:00:00+09:00","verified":{"checked":42,"removed":3}}]}
+{"version":1,"issues":[{"no":1,"date":"YYYY-MM-DD","title":"...","summary":"한두 문장","topics":["<topic key>"],"systems":["RMS","WMS"],"file":"YYYY-MM-DD_재고실사.html","created_at":"2026-12-11T09:00:00+09:00","verified":{"checked":42,"removed":3},"state":"draft"}]}
 ```
 
 - `no` starts at 1 and increases by 1 (highest existing + 1). `date` is unique. `file` is the issue's file name, `<date>_<주제>.html` (see [File name](#file-name)); entries written before that rule hold `<date>.html`, and both stay valid. Its evidence is in `<name>.sources.json` next to it.
 - `topics` holds the knowledge topic keys the issue covers (the note's file stem, or `<collection>~<stem>` for a legacy collection). `systems` lists the other systems the issue explains links with (empty when none).
 - `summary` is one or two plain sentences; `created_at` is ISO 8601 with the local offset.
 - `verified` holds the counts of the verification pass: `checked` items matched against evidence and `removed` items taken out. Entries written before this field may lack it.
+- `state` is `"draft"` or `"published"`. An entry without it, or with `"published"`, is a published issue. The skill writes `"state":"draft"` only when `magazine/config.json` sets `"publish":"external"`; with `"immediate"` (the default) it writes no `state`. An outside tool that finishes a draft (a walkthrough, polishing, posting) changes that entry's `state` to `"published"` and nothing else in it, replacing the whole index atomically the same way (`index.json.tmp`, then `mv`). The Dougle GUI lists only published issues and shows drafts apart as previews.
+- Drafts count like any issue: `no` is the highest existing `no` + 1 over every entry, a date with a draft is taken, and a draft's topics and title are not chosen again.
 - Keep the existing entries and their order byte-for-byte in meaning; append the new one. Write `index.json.tmp` in the same folder, then replace `index.json` with `mv`, and read it back.

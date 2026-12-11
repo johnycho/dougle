@@ -42,27 +42,5 @@ export async function startRun(kind: string, input: string, session?: string | n
   return run;
 }
 
-// Keeps the window at the bottom of `el` while it grows (answer text, a new turn, an approval card, the confirmation
-// step), like a terminal: opening the page lands on the newest part, and scrolling up to read stops following until
-// the reader comes back to the bottom. The returned function jumps to the bottom and follows again, for a new entry
-// the reader just added.
-export function followBottom(el: Element): () => void {
-  const doc = document.scrollingElement || document.documentElement;
-  let follow = true;
-  const stop = () => { observer.disconnect(); window.removeEventListener('scroll', onScroll); };
-  const onScroll = () => { if (!el.isConnected) return stop(); follow = doc.scrollHeight - doc.scrollTop - doc.clientHeight < 80; };
-  const observer = new ResizeObserver(() => { if (!el.isConnected) return stop(); if (follow) doc.scrollTop = doc.scrollHeight; });
-  observer.observe(el);
-  window.addEventListener('scroll', onScroll, { passive: true });
-  return () => { follow = true; doc.scrollTop = doc.scrollHeight; };
-}
-
-// A run started on a page (connect, fetch, publish, cleanup) is followed like the run page: the window jumps to the
-// bottom and keeps up while the run grows, until the reader scrolls up. One follower per output box.
-const followers = new WeakMap<Element, () => void>();
-export function followRun(out: Element | null) {
-  if (!out) return;
-  let toBottom = followers.get(out);
-  if (!toBottom) { toBottom = followBottom(out); followers.set(out, toBottom); }
-  toBottom();
-}
+// The page itself never scrolls on its own: a run only keeps its terminal at the bottom (RunBox), and a screen
+// opens at the top (App).

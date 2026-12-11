@@ -35,7 +35,7 @@ function IssueLink({ text }: { text: string }) {
   const line = issueLine(text);
   if (!line || line.error) return null;
   const checked = verifiedText(line.verified);
-  return <p className="magazine-link"><a href={issuePath(line)}>{`${line.no ? `제${line.no}호` : line.date} 보기`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
+  return <p className="magazine-link"><a href={issuePath(line)}>{`${line.no ? `제${line.no}호` : line.date} ${line.draft ? '미리 보기' : '보기'}`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
 }
 export interface RunReport { status: string; pending: number; asking: number; phase?: string }
 
@@ -103,13 +103,12 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
     answerErrors: [] as Err[], endNotice: '', cancelDisabled: false,
     // A finished ask can be sent to Slack; what was sent (from the run record and its events) shows under the answer.
     sends: [] as SendRecord[], seenSends: new Set<string>(), slackKey: 0,
-    scrollSteps: false, answerAtBottom: false, scrollAnswer: false,
+    scrollSteps: false,
     // The state and progress lines stay empty until the record or a first approval or question says something.
     reported: false, statusSet: false,
   }).current;
   const boxRef = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<HTMLDivElement>(null);
-  const answerRef = useRef<HTMLDivElement>(null);
   const props = useRef({ onFinish, onReport });
   props.current = { onFinish, onReport };
 
@@ -124,13 +123,8 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
     if (!m.seenSends.has(key)) { m.seenSends.add(key); m.sends.push(e); }
   };
   const refreshSends = () => api<Run>(`/api/runs/${runId}`).then(run => { (run.sends || []).forEach(addSend); m.slackKey++; redraw(); }).catch(() => {});
-  // The answer box keeps following its end only when the reader was already at the bottom.
-  const answerChanged = () => {
-    const a = answerRef.current;
-    m.answerAtBottom = !a || a.scrollHeight - a.scrollTop - a.clientHeight < 40;
-    m.scrollAnswer = true;
-    m.answerErrors = [];
-  };
+  // A new answer turn clears the errors of the last one. The answer grows with the page; only the terminal scrolls.
+  const answerChanged = () => { m.answerErrors = []; };
   const setStatus = (status: string) => {
     m.status = status;
     m.statusSet = true;
@@ -234,7 +228,6 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
 
   useLayoutEffect(() => {
     if (m.scrollSteps && stepsRef.current) { stepsRef.current.scrollTop = stepsRef.current.scrollHeight; m.scrollSteps = false; }
-    if (m.scrollAnswer && answerRef.current) { if (m.answerAtBottom) answerRef.current.scrollTop = answerRef.current.scrollHeight; m.scrollAnswer = false; }
   });
 
   const run = m.run;
@@ -291,7 +284,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       <div className="denials">{m.denials ? (
         <div className="notice warn">실행하지 못한 도구가 있습니다. 승인 카드에서 거부했거나, 공유 준비 단계라 원격에 쓸 수 있는 명령이 막혔거나, 허용 목록 밖이었던 경우입니다. 자주 쓰는 도구라면 <code>dougle-gui --allow-tool &lt;규칙&gt;</code> 으로 미리 허용할 수 있습니다.<ul>{m.denials.map((d, i) => <li key={i}><code>{d.tool}</code>{` ${d.detail}`}</li>)}</ul></div>
       ) : null}</div>
-      <div className="answer" ref={answerRef}>
+      <div className="answer">
         {m.endNotice && !m.turns.length && !m.live ? <div className="notice bad">{m.endNotice}</div> : <>
           {m.turns.map((t, i) => block(t.text, t.at, '', `t${i}`))}
           {m.live ? block(m.live.text, m.live.at, ' live', 'live') : null}

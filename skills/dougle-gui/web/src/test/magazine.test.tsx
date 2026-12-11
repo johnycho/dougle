@@ -83,6 +83,54 @@ describe('매거진 목록', () => {
   });
 });
 
+describe('작성 중인 호', () => {
+  const DRAFT = { date: '2026-12-11', no: 3, title: '재고실사: 하루 작업', file: '2026-12-11_재고실사.html' };
+
+  it('keeps drafts out of the list and offers them folded, as previews', async () => {
+    stubFetch({ '/api/magazine': state({ drafts: [DRAFT, { date: '2026-12-08', no: 4, title: '', file: '2026-12-08.html' }] }) });
+    render(<PageMagazine />);
+    await screen.findByText('입하 확정과 재고');
+    expect([...document.querySelectorAll('.magazine-table tbody tr')].length).toBe(2);
+    expect(document.querySelector('.magazine-table')?.textContent).not.toContain('재고실사');
+    const fold = document.querySelector('details.magazine-drafts') as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')?.textContent).toBe('작성 중 2건');
+    const links = [...fold.querySelectorAll('li')];
+    expect(links.map(l => l.querySelector('a')?.textContent)).toEqual(['제3호 · 2026-12-11 · 재고실사: 하루 작업', '제4호 · 2026-12-08 · 2026-12-08']);
+    expect(decodeURIComponent(links[0].querySelector('a')?.getAttribute('href') || '')).toBe('#/magazine/2026-12-11_재고실사');
+    expect(links.every(l => l.querySelector('.chip')?.textContent === '미리 보기')).toBe(true);
+  });
+
+  it("shows no fold without drafts, and counts today's draft as today's issue", async () => {
+    stubFetch({ '/api/magazine': state() });
+    render(<PageMagazine />);
+    await screen.findByText('입하 확정과 재고');
+    expect(document.querySelector('.magazine-drafts')).toBeNull();
+    cleanup();
+    stubFetch({ '/api/magazine': state({ today_exists: true, drafts: [DRAFT] }) });
+    render(<PageMagazine />);
+    const button = await screen.findByRole('button', { name: '오늘 호 만들기' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(document.querySelector('.magazine-make')?.textContent).toContain('오늘 호를 작성 중입니다. 제3호 미리 보기');
+  });
+
+  it('opens a draft at its address as a preview', async () => {
+    location.hash = '#/magazine/2026-12-11';
+    stubFetch({ '/api/magazine': state({ drafts: [DRAFT] }) });
+    render(<PageIssue route="2026-12-11" />);
+    const frame = await waitFor(() => { const f = document.querySelector('iframe.magazine-frame'); if (!f) throw new Error('no frame'); return f as HTMLIFrameElement; });
+    expect(frame.getAttribute('src')).toBe('./api/magazine/2026-12-11');
+    expect(document.querySelector('.magazine-preview')?.textContent).toContain('미리 보기입니다');
+    expect(document.querySelector('.magazine-meta')?.textContent).toBe('제3호 · 2026-12-11');
+    expect(decodeURIComponent(location.hash)).toBe('#/magazine/2026-12-11_재고실사');
+  });
+
+  it("reads a draft from the skill's last line, so the run's link says 미리 보기", () => {
+    expect(issueLine('{"date":"2026-12-11","no":3,"title":"재고실사","file":"2026-12-11_재고실사.html","state":"draft"}')?.draft).toBe(true);
+    expect(issueLine('{"date":"2026-12-11","no":3,"title":"재고실사","file":"2026-12-11_재고실사.html"}')?.draft).toBeUndefined();
+  });
+});
+
 describe('매거진 보기', () => {
   it('routes #/magazine/<date> under the 매거진 menu', () => {
     expect(parseRoute('#/magazine/2026-12-11')).toMatchObject({ parts: ['magazine', '2026-12-11'], section: 'magazine' });

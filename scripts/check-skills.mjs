@@ -11,7 +11,7 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.60', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.61', `${host} manifest`)
 }
 // Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
 // never part of a skill, in skills/ or in the plugin copy.
@@ -29,7 +29,7 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','dougle-magazine','i-have-adhd','plain-language']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?90:name==='dougle-magazine'?8:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
+ check(all.length===(name==='dougle-gui'?92:name==='dougle-magazine'?8:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
  for(const p of all) {
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
   const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.28-py3-none-any.whl'].includes(p.slice(dir.length+1))
@@ -75,11 +75,11 @@ check(companion.includes('user-invocable: false'),'companion hidden from Claude 
 check(await readFile(resolve(root,'skills/i-have-adhd/LICENSE.md'),'utf8')===await readFile(resolve(root,'skills/dougle-ask/references/i-have-adhd-LICENSE.md'),'utf8'),'companion license retained')
 // The magazine's issue contract is read by an outside converter: its required parts stay in the skill's documents.
 const issueFormat=await readFile(resolve(root,'skills/dougle-magazine/references/issue.md'),'utf8')
-for (const rule of ['<!doctype html>','<article>','<p class="lead">','<figure class="diagram">','foreignObject','<section class="sources">','## Screens and server','## Integration specs','## Development view','## Verification','"verified":{"checked":42,"removed":3}','<pre><code>','가상 값','<section class="walkthrough">','data:image/png;base64','data:image/jpeg;base64','index.json.tmp','"version":1','## Reader and tone','## Figures','### Section ids and links','## Sources file','## File name','No `<section class="sources">`','id="sN"','[A-Za-z][A-Za-z0-9_-]*','.sources.json','<date>_<주제>.html','wc -c','36 KB','해석입니다','same invented values']) check(issueFormat.includes(rule),`magazine issue contract: ${rule}`)
+for (const rule of ['<!doctype html>','<article>','<p class="lead">','<figure class="diagram">','foreignObject','<section class="sources">','## Screens and server','## Integration specs','## Development view','## Verification','"verified":{"checked":42,"removed":3}','<pre><code>','가상 값','<section class="walkthrough">','data:image/png;base64','data:image/jpeg;base64','index.json.tmp','"version":1','## Reader and tone','## Figures','### Section ids and links','## Sources file','## File name','No `<section class="sources">`','id="sN"','[A-Za-z][A-Za-z0-9_-]*','.sources.json','<date>_<주제>.html','wc -c','36 KB','해석입니다','same invented values','"state":"draft"','`"draft"` or `"published"`','"publish":"external"']) check(issueFormat.includes(rule),`magazine issue contract: ${rule}`)
 // The page itself shows no sources: the contract must not ask for a sources section any more.
 check(!/sources section`?\s+as the last part|`<section class="sources"><h2>출처/.test(issueFormat),'magazine issue keeps sources out of the page')
 const magazineSkill=await readFile(resolve(root,'skills/dougle-magazine/SKILL.md'),'utf8')
-for (const rule of ['references/issue.md#screens-and-server','references/issue.md#integration-specs','references/issue.md#verification','**Dougle path only.**','"verified":{"checked":N,"removed":M}','references/issue.md#development-view','style_source_unavailable','no_new_topic','"existing":true','mv <store>/magazine/index.json.tmp <store>/magazine/index.json','references/issue.md#reader-and-tone','references/issue.md#sources-file','references/issue.md#file-name','id="sN"','<date>_<주제>.sources.json','해석입니다','wc -c']) check(magazineSkill.includes(rule),`magazine skill step: ${rule}`)
+for (const rule of ['references/issue.md#screens-and-server','references/issue.md#integration-specs','references/issue.md#verification','**Dougle path only.**','"verified":{"checked":N,"removed":M}','references/issue.md#development-view','style_source_unavailable','no_new_topic','"existing":true','mv <store>/magazine/index.json.tmp <store>/magazine/index.json','references/issue.md#reader-and-tone','references/issue.md#sources-file','references/issue.md#file-name','id="sN"','<date>_<주제>.sources.json','해석입니다','wc -c','`publish`','"state":"draft"']) check(magazineSkill.includes(rule),`magazine skill step: ${rule}`)
 const expected=['dougle-connect','dougle-ask','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','dougle-magazine','i-have-adhd','plain-language'].sort()
 for(const base of ['skills','plugins/dougle/skills']) check(JSON.stringify((await readdir(resolve(root,base))).sort())===JSON.stringify(expected),'only current skills distributed')
 console.log(JSON.stringify({status:'PASS',structuralChecks:checks,semanticModelEvaluation:false}))
