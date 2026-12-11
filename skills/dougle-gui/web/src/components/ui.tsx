@@ -9,8 +9,8 @@ export function ErrorBox({ err }: { err: Err }) {
   return <div className="notice bad">{message(errorCode(err))}</div>;
 }
 
-// An answer's Markdown. The HTML is drawn by the safe renderer; cells of its tables keep short tokens whole, short
-// value columns stay narrow, and a table wider than the screen says it scrolls sideways (again after a resize).
+// An answer's Markdown. The HTML is drawn by the safe renderer; cells of its tables keep short tokens whole and short
+// value columns stay narrow.
 export function Markdown({ text }: { text: string | null | undefined }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = markdownBody(text);
@@ -19,10 +19,6 @@ export function Markdown({ text }: { text: string | null | undefined }) {
     if (!box) return;
     keepTokens(box);
     fitTables(box);
-    if (!box.querySelector('table')) return;
-    const refit = () => fitTables(box);
-    window.addEventListener('resize', refit);
-    return () => window.removeEventListener('resize', refit);
   }, [html]);
   return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }

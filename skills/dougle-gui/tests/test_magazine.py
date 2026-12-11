@@ -360,6 +360,56 @@ def test_issue_page_needs_a_real_date(server, store_root, path):
     assert (status, data) == (400, {"error": "invalid_date"})
 
 
+FIGURES = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>.diagram text{fill:var(--text)}</style>
+<style>:root{--text:#111}</style></head><body><article>
+<figure class="diagram"><svg viewBox="0 0 200 80" width="200" xmlns="http://www.w3.org/2000/svg"><svg x="1"><rect/></svg>
+<text x="10" y="40">RMS → WMS</text></svg><figcaption>관계도</figcaption></figure>
+<figure><p>그림 없음</p></figure>
+<figure class="screenshot"><img alt="화면" src="data:image/png;base64,{png}"><figcaption>목록</figcaption></figure>
+<figure class="x&quot;y"><svg width="10"/></figure>
+<figure><figure><img src="data:image/png;base64,AA=="></figure><img src="data:image/png;base64,BB=="></figure>
+</article></body></html>
+"""
+
+
+def test_each_picture_of_an_issue_has_a_page_of_its_own(server, store_root):
+    # A tap on a picture opens this page in a new tab: a screenshot is a data: image, which a browser does not open
+    # as an address. The figure number counts every <figure> from 0 in document order, as the GUI does.
+    app, _ = server
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * 40).decode()
+    write_issues(store_root, entry(1, "2026-12-11", title="입하 확정: 재고"), html=FIGURES.replace("{png}", png))
+    status, body, response = request(app, "GET", "/api/magazine/2026-12-11/figure/0")
+    page = body.decode()
+    assert status == 200 and page.startswith("<!doctype html>")
+    assert response.getheader("Content-Type") == "text/html; charset=utf-8"
+    assert response.getheader("Content-Security-Policy") == ISSUE_CSP
+    # The whole diagram (a nested <svg> included), with the issue's styles and the figure's class; nothing else.
+    assert '<body><figure class="diagram"><svg viewBox="0 0 200 80"' in page
+    assert '<rect/></svg>\n<text x="10" y="40">RMS → WMS</text></svg></figure></body>' in page
+    assert ".diagram text{fill:var(--text)}" in page and ":root{--text:#111}" in page
+    assert "관계도" not in page and "목록" not in page and "<article" not in page
+    assert "<title>입하 확정: 재고 · 그림 1</title>" in page
+    assert 'name="viewport" content="width=device-width, initial-scale=1"' in page
+    assert "user-scalable" not in page and "<script" not in page
+    status, body, _ = request(app, "GET", "/api/magazine/2026-12-11/figure/2")
+    assert status == 200 and f'<figure class="screenshot"><img alt="화면" src="data:image/png;base64,{png}"></figure>' in body.decode()
+    # A self-closed diagram; a class is escaped; a nested figure has its own number, and its parent's first picture
+    # is the first one inside it in document order (the nested one's), as the browser's querySelector finds it.
+    assert '<figure class="x&quot;y"><svg width="10"/></figure>' in request(app, "GET", "/api/magazine/2026-12-11/figure/3")[1].decode()
+    assert "base64,AA==" in request(app, "GET", "/api/magazine/2026-12-11/figure/4")[1].decode()
+    assert "base64,AA==" in request(app, "GET", "/api/magazine/2026-12-11/figure/5")[1].decode()
+    # A figure with no picture, a number past the last, an unknown issue, a bad date.
+    for path, answer in [("2026-12-11/figure/1", (404, {"error": "magazine_figure_not_found"})),
+                         ("2026-12-11/figure/6", (404, {"error": "magazine_figure_not_found"})),
+                         ("2026-12-12/figure/0", (404, {"error": "magazine_not_found"})),
+                         ("..%2Findex.json/figure/0", (400, {"error": "invalid_date"}))]:
+        assert request(app, "GET", f"/api/magazine/{path}")[:2] == answer
+    assert request(app, "GET", "/api/magazine/2026-12-11/figure/x")[0] == 404
+    # The new tab sends no header: the token comes in the query.
+    assert request(app, "GET", "/api/magazine/2026-12-11/figure/0", token=None)[0] == 401
+    assert request(app, "GET", f"/api/magazine/2026-12-11/figure/0?token={app.token}", token=None)[0] == 200
+
+
 def test_issue_page_only_for_issues_in_the_index(server, store_root):
     app, _ = server
     folder = write_issues(store_root, entry(1, "2026-12-11"))

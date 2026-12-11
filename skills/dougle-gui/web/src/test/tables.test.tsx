@@ -5,7 +5,8 @@ import css from '../app.css?raw';
 import { Markdown } from '../components/ui';
 import { PHONE_CSS, fitIssueToPhone } from '../lib/magazine';
 import { tokenParts } from '../lib/markdown';
-import { HINT_CLASS, HINT_TEXT, NARROW_ATTR, WIDE_ATTR, fitTables, markColumns, markWide } from '../lib/tables';
+import tablesSource from '../lib/tables.ts?raw';
+import { NARROW_ATTR, fitTables, markColumns } from '../lib/tables';
 import { IssueFrame } from '../pages/Magazine';
 
 afterEach(() => { cleanup(); });
@@ -23,10 +24,11 @@ const widths = (t: HTMLTableElement, scroll: number, client: number) => {
   Object.defineProperty(t, 'scrollWidth', { configurable: true, value: scroll });
   Object.defineProperty(t, 'clientWidth', { configurable: true, value: client });
 };
+const HINT = /표를 옆으로|dougle-table-hint/;
 
 // On a 390px phone the magazine's tables (and the GUI's Markdown tables) squeezed the label column to 40–60px, so
 // "🏭 입고지" or "📦 일별 CAPA" wrapped word by word. Columns now keep a minimum width and a table too wide for the
-// screen scrolls sideways inside its own box, under a line saying so.
+// screen scrolls sideways inside its own box; its cut-off right edge shows there is more, with no line of text.
 describe('휴대폰 표', () => {
   it('keeps a column of short values narrow and on one line, and leaves label and text columns to the minimum width', () => {
     const t = table('<table><thead><tr><th>#</th><th>용어</th><th>뜻</th><th>SKU</th></tr></thead><tbody>'
@@ -42,30 +44,24 @@ describe('휴대폰 표', () => {
     expect(wide.rows[1].cells[0].hasAttribute(NARROW_ATTR)).toBe(true);
   });
 
-  it('says above a table that it scrolls sideways while it is wider than its box, and takes the line away after', () => {
+  // A line above every wide table ("↔ 표를 옆으로 밀어…") was more noise than help: it is gone.
+  it('puts no line of text next to a table wider than its box', () => {
     const t = table('<table><tr><td>a</td></tr></table>');
     widths(t, 520, 324);
-    markWide(t);
-    expect(t.hasAttribute(WIDE_ATTR)).toBe(true);
-    const hint = t.previousElementSibling as HTMLElement;
-    expect([hint.className, hint.textContent, hint.getAttribute('aria-hidden')]).toEqual([HINT_CLASS, HINT_TEXT, 'true']);
-    markWide(t);
-    expect(t.parentElement?.querySelectorAll(`.${HINT_CLASS}`).length).toBe(1);
-    widths(t, 324, 324);
     fitTables(t.parentElement as HTMLElement);
-    expect(t.hasAttribute(WIDE_ATTR)).toBe(false);
-    expect(t.parentElement?.querySelector(`.${HINT_CLASS}`)).toBeNull();
+    expect(t.parentElement?.children.length).toBe(1);
+    expect(tablesSource).not.toMatch(HINT);
   });
 
-  it('marks the tables of an answer or a topic drawn from Markdown, and again when the window is resized', () => {
+  it('marks the tables of an answer or a topic drawn from Markdown, with no line about scrolling', () => {
     render(<Markdown text={'| # | 용어 | 뜻 |\n|---|---|---|\n| 1 | 📦 일별 CAPA | 운영시간의 날짜별 입고 가능 SKU와 UNIT입니다. |'} />);
     const t = document.querySelector('.md table') as HTMLTableElement;
     expect([...t.rows].map(r => r.cells[0].hasAttribute(NARROW_ATTR))).toEqual([true, true]);
     expect(t.rows[1].cells[1].hasAttribute(NARROW_ATTR)).toBe(false);
-    expect(document.querySelector(`.${HINT_CLASS}`)).toBeNull();
     widths(t, 600, 310);
     fireEvent(window, new Event('resize'));
-    expect(t.previousElementSibling?.className).toBe(HINT_CLASS);
+    expect(t.previousElementSibling).toBeNull();
+    expect(document.querySelector('.md')?.textContent).not.toMatch(HINT);
   });
 
   it('gives the GUI Markdown tables on a phone a minimum column width and a sideways scroll in their own box', () => {
@@ -76,7 +72,7 @@ describe('휴대폰 표', () => {
     // A short joined word stays whole on a phone too (it used to be let go there), and no rule lets any word break anywhere.
     expect(rules(/\.md t[dh] \.nowrap/)).toEqual([]);
     expect(rules(/^ {2}\.md th, \.md td \{[^}]*anywhere/)).toEqual([]);
-    expect(rules(/^\.dougle-table-hint \{/).length).toBe(1);
+    expect(css).not.toMatch(HINT);
   });
 
   it('keeps a short word joined by a bracket or a middle dot whole, as one joined by - / . :', () => {
@@ -93,7 +89,7 @@ describe('휴대폰 표', () => {
     expect(phone).toMatch(/:root tr>:first-child\{min-width:6em\}/);
     expect(phone).toMatch(new RegExp(`:root th\\[${NARROW_ATTR}\\],:root td\\[${NARROW_ATTR}\\]\\{min-width:0;white-space:nowrap\\}`));
     expect(phone).toMatch(/:root td \.nowrap,:root th \.nowrap\{white-space:nowrap\}/);
-    expect(PHONE_CSS).toContain(`:root .${HINT_CLASS}{`);
+    expect(PHONE_CSS).not.toMatch(HINT);
     render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
     const doc = frame.contentDocument as Document;

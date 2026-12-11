@@ -1,5 +1,18 @@
 # 작업 인계
 
+## 0.8.66: 휴대폰 글자 자동 확대, 매거진 그림 새 탭, 표 안내 줄 제거 (미배포)
+
+2026-12-11 사용자 실기기 보고 세 건입니다.
+1. **터미널 글자 확대:** 진행 과정 터미널의 줄바꿈 버튼을 누르면 글자가 크게 커지고, 다시 눌러도 작아지지 않았습니다. GUI의 `html`에 `text-size-adjust`가 없어 iOS Safari의 글자 자동 확대(text autosizing)가 켜져 있었습니다. 줄바꿈을 끄면(`white-space: pre`, `width: max-content`) 화면보다 넓은 블록이 생기고, Safari가 그 글자를 키운 뒤 값을 유지한 것으로 판단했습니다. `app.css`의 `html`에 `-webkit-text-size-adjust: 100%; text-size-adjust: 100%`를 넣었습니다. 상속되는 속성이라 가로 스크롤 표, `pre`, 넓은 결과 영역에도 함께 적용됩니다. 뷰포트 메타(`width=device-width, initial-scale=1, viewport-fit=cover`)는 그대로라 핀치 줌은 됩니다. 이 확대는 iOS 빌드에만 있습니다. Playwright WebKit 2070(macOS)은 이 속성 자체를 모르고(`CSS.supports` false), 줄바꿈 전·후·재전환에서 글자 상자가 15×9px/12px로 수정 전후 모두 같아 재현되지 않았습니다. Chromium은 `100%`로 적용합니다. 그래서 테스트로 규칙과 뷰포트를 고정했습니다.
+2. **매거진 그림:** 0.8.65의 제자리 확대(checkbox·label)를 없앴습니다. 대신 그림을 누르면 새 탭에서 그 그림만 열립니다. 캡처가 `data:` 이미지라 브라우저가 주소로 열지 않으므로, 서버에 `GET /api/magazine/<날짜>/figure/<n>`을 두었습니다. `n`은 호의 `<figure>`를 문서 순서로 0부터 센 번호입니다. 이 주소는 그 figure의 첫 그림(`<img>`, 또는 안의 svg까지 포함한 `<svg>`)만 담은 페이지를 돌려줍니다. 페이지에는 호의 `<style>`(다이어그램 색·다크 테마), figure의 class, 그림 폭 이하의 화면 맞춤, 뷰포트가 들어가고, 호와 같은 CSP를 씁니다. 그림이 없거나 범위를 벗어난 번호는 404 `magazine_figure_not_found`입니다. GUI의 `linkFigures`는 그림을 `<a class="dougle-figure" target="_blank" rel="noopener noreferrer">`로 감쌉니다. 주소는 프레임 주소에서 만들어서 GUI 경로 접두사와 `?token=`을 유지합니다. 이 방식은 스크립트도, 프레임 안의 리스너도 쓰지 않습니다. 기존 링크 안의 그림은 그대로 둡니다. 서버 `HTMLParser` 측정으로 1·2호의 그림 34개가 모두 맞게 나오고, 각각 0.01초 안팎이었습니다. 토큰을 쓰는 GUI에서는 새 탭 주소에 `?token=`이 보입니다(호 프레임 주소와 같은 방식).
+3. **표 안내 줄:** `lib/tables.ts`의 `markWide`, 안내 줄(`.dougle-table-hint`), `data-dougle-wide`, 창 크기 변경 때 다시 맞추던 코드를 없앴습니다. 넘치는 표는 표 안에서 스크롤되고 오른쪽 끝이 잘려 보입니다. 매거진 규칙 문서에는 안내 줄 언급이 없었습니다.
+
+측정 결과입니다(Playwright 1.47.2, 390×844 터치와 1280px).
+- **그림 새 탭:** WebKit·Chromium 모두 그림 34/34에서 새 탭이 열렸고, 주소가 맞았고, 그림이 표시됐습니다(390px에서 368px 폭, 1280px에서 원래 폭 또는 창 폭). 수정 전 WebKit은 0개였습니다.
+- **표 안내 줄:** 매거진 1·2호는 6+5에서 0, 주제·작업 화면 136개는 38에서 0이 됐습니다. 가로 스크롤 표 38개와 페이지 폭 390px는 그대로입니다.
+
+실제 아이폰 기기 확인은 하지 않았습니다.
+
 ## 0.8.65: 매거진 그림 누르기, 아이폰 (미배포)
 
 2026-12-11 사용자 보고: 실제 휴대폰에서 매거진 그림을 눌러도 커지지 않았습니다. 원인은 WebKit 동작입니다. 호를 띄우는 iframe은 `sandbox`에 `allow-scripts`가 없는데, WebKit은 이런 문서 안의 노드에 GUI(부모)가 단 리스너를 실행하지 않습니다. iOS의 모든 브라우저가 WebKit이라 아이폰에서는 모두 동작하지 않았습니다. Playwright WebKit 2070(Safari 18)에서 확인한 결과는 다음과 같습니다. 부모가 프레임 `document`·`body`에 단 click 리스너는 합성 click에도 0회 실행됐고(Chromium 1회), 탭 확대는 34개 그림 중 0개였습니다. 0.8.63의 `enableZoom`(프레임 문서에 click 위임)은 Chromium에서만 동작한 것입니다. 정적 파일은 모두 `Cache-Control: no-store`라 휴대폰 캐시 문제는 아닙니다. 그림의 원래 폭이 작아 확대하지 않는 조건(`toggleZoom`의 0.9배)도 1·2호 그림에는 해당하지 않았습니다. 수정: `fitZoom`이 그림마다 숨긴 checkbox(`.dougle-zoom`, `aria-label` "그림 크게 보기")를 앞에 두고 그림을 그 `<label class="dougle-zoom-hit">`로 감쌉니다. 탭은 브라우저 기본 동작으로 상자를 켜고 끄며, 그림 크기는 `PHONE_CSS`가 상자 상태에 따라 정합니다. 커진 그림은 `width: clamp(150%, var(--dougle-natural, 200%), 300%)`로, `--dougle-natural`은 그림의 원래 폭입니다(캡처는 디코딩 뒤 높이 맞춤 때 채움). label은 `overflow-x:auto`라 그림 칸 안에서 좌우로 스크롤합니다. 프레임 안에 리스너가 없고, 높이는 부모의 ResizeObserver가 맞춥니다(WebKit에서도 동작 확인). 링크 안의 그림은 건드리지 않습니다. 사용자 요구로 그림 아래 "눌러서 크게 보기"/"다시 누르면…" 안내 줄과 별도 버튼은 두지 않았습니다. 프레임 밖 전체 화면 오버레이는 프레임 안 탭을 GUI가 받아야 하는데 WebKit에서 받을 수 없고(`allow-scripts`+`allow-same-origin`은 sandbox를 무력화), 프레임 안의 `position:fixed`는 내용 높이만큼 큰 프레임 기준이라 쓰지 않았습니다. 대신 누른 지점을 손가락 아래에 두던 스크롤 맞춤(Chromium만 동작)은 없어지고, 커진 그림은 왼쪽부터 보입니다. 측정(390×844 터치, 1·2호 그림 34개): WebKit 확대·복귀 0 → 34, Chromium 34 → 34, 안내 줄 34 → 0, 높이 맞춤 34/34. 탭하지 않은 그림은 390px·1280px 모두 위치·크기가 같고, 390px 프레임은 안내 줄이 빠진 만큼 짧아졌습니다(1호 18,748 → 18,342px). 실제 아이폰 기기 확인은 하지 않았습니다.

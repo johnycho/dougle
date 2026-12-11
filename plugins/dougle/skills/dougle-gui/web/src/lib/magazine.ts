@@ -1,6 +1,6 @@
 import { local, token } from './api';
 import { keepTokens } from './markdown';
-import { fitTables, HINT_CLASS, NARROW_ATTR } from './tables';
+import { fitTables, NARROW_ATTR } from './tables';
 
 // The server's magazine shapes (GET /api/magazine).
 export interface Issue {
@@ -126,12 +126,11 @@ export function prepareIssue(doc: Document, theme: string) {
 // read against the frame's own width, so a wide screen keeps the issue's design. The phone browser does not enlarge
 // the text on its own; the body is 15px with a 1.6 line height and the headings shrink with it; the margins get
 // narrower; a table's columns keep a minimum width (label column 6em, others 7em, a column of short values as
-// narrow as its text, see lib/tables.ts) and the table scrolls sideways inside its own box under a line saying so;
-// a diagram or screenshot takes the full width, and a tap on it shows it larger in a box that scrolls sideways and
-// a second tap puts it back (see `fitZoom`). `:root` puts these rules above the issue's own.
+// narrow as its text, see lib/tables.ts) and a table wider than the screen scrolls sideways inside its own box, its
+// cut-off right edge showing there is more; a diagram or screenshot takes the full width, and a tap on it opens it
+// alone in a new tab (see `linkFigures`). `:root` puts these rules above the issue's own.
 export const PHONE_STYLE_ID = 'dougle-phone';
-export const ZOOM_CLASS = 'dougle-zoom';
-export const ZOOM_HIT_CLASS = 'dougle-zoom-hit';
+export const FIGURE_LINK_CLASS = 'dougle-figure';
 export const PHONE_CSS = `
 :root{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 @media (max-width:640px){
@@ -152,12 +151,7 @@ export const PHONE_CSS = `
 :root figure{margin:1.2em 0;max-width:100%}
 :root figure svg,:root figure img{width:100%;max-width:100%;height:auto}
 }
-:root .${ZOOM_CLASS}{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
-:root .${ZOOM_HIT_CLASS}{display:block;cursor:zoom-in;-webkit-tap-highlight-color:transparent}
-:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}{overflow-x:auto;overscroll-behavior-x:contain;cursor:zoom-out}
-:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>svg,:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>img{width:clamp(150%,var(--dougle-natural,200%),300%);max-width:none}
-:root .${ZOOM_CLASS}:focus-visible+.${ZOOM_HIT_CLASS}{outline:2px solid currentColor;outline-offset:2px}
-:root .${HINT_CLASS}{margin:1em 0 -.6em;font-size:.8em;color:var(--muted,#888)}
+:root a.${FIGURE_LINK_CLASS}{display:block;cursor:zoom-in;text-decoration:none;color:inherit}
 `;
 export function fitIssueToPhone(doc: Document) {
   if (!doc.getElementById(PHONE_STYLE_ID)) {
@@ -169,47 +163,35 @@ export function fitIssueToPhone(doc: Document) {
   // Table cells keep a short token whole and let a word over 30 characters break, as the GUI's own tables do.
   if (doc.body) keepTokens(doc.body);
   fitTables(doc);
-  fitZoom(doc);
 }
 
-// The width a picture was drawn for: a screenshot's pixels, a diagram's width (or its viewBox).
-function pictureWidth(pic: Element): number {
-  if (pic.tagName.toLowerCase() === 'img') return (pic as HTMLImageElement).naturalWidth || 0;
-  const width = parseFloat(pic.getAttribute('width') || '');
-  if (width > 0 && !/%$/.test(pic.getAttribute('width') || '')) return width;
-  const box = (pic.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
-  return box.length === 4 && box[2] > 0 ? box[2] : 0;
+// The address of an issue's picture page: the issue page's own address (GUI path prefix and token included) with
+// /figure/<n>, n counting the issue's <figure> elements in document order from 0, as the server does.
+export function figureUrl(pageUrl: string, n: number): string {
+  const url = new URL(pageUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/figure/${n}`;
+  url.hash = '';
+  return url.href;
 }
 
-// A tap on a diagram or screenshot shows it larger: its own width, at least one and a half and at most three times
-// the column (twice when its width is unknown), in a box that scrolls sideways; a second tap puts it back. No button
-// and no line of text: the picture itself is the switch.
-// The frame runs no script, and WebKit (every iPhone browser) runs no listener the GUI adds to a node inside it
-// either, so the switch is the browser's own: the picture is wrapped in a <label> for a hidden checkbox put before
-// it, a tap ticks or clears the box, and the CSS above draws the picture by the box. The GUI's ResizeObserver then
-// resizes the frame. A picture inside a link is left alone; running again changes nothing more but the width.
-export function fitZoom(doc: Document) {
-  doc.querySelectorAll('figure').forEach((figure, i) => {
-    let hit = figure.querySelector(`.${ZOOM_HIT_CLASS}`) as HTMLElement | null;
-    if (!hit) {
-      const pic = figure.querySelector('svg, img');
-      if (!pic || pic.closest('a') || pic.closest('label')) return;
-      const box = doc.createElement('input');
-      box.type = 'checkbox';
-      box.className = ZOOM_CLASS;
-      box.id = `${ZOOM_CLASS}-${i}`;
-      box.setAttribute('aria-label', '그림 크게 보기');
-      const label = doc.createElement('label');
-      label.className = ZOOM_HIT_CLASS;
-      label.htmlFor = box.id;
-      pic.replaceWith(box, label);
-      label.appendChild(pic);
-      hit = label;
-    }
-    // A screenshot's own width is known once it is decoded, so this runs again whenever the frame is fitted.
-    const pic = hit.firstElementChild;
-    const natural = pic ? pictureWidth(pic) : 0;
-    if (natural) hit.style.setProperty('--dougle-natural', `${Math.round(natural)}px`);
+// A tap on a diagram or screenshot opens that picture alone in a new tab, where the browser's pinch zoom enlarges
+// it; no button and no line of text. The frame runs no script, and WebKit (every iPhone browser) runs no listener the
+// GUI adds to a node inside it either, so the picture is wrapped in an ordinary link (target _blank; the frame's
+// sandbox allows popups that leave it). A screenshot is a data: image, which a browser does not open as an address,
+// so the server gives each picture a page of its own. A picture already inside a link stays that link; running
+// again adds nothing.
+export function linkFigures(doc: Document, pageUrl: string) {
+  doc.querySelectorAll('figure').forEach((figure, n) => {
+    const pic = figure.querySelector('svg, img');
+    if (!pic || pic.closest('a')) return;
+    const link = doc.createElement('a');
+    link.className = FIGURE_LINK_CLASS;
+    link.href = figureUrl(pageUrl, n);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.setAttribute('aria-label', `그림 ${n + 1} 새 탭에서 크게 보기`);
+    pic.replaceWith(link);
+    link.appendChild(pic);
   });
 }
 

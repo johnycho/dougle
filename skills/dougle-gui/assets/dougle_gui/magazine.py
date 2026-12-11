@@ -7,8 +7,10 @@ strict content policy and reads the settings that decide what a magazine run may
 from __future__ import annotations
 
 import datetime
+import html
 import json
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -75,6 +77,84 @@ def _verified(value: object) -> dict | None:
     if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts.values()):
         return None
     return counts
+
+
+class _Figure(HTMLParser):
+    """Finds, in an issue page, the issue's <style> text and the first picture (<img> or <svg>) of its n-th <figure>
+    (start tags in document order, from 0, as the browser numbers them): its place in the text and the figure's class."""
+
+    def __init__(self, text: str, number: int):
+        super().__init__(convert_charrefs=False)
+        self.text, self.number = text, number
+        # Where each line starts, so a (line, column) position becomes a place in the text.
+        self.lines = [0] + [m.end() for m in re.finditer(r"\n", text)]
+        self.figures = 0
+        self.inside = 0  # open figures while inside the n-th one (nested ones included)
+        self.cls = ""
+        self.start = self.end = -1
+        self.svg = 0
+        self.styles: list[str] = []
+        self.style = False
+
+    def _at(self) -> int:
+        line, col = self.getpos()
+        return self.lines[line - 1] + col
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "style" and not self.svg:
+            self.style = True
+        if tag == "figure":
+            if self.inside:
+                self.inside += 1
+            elif self.figures == self.number:
+                self.inside = 1
+                self.cls = dict(attrs).get("class") or ""
+            self.figures += 1
+            return
+        if not self.inside or self.start >= 0 and not self.svg:
+            return
+        if tag == "img" and self.start < 0:
+            self.start = self._at()
+            self.end = self.start + len(self.get_starttag_text() or "")
+        elif tag == "svg":
+            if self.start < 0:
+                self.start = self._at()
+            self.svg += 1
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == "svg":
+            # A self-closed <svg/> is a whole picture on its own, or nothing to count inside an open one.
+            if self.inside and self.start < 0:
+                self.start = self._at()
+                self.end = self.start + len(self.get_starttag_text() or "")
+            return
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "style":
+            self.style = False
+        elif tag == "figure" and self.inside:
+            self.inside -= 1
+        elif tag == "svg" and self.svg:
+            self.svg -= 1
+            if not self.svg:
+                at = self._at()
+                self.end = self.text.find(">", at) + 1
+
+    def handle_data(self, data):
+        if self.style:
+            self.styles.append(data)
+
+    def picture(self) -> str | None:
+        return self.text[self.start:self.end] if 0 <= self.start < self.end else None
+
+
+# The page of one picture: the issue's styles (a diagram's colours and dark theme come from them), the picture at its
+# own width or the window's when that is smaller, no other part of the issue. The browser's pinch zoom enlarges it.
+FIGURE_CSS = ("html{-webkit-text-size-adjust:100%;text-size-adjust:100%}"
+              "body{margin:0;padding:12px;min-height:100vh;box-sizing:border-box}"
+              "body>figure{margin:0 auto;max-width:none;width:auto}"
+              "body>figure svg,body>figure img{display:block;max-width:100%;height:auto;margin:0 auto}")
 
 
 def _strings(value: object, limit: int = 50) -> list[str]:
@@ -167,6 +247,25 @@ class Magazine:
         if body is None:
             raise MagazineError("magazine_not_found", 404)
         return body
+
+    def figure(self, date: str, number: int) -> bytes:
+        """A page holding only the first picture of the issue's figure `number` (from 0, in document order), for a
+        new tab: a screenshot is a data: image, which a browser does not open as an address of its own."""
+        text = self.html(date).decode("utf-8", errors="replace")
+        found = _Figure(text, number)
+        found.feed(text)
+        found.close()
+        picture = found.picture()
+        if picture is None:
+            raise MagazineError("magazine_figure_not_found", 404)
+        title = next((i["title"] for i in self.issues() if i["date"] == date), "") or date
+        styles = "".join(found.styles).replace("</", "<\\/")
+        cls = f' class="{html.escape(found.cls)}"' if found.cls else ""
+        page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8">'
+                f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+                f"<title>{html.escape(title)} · 그림 {number + 1}</title><style>{styles}</style><style>{FIGURE_CSS}</style>"
+                f"</head><body><figure{cls}>{picture}</figure></body></html>")
+        return page.encode("utf-8")
 
     def style_sources(self) -> list[str]:
         """The http(s) style source URLs of config.json; a missing or malformed file gives none."""
