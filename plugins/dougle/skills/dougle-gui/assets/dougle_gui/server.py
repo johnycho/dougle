@@ -432,6 +432,10 @@ def make_handler(app: App):
                 # The date is checked before it names a file, so nothing outside the magazine folder can be read.
                 body = app.magazine.html(unquote(match.group(1)))
                 return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
+            if match := re.fullmatch(r"/api/magazine/([^/]{1,40})/figure/(\d{1,4})", path):
+                # One picture of an issue, opened in a new tab by a tap on it; the same policy as the issue page.
+                body = app.magazine.figure(unquote(match.group(1)), int(match.group(2)))
+                return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)
                 return self._json(200, [r.summary() for r in runs])

@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
-  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, fitIssueToPhone, fitZoom, prepareIssue, scrollToTarget, verifiedText,
+  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget, verifiedText,
   type Draft, type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
-import { fitTables } from '../lib/tables';
 import { focusView } from '../lib/view';
 
 const currentTheme = () => (window.dougleTheme ? window.dougleTheme.get() : 'light');
@@ -99,16 +98,8 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
     if (!frame) return;
     let observer: ResizeObserver | null = null;
     let seen = '';
-    // The frame follows its content's height (a picture tapped larger or back, an image decoded); a table that
-    // became wider or narrower than the frame (a turned phone, a resized window) gets or loses the line saying it
-    // scrolls sideways first, and a screenshot decoded meanwhile gets its own width for the tap.
-    const fit = () => {
-      if (frame.contentDocument) {
-        fitTables(frame.contentDocument);
-        fitZoom(frame.contentDocument);
-      }
-      fitFrame(frame);
-    };
+    // The frame follows its content's height (an image decoded, a turned phone, a resized window).
+    const fit = () => { fitFrame(frame); };
     const theme = () => { if (frame.contentDocument) prepareIssue(frame.contentDocument, currentTheme()); };
     // A link inside the frame changes its fragment. Events of a frame without scripts may not reach the GUI, so the
     // fragment is also read on a short timer (a string comparison).
@@ -129,6 +120,8 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       if (code) { failed.current?.(code); return; }
       prepareIssue(doc, currentTheme());
       fitIssueToPhone(doc);
+      // A tap on a picture opens it alone in a new tab (its page's address follows the issue's, token included).
+      linkFigures(doc, frame.src);
       fit();
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
       // WebKit runs no listener on a node inside the frame; there the ResizeObserver below sees the new size.

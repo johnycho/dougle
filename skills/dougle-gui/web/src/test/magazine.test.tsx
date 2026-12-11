@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fitFrame, fitIssueToPhone, fitZoom, frameError, PHONE_CSS, PHONE_STYLE_ID, ZOOM_CLASS, ZOOM_HIT_CLASS, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
+import { figureUrl, FIGURE_LINK_CLASS, fitFrame, fitIssueToPhone, frameError, linkFigures, PHONE_CSS, PHONE_STYLE_ID, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
@@ -295,68 +295,52 @@ describe('매거진 보기', () => {
     expect(phone).toMatch(/:root article\{padding:16px 12px 28px\}/);
     expect(phone).toMatch(/:root table\{display:block;width:auto;max-width:100%;overflow-x:auto/);
     expect(phone).toMatch(/:root figure svg,:root figure img\{width:100%;max-width:100%;height:auto/);
-    // Light and dark stay the issue's own: the phone view sets no colour but the muted hint that follows the issue.
-    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888']);
+    // Light and dark stay the issue's own: the phone view sets no colour.
+    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toBeNull();
     expect(doc.documentElement.getAttribute('data-theme')).toBe('light');
   });
 
-  // On an iPhone a tap on a picture did nothing: the GUI listened for it on the frame's document, and WebKit runs no
-  // listener on a node inside a frame that may not run scripts. The picture is now a <label> for a hidden checkbox,
-  // so the browser itself switches it, with no button and no line of text under it.
-  it('makes every picture its own switch: a tap shows it larger in a box that scrolls sideways, another tap puts it back', () => {
-    render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
+  // On an iPhone a tap on a picture did nothing (WebKit runs no listener the GUI adds inside a frame that may not run
+  // scripts), and making it larger in place was less natural than opening it. A tap now opens the picture alone in a
+  // new tab through an ordinary link, with no button and no line of text under it.
+  it('makes every picture a link that opens it alone in a new tab, at the address of its page', () => {
+    render(<IssueFrame src="./api/magazine/2026-12-12?token=abc" title="t" />);
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
     const doc = fill(frame, '<figure class="diagram"><svg viewBox="0 0 680 260" width="680" height="260"><rect width="10" height="10"/></svg><figcaption>흐름</figcaption></figure>'
+      + '<figure><p>그림 없음</p></figure>'
       + '<figure class="screenshot"><img alt="화면" src="data:image/png;base64,AA=="></figure>'
-      + '<figure><svg width="100%"></svg></figure>'
-      + '<figure><a href="https://example.com/"><svg width="680"></svg></a></figure><figure><p>그림 없음</p></figure>');
-    let height = 900;
-    Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => height });
+      + '<figure><a href="https://example.com/"><svg width="680"></svg></a></figure>');
     const listen = vi.spyOn(doc, 'addEventListener');
     fireEvent.load(frame);
-    expect(frame.style.height).toBe('900px');
     // Nothing listens for a tap inside the frame.
     expect(listen.mock.calls.map(c => c[0]).filter(t => /click|pointer|touch/.test(t))).toEqual([]);
-    const [diagram, shot, plain, linked, empty] = [...doc.querySelectorAll('figure')];
+    const [diagram, empty, shot, linked] = [...doc.querySelectorAll('figure')];
     const parts = (f: Element) => [...f.children].map(c => c.tagName.toLowerCase() + (c.className ? `.${c.className}` : ''));
-    expect(parts(diagram)).toEqual([`input.${ZOOM_CLASS}`, `label.${ZOOM_HIT_CLASS}`, 'figcaption']);
-    const box = diagram.querySelector('input') as HTMLInputElement;
-    const hit = diagram.querySelector('label') as HTMLLabelElement;
-    expect([box.type, box.id, hit.htmlFor, box.getAttribute('aria-label')]).toEqual(['checkbox', `${ZOOM_CLASS}-0`, `${ZOOM_CLASS}-0`, '그림 크게 보기']);
-    expect(hit.firstElementChild?.tagName.toLowerCase()).toBe('svg');
-    // The width it was drawn for; a diagram of unknown width (100%) gets none and is shown at twice the column.
-    expect(hit.style.getPropertyValue('--dougle-natural')).toBe('680px');
-    expect((plain.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('');
-    // A tap anywhere on the picture ticks the box; another clears it.
-    fireEvent.click(hit.querySelector('rect') as Element);
-    expect(box.checked).toBe(true);
-    fireEvent.click(hit.querySelector('svg') as Element);
-    expect(box.checked).toBe(false);
-    // A screenshot's width is known once it is decoded: the next fit gives it.
-    const img = shot.querySelector('img') as HTMLImageElement;
-    expect((shot.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('');
-    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 1512 });
-    height = 1300;
-    fireEvent.load(img);
-    expect((shot.querySelector('label') as HTMLElement).style.getPropertyValue('--dougle-natural')).toBe('1512px');
-    expect(frame.style.height).toBe('1300px');
-    // A picture inside a link stays a link; a figure with no picture is left as it is; running again adds nothing.
-    expect(parts(linked)).toEqual(['a']);
+    expect(parts(diagram)).toEqual([`a.${FIGURE_LINK_CLASS}`, 'figcaption']);
+    const link = diagram.querySelector('a') as HTMLAnchorElement;
+    // The figure's number counts every <figure> from 0, as the server does; the token and the GUI's path go along.
+    expect([link.href, link.target, link.rel, link.getAttribute('aria-label')])
+      .toEqual([`${location.origin}/api/magazine/2026-12-12/figure/0?token=abc`, '_blank', 'noopener noreferrer', '그림 1 새 탭에서 크게 보기']);
+    expect(link.firstElementChild?.tagName.toLowerCase()).toBe('svg');
+    expect((shot.querySelector('a') as HTMLAnchorElement).href).toBe(`${location.origin}/api/magazine/2026-12-12/figure/2?token=abc`);
+    // A figure with no picture, and a picture already inside a link, stay as they are; running again adds nothing.
     expect(parts(empty)).toEqual(['p']);
-    fitZoom(doc);
+    expect(parts(linked)).toEqual(['a']);
+    expect((linked.querySelector('a') as HTMLAnchorElement).href).toBe('https://example.com/');
+    linkFigures(doc, frame.src);
     fitIssueToPhone(doc);
-    expect(doc.querySelectorAll(`.${ZOOM_CLASS}`).length).toBe(3);
-    expect(doc.querySelectorAll(`.${ZOOM_HIT_CLASS}`).length).toBe(3);
-    expect(new Set([...doc.querySelectorAll(`.${ZOOM_CLASS}`)].map(b => b.id)).size).toBe(3);
+    expect(doc.querySelectorAll(`a.${FIGURE_LINK_CLASS}`).length).toBe(2);
+    // The theme button runs prepareIssue again: the links keep their address.
+    prepareIssue(doc, 'dark');
+    expect(link.getAttribute('href')).toBe(`${location.origin}/api/magazine/2026-12-12/figure/0?token=abc`);
+    // A GUI served under a path prefix keeps it.
+    expect(figureUrl('https://pc.tailnet.ts.net/dougle/api/magazine/2026-12-11', 3)).toBe('https://pc.tailnet.ts.net/dougle/api/magazine/2026-12-11/figure/3');
+    expect(figureUrl('http://127.0.0.1:8765/api/magazine/2026-12-11?token=t#s3', 0)).toBe('http://127.0.0.1:8765/api/magazine/2026-12-11/figure/0?token=t');
   });
 
-  it('draws the picture by the box in CSS, larger by one and a half to three times the column, with no hint text', () => {
-    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}`);
-    expect(PHONE_CSS).toContain(`:root .${ZOOM_HIT_CLASS}{display:block;cursor:zoom-in;`);
-    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}{overflow-x:auto;overscroll-behavior-x:contain;cursor:zoom-out}`);
-    expect(PHONE_CSS).toContain(`:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>svg,:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>img{width:clamp(150%,var(--dougle-natural,200%),300%);max-width:none}`);
-    // No button-like line under a picture any more.
-    expect(PHONE_CSS).not.toMatch(/::after|content:|눌러서|다시 누르면/);
+  it('shows a picture link as the picture itself: no underline, no button, no hint text, and no checkbox from before', () => {
+    expect(PHONE_CSS).toContain(`:root a.${FIGURE_LINK_CLASS}{display:block;cursor:zoom-in;text-decoration:none;color:inherit}`);
+    expect(PHONE_CSS).not.toMatch(/::after|content:|눌러서|다시 누르면|:checked|dougle-zoom/);
   });
 
   it('sizes the frame from the document box, so the frame also shrinks when the text gets smaller', () => {

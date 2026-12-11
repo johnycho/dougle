@@ -113,6 +113,18 @@ describe('진행 과정 터미널', () => {
     expect(localStorage.getItem(WRAP_KEY)).toBe('on');
   });
 
+  // On an iPhone turning the wrap off made the terminal's text much larger, and turning it on again did not make it
+  // smaller: Safari enlarges text in a block wider than the screen on its own. The page turns that off for all of
+  // its text (tables, code and results that scroll sideways too); the viewport still lets a pinch zoom in.
+  it('keeps its text size when the wrap is switched on a phone: the browser does not enlarge the page text on its own', async () => {
+    expect(rule('html')).toBe('html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }');
+    // No other rule turns it back on.
+    expect(css.match(/text-size-adjust:[^;]*/g)).toEqual(['text-size-adjust: 100%', 'text-size-adjust: 100%']);
+    const index = (await import('../../../assets/dougle_gui/static/index.html?raw')).default;
+    expect(index).toContain('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
+    expect(index).not.toMatch(/user-scalable|maximum-scale/);
+  });
+
   it('still switches when the browser refuses storage, starting from wrapping', () => {
     const refuse = () => { throw new Error('SecurityError'); };
     vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse });
