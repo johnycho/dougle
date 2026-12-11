@@ -136,6 +136,14 @@ main:focus-visible { box-shadow: none; }
 .remove-bar { position: sticky; top: 0; z-index: 5; padding-top: 12px; padding-bottom: 12px; }
 .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--muted); box-shadow: none; }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--line); }
+/* The copy button: an icon that turns into a check (copied) or a cross (failed) for a moment, with the words beside it. */
+.copy-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.copy-btn { border-color: var(--line-strong); color: var(--text); }
+.copy-btn.done { color: var(--ok); border-color: var(--ok); }
+.copy-btn.failed { color: var(--bad); border-color: var(--bad); }
+.copy-state { font-size: 12px; color: var(--ok); }
+.copy-state.bad { color: var(--bad); }
+.copy-state:empty { display: none; }
 #menu-close { display: none; }
 .scrim { display: none; }
 
@@ -211,7 +219,7 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 17px; color: var(--text); box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s, transform .15s; }
 .card:hover { border-color: var(--accent); text-decoration: none; box-shadow: var(--shadow); transform: translateY(-1px); }
 .card h3 { font-size: 15px; font-weight: 650; margin: 0 0 4px; }
-.card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { display: inline-block; font-size: 12px; font-weight: 500; padding: 2px 9px; border-radius: 999px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .chip.ok { background: var(--ok-soft); color: var(--ok); }
@@ -290,6 +298,15 @@ table.list th, table.list td, .md th, .md td { word-break: keep-all; overflow-wr
 td.nowrap, .nowrap { white-space: nowrap; }
 td .long { overflow-wrap: anywhere; }
 table.list td.msg { min-width: 10em; }
+/* 작업 기록: set column widths, the same under every type filter and page; every cell wraps (nothing is cut or
+   ends in an ellipsis), long links and identifiers break anywhere, and nothing scrolls sideways. */
+table.list.runs-table { table-layout: fixed; }
+table.list.runs-table th, table.list.runs-table td { overflow-wrap: anywhere; }
+.runs-table col.c-no { width: 3em; }
+.runs-table col.c-time { width: 8.5em; }
+.runs-table col.c-type { width: 8.5em; }
+.runs-table col.c-note { width: 8.5em; }
+.runs-table col.c-state { width: 9em; }
 /* The sources page's columns: ID and state a little wider than their content, target the widest, observed narrower. */
 table.list .fit { width: 9%; white-space: nowrap; }
 table.list .target { width: 50%; }
@@ -306,7 +323,8 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 .empty { color: var(--muted); padding: 36px 0; text-align: center; }
 /* Magazine: an issue is its own page in a sandboxed frame, as tall as its content (no inner scroll bar). */
 .magazine-frame { display: block; width: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.magazine-meta { margin: -10px 0 12px; }
+.magazine-meta { margin: -10px 0 12px; overflow-wrap: anywhere; }
+.magazine-link { overflow-wrap: anywhere; }
 .magazine-make .hint { margin: 10px 0 0; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details summary:hover { color: var(--accent); }
@@ -327,10 +345,26 @@ details summary:hover { color: var(--accent); }
 .run .head .title { min-width: 0; overflow-wrap: anywhere; }
 .run .head > .row { flex: none; flex-wrap: nowrap; white-space: nowrap; }
 .chain > .run + .run, .chain > .panel { margin-top: 12px; }
-.steps { color: var(--muted); max-height: 220px; overflow: auto; margin: 6px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.steps div { padding: 1px 0; white-space: nowrap; width: max-content; min-width: 100%; }
-.steps .err { color: var(--bad); }
-.steps .skip { color: var(--muted); font-style: italic; }
+/* 진행 과정 as a terminal window, dark in both themes. Contrast on #0d1117: text 16.0:1, time and prompt 5.1:1,
+   tool 9.7:1, error 7.5:1, skipped 6.2:1 (its tag 9.7:1), allowed and done 12.3:1; the bar 5.6:1 (all above 4.5:1). */
+.term { margin: 6px 0; border: 1px solid #30363d; border-radius: var(--radius-sm); overflow: hidden; background: #0d1117; }
+.term-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #161b22; border-bottom: 1px solid #30363d; color: #8b949e; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.term-bar i { width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
+.term-bar i:nth-child(2) { background: #febc2e; }
+.term-bar i:nth-child(3) { background: #28c840; }
+.term-bar span { margin-left: 6px; }
+.steps { color: #e6edf3; background: #0d1117; max-height: 260px; overflow-y: auto; overflow-x: hidden; margin: 0; padding: 8px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55; scrollbar-color: #30363d #0d1117; }
+.steps:empty { display: none; }
+.steps div { padding: 1px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps .ts { color: #7d8590; margin-right: 8px; font-variant-numeric: tabular-nums; }
+.steps .ts:empty { display: none; }
+.steps .ps { color: #7d8590; margin-right: 6px; }
+.steps .tag { font-weight: 600; }
+.steps .tool .tag { color: #79c0ff; }
+.steps .err, .steps .err .tag { color: #ff7b72; }
+.steps .skip { color: #8b949e; font-style: italic; }
+.steps .skip .tag { color: #e3b341; }
+.steps .ok .tag, .steps .done .tag { color: #7ee787; }
 .approval { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 12px 15px; margin: 10px 0; }
 .approval pre { margin: 6px 0; max-height: 200px; white-space: pre-wrap; word-break: break-all; }
 .approval.question .md { margin: 6px 0; }
@@ -453,6 +487,12 @@ table.pkg-info details ul { margin-top: 4px; }
   table.list { display: block; overflow-x: auto; scrollbar-width: thin; }
   table.list th, table.list td { overflow-wrap: normal; }
   table.list td:has(.long) { min-width: 13em; }
+  /* 작업 기록 keeps its full-width table (no sideways scroll) with narrower set columns. */
+  table.list.runs-table { display: table; overflow: visible; }
+  table.list.runs-table th, table.list.runs-table td { overflow-wrap: anywhere; }
+  .runs-table col.c-no { width: 2.4em; }
+  .runs-table col.c-time, .runs-table col.c-type, .runs-table col.c-note { width: 6.5em; }
+  .runs-table col.c-state { width: 7em; }
   .run { padding: 12px 14px; }
   .run .head { flex-wrap: wrap; }
 }
@@ -469,13 +509,14 @@ table.pkg-info details ul { margin-top: 4px; }
 
 /* ---- phones: nothing scrolls sideways -------------------------------------------------
    A list table with a header row becomes cards, as johny-dev's /blog board does: the header row is hidden and the
-   `data-card="main"` cell takes the first line (bold, three lines at most). The other cells follow as one wrapping
+   `data-card="main"` cell takes the first line (bold, shown whole). The other cells follow as one wrapping
    meta line: time, type, state, then the rest in table order, each after its column's name (`data-label`, set by
    ListTable; a bare time has none). The row number and cells with nothing to say are left out. A select-all
    column's box sits at the card's left edge. The deploy dashboard's cards use the same numbers. */
 @media (max-width: 640px) {
   .table-scroll > table.list:has(> thead) { display: block; overflow: visible; }
   .table-scroll > table.list:has(> thead) > thead { display: none; }
+  .table-scroll > table.list:has(> thead) > colgroup { display: none; }
   .table-scroll > table.list:has(> thead) > tbody { display: block; }
   .table-scroll > table.list:has(> thead) > tbody > tr { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .table-scroll > table.list:has(> thead) > tbody > tr:last-child { border-bottom: none; }
@@ -486,7 +527,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="check"]::before { content: none; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td.num,
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-empty] { display: none; }
-  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"] { order: -4; flex: 1 0 100%; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="main"] { order: -4; flex: 1 0 100%; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="time"] { order: -3; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="type"] { order: -2; }
   .table-scroll > table.list:has(> thead) > tbody > tr > td[data-card="state"] { order: -1; }
@@ -533,9 +574,8 @@ table.pkg-info details ul { margin-top: 4px; }
   .md table { display: table; width: 100%; font-size: 12px; }
   .md th, .md td { padding: 4px 6px; overflow-wrap: anywhere; }
   .md td .nowrap, .md th .nowrap { white-space: normal; }
-  /* Code blocks, the step log and the question bubble wrap their long lines instead of scrolling sideways. */
+  /* Code blocks and the question bubble wrap their long lines instead of scrolling sideways. */
   pre, .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .steps div { white-space: pre-wrap; overflow-wrap: anywhere; width: auto; min-width: 0; }
   .thread .q { overflow-wrap: anywhere; }
   /* The answer grows with the page instead of scrolling in a box of its own, so it reads from its first line. */
   .run .answer { max-height: none; overflow-y: visible; padding-right: 0; }

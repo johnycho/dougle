@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
-import { issueLine, verifiedText } from '../lib/magazine';
+import { issueLabel, issueLine, verifiedText } from '../lib/magazine';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { SlackBar } from './SlackSend';
+import { Terminal, type Step } from './Terminal';
 import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip } from './ui';
 
 // The events the run stream sends, as far as the box reads them.
@@ -28,14 +29,13 @@ interface RunEvent {
   finished?: number;
   denials?: { tool: string; detail: string }[];
 }
-interface Step { cls: string; title?: string; text: string }
 
 // A finished magazine run links to the issue its last line names (an issue that already existed included).
 function IssueLink({ text }: { text: string }) {
   const line = issueLine(text);
   if (!line || line.error) return null;
   const checked = verifiedText(line.verified);
-  return <p className="magazine-link"><a href={`#/magazine/${line.date}`}>{`${line.no ? `제${line.no}호` : line.date} 보기`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
+  return <p className="magazine-link"><a href={`#/magazine/${line.date}`}>{issueLabel(line)}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
 }
 export interface RunReport { status: string; pending: number; asking: number; phase?: string }
 
@@ -152,18 +152,20 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
     }).catch(() => {});
 
     const source = new EventSource(local(`/api/runs/${runId}/events`) + (token() ? `?token=${encodeURIComponent(token())}` : ''));
-    const step = (s: Step) => { m.steps.push(s); };
+    let at: number | undefined;
+    const step = (s: Step) => { m.steps.push({ at, ...s }); };
     source.onmessage = ev => {
       const event: RunEvent = JSON.parse(ev.data);
+      at = event.at;
       m.last = Date.now() / 1000;
-      if (event.kind === 'tool') step({ cls: '', text: `- ${event.name} ${event.detail || ''}` });
+      if (event.kind === 'tool') step({ kind: 'tool', tag: event.name || '도구', text: event.detail || '' });
       else if (event.kind === 'tool_error') {
         const text = event.text || '';
         const skipped = /permission|denied|can't be checked|requires approval|approve only/i.test(text);
-        step(skipped ? { cls: 'skip', title: text, text: '- 권한 밖이라 건너뜀 (다른 방법으로 재시도합니다)' } : { cls: 'err', text: `- 도구 오류: ${text}` });
+        step(skipped ? { kind: 'skip', tag: '건너뜀', title: text, text: '권한 밖이라 건너뜀 (다른 방법으로 재시도합니다)' } : { kind: 'err', tag: '도구 오류', text });
       }
       else if (event.kind === 'connector_needed') m.connectors.push(event);
-      else if (event.kind === 'stderr') step({ cls: 'err', text: `- ${event.text}` });
+      else if (event.kind === 'stderr') step({ kind: 'err', tag: '오류', text: event.text || '' });
       else if (event.kind === 'approval') { m.approvals.push(event); report(); refreshActive(); }
       else if (event.kind === 'approval_done') {
         // A decided card is replaced by one line in the step log.
@@ -172,7 +174,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         const result = event.reason === 'timeout' ? '거부 (10분 동안 응답 없음)'
           : event.reason === 'run_ended' ? '거부 (작업 종료)'
           : ({ allow: '허용', allow_always: '허용 (같은 요청 계속 허용)', deny: '거부' } as Record<string, string>)[event.decision || ''] || event.decision;
-        step({ cls: event.decision === 'deny' ? 'skip' : '', title: card?.detail || '', text: `- 승인: ${card?.tool || ''} ${card?.detail || ''} → ${result}` });
+        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: card?.detail || '', text: `${card?.tool || ''} ${card?.detail || ''} → ${result}` });
         report(); refreshActive();
       }
       else if (event.kind === 'question') { m.questions.push(event); report(); refreshActive(); }
@@ -183,11 +185,11 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         m.questions = m.questions.filter(c => c.id !== event.id);
         const result = event.answer != null ? `답: ${event.answer}`
           : event.reason === 'timeout' ? '답하지 않음 (10분 동안 응답 없음)' : '답하지 않음 (작업 종료)';
-        step({ cls: event.answer != null ? '' : 'skip', title: question, text: `- 질문: ${question} → ${result}` });
+        step({ kind: event.answer != null ? 'ok' : 'skip', tag: '질문', title: question, text: `${question} → ${result}` });
         report(); refreshActive();
       }
-      else if (event.kind === 'approval_blocked') step({ cls: 'skip', text: `- 매거진 범위 밖이라 거부: ${event.tool} ${event.detail}` });
-      else if (event.kind === 'approval_auto') step({ cls: 'skip', text: `- 자동 허용(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}): ${event.tool} ${event.detail}` });
+      else if (event.kind === 'approval_blocked') step({ kind: 'err', tag: '거부', text: `매거진 범위 밖: ${event.tool} ${event.detail}` });
+      else if (event.kind === 'approval_auto') step({ kind: 'ok', tag: '자동 허용', text: `(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}) ${event.tool} ${event.detail}` });
       else if (event.kind === 'text') { answerChanged(); m.live = { text: event.text || '', at: event.at }; }
       else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') addSend(event as SendRecord);
       else if (event.kind === 'result') {
@@ -205,6 +207,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         const status = event.status || '';
         m.status = status;
         m.statusSet = true;
+        step({ kind: status === 'done' ? 'done' : 'err', tag: '종료', text: STATUS_LABEL[status] || status });
         report();
         if (document.hidden) document.title = `${STATUS_ICON[status] || `(${STATUS_LABEL[status] || status})`} Dougle`;
         if (logRef.current) logRef.current.open = false;
@@ -283,7 +286,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         try { await api(`/api/runs/${runId}/cancel`, { body: {} }); } catch (e) { m.answerErrors.push(e as Err); redraw(); }
       }}>취소</button></div></div>
       <div className={m.reported ? progressClass : 'progress'}>{m.reported ? progress : null}</div>
-      <details className="log" open ref={logRef}><summary>진행 과정</summary><div className="steps" ref={stepsRef}>{m.steps.map((s, i) => <div key={i} className={s.cls || undefined} title={s.title}>{s.text}</div>)}</div></details>
+      <details className="log" open ref={logRef}><summary>진행 과정</summary><Terminal steps={m.steps} logRef={stepsRef} /></details>
       <div className="connectors">{m.connectors.map((e, i) => <ConnectorNotice key={i} event={e} />)}</div>
       <div className="approvals">{m.approvals.map(e => <ApprovalCard key={e.id} runId={runId} event={e} />)}</div>
       <div className="questions">{m.questions.map(e => <QuestionCard key={e.id} runId={runId} event={e} />)}</div>

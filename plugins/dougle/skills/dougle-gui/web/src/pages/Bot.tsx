@@ -133,7 +133,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   const startup = s.startup;
   const optional = startup && startup.phase === 'optional_connections' && !s.running;
   const activity = new Map<string, Any>((s.recent_activity || []).map((a: Any) => [a.inquiry_id, a]));
-  const active = (s.active_inquiries || []).slice(0, 5).map((q: Any) => {
+  const active = (s.active_inquiries || []).map((q: Any) => {
     const a = activity.get(q.id);
     return <li key={q.id}>{tok(`문의 #${q.id} · ${q.status}${a ? ` · ${a.label} (관측 ${a.observed_clock})` : ''}`)}</li>;
   });

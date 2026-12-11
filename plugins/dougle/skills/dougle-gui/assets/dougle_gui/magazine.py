@@ -12,14 +12,21 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
-# An issue page is shown in a sandboxed frame: no script, no request anywhere, inline styles and data: images only.
-ISSUE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+# An issue page is shown in a sandboxed frame at its own address (so its "#s3" links move within it): no script, no
+# request anywhere, inline styles and data: images only, framed only by the GUI. It keeps the GUI's origin, as the
+# frame's own sandbox does, only so the GUI can size the frame, match its theme and follow its in-page links; with
+# no allow-scripts nothing in the page can use that origin. Links may open a new tab.
+ISSUE_CSP = ("sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
+             "style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'")
 # A walkthrough added later can carry screenshots as data: images, so an issue may be several megabytes.
 MAX_ISSUE_BYTES = 64_000_000
 MAX_INDEX_BYTES = 4_000_000
 MAX_CONFIG_BYTES = 200_000
 MAX_STYLE_SOURCES = 20
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Characters a topic in an issue's file name may not hold: path and shell-special ones, whitespace and controls.
+_NOT_IN_TOPIC = re.compile(r'[/\\:*?"<>|\s\x00-\x1f\x7f-\x9f]')
+MAX_TOPIC_CHARS = 40
 
 
 class MagazineError(Exception):
@@ -38,6 +45,21 @@ def valid_date(value: object) -> bool:
     except ValueError:
         return False
     return True
+
+
+def issue_file(date: str, name: object) -> bool:
+    """Whether an index entry's file name belongs to its date: `<date>.html` (the first rule) or `<date>_<topic>.html`
+    with a topic of at most 40 characters and no separator, special character or whitespace. A name of another date,
+    a path or anything else is refused, so the index can only name a file directly in the magazine folder."""
+    if not isinstance(name, str) or not valid_date(date):
+        return False
+    if name == f"{date}.html":
+        return True
+    prefix, suffix = f"{date}_", ".html"
+    if not (name.startswith(prefix) and name.endswith(suffix)):
+        return False
+    topic = name[len(prefix):-len(suffix)]
+    return 0 < len(topic) <= MAX_TOPIC_CHARS and not _NOT_IN_TOPIC.search(topic)
 
 
 def today() -> str:
@@ -98,7 +120,7 @@ class Magazine:
             if not isinstance(item, dict) or not valid_date(item.get("date")):
                 continue
             no = item.get("no")
-            if not isinstance(no, int) or isinstance(no, bool) or no < 1 or item.get("file") != f"{item['date']}.html":
+            if not isinstance(no, int) or isinstance(no, bool) or no < 1 or not issue_file(item["date"], item.get("file")):
                 continue
             result.append({
                 "no": no,
@@ -130,9 +152,10 @@ class Magazine:
         """The page of an issue in the index; a file the index does not name is an unfinished run's leftover."""
         if not valid_date(date):
             raise MagazineError("invalid_date")
-        if not any(i["date"] == date for i in self.issues()):
+        found = next((i for i in self.issues() if i["date"] == date), None)
+        if found is None:
             raise MagazineError("magazine_not_found", 404)
-        body = self._file(f"{date}.html", MAX_ISSUE_BYTES)
+        body = self._file(found["file"], MAX_ISSUE_BYTES)
         if body is None:
             raise MagazineError("magazine_not_found", 404)
         return body

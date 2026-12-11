@@ -4,7 +4,7 @@ import { shortWhen } from '../lib/format';
 import { markdown } from '../lib/markdown';
 import { threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
-import { ErrorBox, HintList, Markdown, RunningIcon } from './ui';
+import { CopyButton, ErrorBox, HintList, Markdown, RunningIcon } from './ui';
 
 export const destKind = (d: Partial<Destination>) => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
 
@@ -60,7 +60,6 @@ async function waitRun(id: string): Promise<Run> {
 // What a send panel can be sent to: at least one picked destination or a thread link.
 export const hasTarget = (picked: number, threadLink: string) => !!(picked || threadLink);
 const TARGET_HINT = '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.';
-const COPY_LABEL = 'Slack에 붙여 넣기용 복사';
 const COMPOSING = 'Dougle이 질문자용 답변으로 정리하는 중입니다…';
 // What each choice of "보낼 내용" sends: a one-line summary and its rules.
 const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
@@ -84,7 +83,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     picked: new Set<string>(), useThread: false, thread: '', mode: 'compose', sources: false,
     text: '', generated: '', composed: null as string | null, busy: false, placeholder: '',
     count: 'count' as 'count' | 'running' | { error: Err }, modeHint: '', sourcesHidden: true,
-    view: 'edit', copy: COPY_LABEL, sending: false,
+    view: 'edit', sending: false,
     syncSeq: 0, sentTo: [] as Destination[], others: [] as { name: string }[], ack: false, resend: false,
     results: null as Result[] | null,
   }).current;
@@ -183,20 +182,16 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     redraw();
   };
 
+  // Formatted text (Slack keeps bold, lists and links when it is pasted in the message box) with a plain copy.
   const copy = async () => {
     const body = m.text.trim();
-    try {
-      if (window.ClipboardItem && navigator.clipboard.write) {
-        await navigator.clipboard.write([new ClipboardItem({
-          'text/html': new Blob([`<meta charset="utf-8">${markdown(body)}`], { type: 'text/html' }),
-          'text/plain': new Blob([body], { type: 'text/plain' }) })]);
-      } else {
-        await navigator.clipboard.writeText(body);
-      }
-      m.copy = '복사했습니다';
-    } catch (_) { m.copy = '복사하지 못했습니다'; }
-    redraw();
-    setTimeout(() => { m.copy = COPY_LABEL; redraw(); }, 2000);
+    if (window.ClipboardItem && navigator.clipboard.write) {
+      await navigator.clipboard.write([new ClipboardItem({
+        'text/html': new Blob([`<meta charset="utf-8">${markdown(body)}`], { type: 'text/html' }),
+        'text/plain': new Blob([body], { type: 'text/plain' }) })]);
+    } else {
+      await navigator.clipboard.writeText(body);
+    }
   };
 
   // The preview draws the current text the way Slack shows a message sent from the connector (Markdown turned into
@@ -248,8 +243,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       {MODE_HINT[m.modeHint] ? <div data-mode-hint=""><HintList {...MODE_HINT[m.modeHint]} /></div> : null}
       <div className="row" style={{ margin: '6px 0 10px', gap: 6, flexWrap: 'wrap' }} role="tablist">
         <button type="button" className={`mini${m.view === 'edit' ? ' primary' : ''}`} data-view="edit" role="tab" aria-selected={m.view === 'edit'} onClick={() => showView('edit')}>편집</button>
-        <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>Slack 미리보기</button>
-        <button type="button" className="mini" data-copy="" style={{ marginLeft: 'auto' }} title="서식이 입혀진 글로 복사합니다. Slack 입력창에 붙여 넣으면 굵게·목록·링크가 그대로 나옵니다." onClick={copy}>{m.copy}</button>
+        <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>미리보기</button>
+        <span style={{ marginLeft: 'auto' }}><CopyButton copy={copy} /></span>
       </div>
       <div className="slack-edit" hidden={m.view === 'preview'}>
         <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder}

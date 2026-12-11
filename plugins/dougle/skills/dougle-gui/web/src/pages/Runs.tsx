@@ -38,6 +38,13 @@ export function runsTable(runs: Run[], view: { kind: string; page: number }) {
   return { roots, rows, pages, page: view.page, filters, noted: denied.some(Boolean) };
 }
 
+// The list's columns have set widths (app.css, `table-layout: fixed`), so a filter or a page never changes them:
+// every view lays out like 전체. The content column takes the rest and wraps everything, long links included.
+export const RUNS_COLUMNS = ['no', 'time', 'type', 'main', 'note', 'state'] as const;
+export function runsColumns(noted: boolean) {
+  return <colgroup>{RUNS_COLUMNS.filter(c => noted || c !== 'note').map(c => <col key={c} className={`c-${c}`} />)}</colgroup>;
+}
+
 export function PageRuns() {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<Err | null>(null);
@@ -68,14 +75,14 @@ export function PageRuns() {
             <button key={k} type="button" className={runsView.kind === k ? 'filter-chip on' : 'filter-chip'} data-kind={k} aria-pressed={runsView.kind === k} onClick={() => { runsView.kind = k; runsView.page = 0; redraw(); }}>{label}<small>{n}</small></button>
           ))}</div> : null}
         {t.roots.length ? <>
-          <ListTable className="runs-table"><thead><tr><th className="num">#</th><th data-card="time" data-label="">시각</th><th data-card="type">타입</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th data-card="state">상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
+          <ListTable className="runs-table">{runsColumns(t.noted)}<thead><tr><th className="num">#</th><th data-card="time" data-label="">시각</th><th data-card="type">타입</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th data-card="state">상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
             const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
             const state = last.phase === 'prepare' && last.status === 'done'
               ? <UnpublishedChip />
               : <>{statusText(last.status)}{last.pending_approvals ? <WaitingChip /> : null}{last.pending_questions ? <AskingChip /> : null}</>;
             return (
-              <tr key={r.id}><td className="num hint">{no}</td><td className="nowrap">{shortWhen(r.created)}</td><td className="nowrap">{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
-                {t.noted ? <td>{denied ? <span className="nowrap" title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td className="nowrap">{state}</td></tr>
+              <tr key={r.id}><td className="num hint">{no}</td><td>{shortWhen(r.created)}</td><td>{kind}<SourceChip run={r} /></td><td className="msg" title={r.title}><a href={`#/run/${r.id}`}>{tok(r.title)}</a></td>
+                {t.noted ? <td>{denied ? <span title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td>{state}</td></tr>
             );
           })}</tbody></ListTable>
           {t.pages > 1 ? <div className="row pager" style={{ justifyContent: 'center', gap: 6, marginTop: 12 }}>
