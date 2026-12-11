@@ -30,6 +30,18 @@
   --radius-sm: 10px;
   --side-w: 232px;
   --ring: 0 0 0 3px rgba(91, 76, 224, .25);
+  /* Three button sizes for every page: a text button (34px high on a wide screen), a small one (.mini, 28px) and an
+     icon button (34px square or round). On a narrow screen they grow for fingers (40, 36 and 40px), not in text. */
+  --btn-font: 14px;
+  --btn-line: 20px;
+  --btn-py: 6px;
+  --btn-px: 14px;
+  --btn-sm-font: 13px;
+  --btn-sm-line: 18px;
+  --btn-sm-py: 4px;
+  --btn-sm-px: 10px;
+  --icon-btn: 34px;
+  --icon-btn-sm: 28px;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -141,16 +153,20 @@ main:focus-visible { box-shadow: none; }
 .side a.nav-sub svg { width: 16px; height: 16px; }
 /* 정리하기: the selection and its actions stay in view above a long list. */
 .remove-bar { position: sticky; top: 0; z-index: 5; padding-top: 12px; padding-bottom: 12px; }
-.icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--muted); box-shadow: none; }
+/* Every icon button has one square shape: rounded corners, a border that shows on hover, the muted color. A small one
+   (.sm) sits among small buttons. */
+.icon-btn { display: inline-grid; place-items: center; width: var(--icon-btn); height: var(--icon-btn); padding: 0; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; color: var(--muted); line-height: 1; box-shadow: none; }
+.icon-btn.sm { width: var(--icon-btn-sm); height: var(--icon-btn-sm); }
+.icon-btn svg { display: block; }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); border-color: var(--line); }
-/* The copy button: an icon that turns into a check (copied) or a cross (failed) for a moment, with the words beside it. */
-.copy-wrap { display: inline-flex; align-items: center; gap: 6px; }
+button.icon-btn:disabled, button.icon-btn:disabled:hover { opacity: .5; border-color: transparent; background: none; color: var(--muted); }
+/* A text button with an icon before its words. */
+.with-icon { display: inline-flex; align-items: center; gap: 6px; }
+.with-icon svg { width: 1.05em; height: 1.05em; }
+/* The copy button: an icon that turns into a check (copied) or a cross (failed) for a moment, with no words beside it. */
 .copy-btn { border-color: var(--line-strong); color: var(--text); }
 .copy-btn.done { color: var(--ok); border-color: var(--ok); }
 .copy-btn.failed { color: var(--bad); border-color: var(--bad); }
-.copy-state { font-size: 12px; color: var(--ok); }
-.copy-state.bad { color: var(--bad); }
-.copy-state:empty { display: none; }
 #menu-close { display: none; }
 .scrim { display: none; }
 
@@ -177,7 +193,7 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .side-foot .dot.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .side-foot .dot.bad { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
-.side-foot button.mini { font-size: 12px; padding: 3px 9px; margin-top: 2px; align-self: flex-start; border-radius: 8px; }
+.side-foot button.mini { margin-top: 2px; align-self: flex-start; }
 .side-foot .kv button.mini { margin: 0 0 0 auto; align-self: center; }
 .side-foot button.mini.end { align-self: flex-end; }
 .side-foot .switch-row { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-weight: 400; cursor: pointer; }
@@ -263,7 +279,7 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: var(--rin
 .slack-panel select { width: 100%; }
 #channel-add input[type=text], #dest-add input[type=text] { width: auto; }
 #bot-panel pre, .slack-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-button { font: inherit; font-weight: 550; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); border-radius: var(--radius-sm); padding: 8px 15px; cursor: pointer; white-space: nowrap; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
+button { font: inherit; font-size: var(--btn-font); line-height: var(--btn-line); font-weight: 550; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); border-radius: var(--radius-sm); padding: var(--btn-py) var(--btn-px); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
 button:hover { border-color: var(--accent); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-text); }
@@ -271,7 +287,15 @@ button.danger { color: var(--bad); }
 button.danger:hover { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
 button:disabled, button:disabled:hover { opacity: .5; cursor: default; border-color: var(--line-strong); color: var(--text); background: var(--panel); }
 button.primary:disabled, button.primary:disabled:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.mini { font-size: var(--btn-sm-font); line-height: var(--btn-sm-line); padding: var(--btn-sm-py) var(--btn-sm-px); border-radius: 8px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* Where buttons sit: a form's buttons (and a bar of tools or of a choice's count) on the right, the main one last; words
+   that come first (a count, a hint) stay on the left. They wrap with an even gap. */
+.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.actions > .hint { margin: 0; }
+.actions > .hint:first-child { margin-right: auto; }
+.panel > .actions:first-child { margin-top: 0; }
+.tools { margin-top: 10px; }
 label { display: block; font-weight: 600; margin: 14px 0 6px; }
 .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
 
@@ -336,6 +360,17 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 .magazine-setup li { margin: 6px 0; overflow-wrap: anywhere; }
 .magazine-setup pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .magazine-error { overflow-wrap: anywhere; }
+/* The heading line of the magazine: the title and, at its right end, the round refresh arrow. */
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.page-head h1 { margin-bottom: 0; }
+.page-head + .sub { margin-top: 6px; }
+/* The refresh arrow (an .icon-btn, or a text button with it): the arrow alone turns half a turn when pressed and spins
+   while the answer is on its way; the button's box stays still. */
+.refresh-btn svg { transition: transform .3s ease; }
+button.refresh-btn:active:not(:disabled) svg { transform: rotate(-180deg); }
+button.refresh-btn.busy svg { animation: refresh-spin .9s linear infinite; }
+@keyframes refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { button.refresh-btn.busy svg { animation: none; } }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details summary:hover { color: var(--accent); }
 .legend summary { font-size: 14px; color: var(--text); font-weight: 600; }
@@ -431,6 +466,7 @@ details summary:hover { color: var(--accent); }
 .flow .edges { display: flex; flex-direction: column; gap: 4px; }
 .flow .edge { font-size: 13px; color: var(--muted); padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
 .flow .edge.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.flow .arrow .narrow { display: none; }
 .picks { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--panel-2); }
 .pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
 .pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
@@ -501,6 +537,9 @@ table.pkg-info details ul { margin-top: 4px; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .topbar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 6px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: saturate(160%) blur(10px); -webkit-backdrop-filter: saturate(160%) blur(10px); border-bottom: 1px solid var(--line); }
   .topbar .brand { margin-right: auto; font-size: 17px; }
+  /* The star fills its tile as far as the letters beside it are tall; at 14px it read as a dot on a phone. */
+  .topbar .brand-mark { font-size: 20px; line-height: 1; }
+  :root { --btn-py: 9px; --btn-sm-py: 8px; --icon-btn: 40px; --icon-btn-sm: 36px; }
   /* Closed, the drawer is hidden as well as moved away, so neither its shadow nor keyboard focus reaches the page. */
   .side { position: fixed; z-index: 60; inset: 0 auto 0 0; width: min(300px, 86vw); height: 100dvh; transform: translateX(-102%); visibility: hidden; overflow-y: auto; transition: transform .22s ease, visibility 0s linear .22s; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   body.menu-open .side { transform: none; visibility: visible; box-shadow: var(--shadow-lg); transition: transform .22s ease; }
@@ -531,11 +570,19 @@ table.pkg-info details ul { margin-top: 4px; }
   .run { padding: 12px 14px; }
   .run .head { flex-wrap: wrap; }
 }
+/* Where the flow no longer fits on one line (up to about 660px), it stands upright: one step per line with the moves
+   between them pointing down (and up for 가져오기), so no arrow is left at the end of a line pointing at nothing. */
+@media (max-width: 700px) {
+  .flow { flex-direction: column; align-items: stretch; gap: 6px; }
+  .flow .node { min-width: 0; }
+  .flow > .edge, .flow .edges { align-self: center; }
+  .flow .edges { flex-direction: row; gap: 8px; }
+  .flow .arrow .wide { display: none; }
+  .flow .arrow .narrow { display: inline; }
+}
 @media (max-width: 520px) {
   .search { flex-direction: column; }
-  .search button { width: 100%; }
-  .flow .node { min-width: 0; flex: 1 1 40%; }
-  .flow .edges { flex-direction: row; flex-wrap: wrap; }
+  .search button { align-self: flex-start; }
   .result > .row { flex-direction: column; align-items: stretch; }
   .result > .row > button { align-self: flex-start; }
   .thread .q { margin-left: 0; }
@@ -579,10 +626,9 @@ table.pkg-info details ul { margin-top: 4px; }
   .table-scroll > table.list > thead th[data-card="check"] .box-hit { margin-right: 0; }
   /* Fingers need about 38px: icon buttons, the menu's lines, the status panel's controls, choices and fold-out
      lines grow on a phone, and nothing is smaller than 12px. */
-  .icon-btn { width: 40px; height: 40px; }
   .nav-toggle { width: 38px; height: 38px; }
   .side a[data-nav] { min-height: 40px; }
-  .side-foot button.mini, .side-foot .status-summary { min-height: 38px; }
+  .side-foot .status-summary { min-height: 38px; }
   .side-foot .switcher { display: inline-grid; place-items: center; min-width: 38px; min-height: 38px; }
   .side-foot .switch-row { align-items: center; min-height: 38px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }

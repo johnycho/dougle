@@ -135,9 +135,23 @@ export function CommitLink({ repository, sha }: { repository: string; sha?: stri
     : <code>{short}</code>;
 }
 
-// A copy button drawn as an icon, named "복사". After a click the icon turns into a check ("복사됨") or a cross
-// ("복사 실패") for a moment, then back. `copy` throws when the copy did not happen.
-export const COPY_SHOWN_MS = 1800;
+// Icons of the icon buttons (stroked with the text color). The button around one carries the words in title and
+// aria-label; the icon itself is hidden from screen readers.
+export const RefreshIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+    <path d="M21 3v6h-6" />
+  </svg>
+);
+export const PencilIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg>;
+export const PrevIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>;
+export const NextIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>;
+
+// A copy button drawn as an icon, named "복사". After a click the icon turns into a check (named "복사됨") or a
+// cross ("복사 실패") for a moment, then back; no words are shown beside it, so the button keeps its size and place.
+// `copy` throws when the copy did not happen.
+export const COPY_SHOWN_MS = 1500;
+const COPY_LABEL = { idle: '복사', done: '복사됨', failed: '복사 실패' } as const;
 const COPY_ICON: Record<string, ReactNode> = {
   idle: <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4a1.5 1.5 0 0 0-1.5 1.5v5A1.5 1.5 0 0 0 4 9.5h.5" /></svg>,
   done: <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3L13 4.5" /></svg>,
@@ -154,11 +168,6 @@ export function CopyButton({ copy }: { copy: () => Promise<unknown> }) {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS);
   };
-  const said = state === 'done' ? '복사됨' : state === 'failed' ? '복사 실패' : '';
-  return (
-    <span className="copy-wrap">
-      <button type="button" className={`icon-btn copy-btn${state === 'idle' ? '' : ` ${state}`}`} aria-label="복사" title="복사" data-copy="" data-state={state} onClick={click}>{COPY_ICON[state]}</button>
-      <span className={`copy-state${state === 'failed' ? ' bad' : ''}`} role="status">{said}</span>
-    </span>
-  );
+  const label = COPY_LABEL[state];
+  return <button type="button" className={`icon-btn copy-btn${state === 'idle' ? '' : ` ${state}`}`} aria-label={label} title={label} data-copy="" data-state={state} onClick={click}>{COPY_ICON[state]}</button>;
 }

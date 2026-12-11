@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { destKind } from '../components/SlackSend';
-import { ErrorBox, ListTable, RunningIcon, tok, Loading } from '../components/ui';
+import { ErrorBox, ListTable, PencilIcon, RefreshIcon, RunningIcon, tok, Loading } from '../components/ui';
 import { api, message, sleep, type Err } from '../lib/api';
 import { CHECK_LABEL, CHECK_VALUE, CONNECTION_LABEL, KEYCHAIN_COMMANDS } from '../lib/labels';
 import { destId } from '../lib/slackText';
@@ -121,7 +121,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   const noteBox = <div id="bot-note">{note}</div>;
   if (!data) return <>{head}{noteBox}</>;
   const b = data.bot;
-  const refresh = <div className="row"><button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>재확인</button></div>;
+  const refresh = <div className="row"><button type="button" className="with-icon refresh-btn" data-bot="refresh" title="재확인" aria-label="재확인" disabled={busy} onClick={() => actions.refreshBot('')}><RefreshIcon />재확인</button></div>;
   // The GUI finds the bot runner of the same plugin; a runtime it has not prepared yet reports runtime_installed false.
   if (!b.installed || (b.status && b.status.runtime_installed === false)) {
     return <>{head}<p>Slack 봇 실행 환경이 아직 없습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 을 실행하면 실행 환경 준비, Slack 앱 토큰 등록(터미널에서 키체인으로), 채널 등록을 차례로 안내합니다. 준비한 뒤 아래 버튼을 눌러 주세요.</p>{noteBox}{refresh}</>;
@@ -186,12 +186,12 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
           <div id="repair-guide">{repair ? <p className="hint">봇이 쓰는 Claude 명령과 작업 폴더에서 Claude 를 열어 <code>/mcp</code>로 표시된 연결을 복구하거나, 해당 서비스의 기존 로그인 화면에서 다시 로그인해 주세요. 복구한 뒤 "시작"을 누르면 처음부터 다시 점검합니다.</p> : null}</div></div>
       ) : null}
       <ListTable className="pkg-info"><tbody>{rows.map(([k, v]) => <tr key={k}><th>{tok(k)}</th><td>{v}</td></tr>)}</tbody></ListTable>
-      <div className="row actions" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+      <div className="row tools">
         <button type="button" className="primary" data-bot="start" disabled={busy || s.running} onClick={() => actions.botStart(false)}>시작</button>
         <button type="button" className="danger" data-bot="stop" disabled={busy || !s.running} onClick={stop}>중지</button>
         <button type="button" data-bot="doctor" disabled={busy} onClick={doctorRun}>점검</button>
         <label className="hint" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}><input type="checkbox" id="doctor-online" ref={online} /> 온라인(Slack 채널 읽기까지)</label>
-        <button type="button" data-bot="refresh" disabled={busy} onClick={() => actions.refreshBot('')}>상태 새로고침</button>
+        <button type="button" className="icon-btn refresh-btn" data-bot="refresh" title="상태 새로고침" aria-label="상태 새로고침" disabled={busy} onClick={() => actions.refreshBot('')}><RefreshIcon /></button>
       </div>
       {noteBox}
       {doctor ? <details open={!!doctorBad} style={{ marginTop: 12 }}><summary>{`마지막 점검 결과 (${doctor.online ? '온라인' : '로컬'}, ${new Date(doctor.at * 1000).toLocaleTimeString('ko-KR', { hour12: false })})`}</summary><ChecksTable checks={doctor.checks} /></details> : null}
@@ -228,7 +228,7 @@ function BotSetup({ head, note, busy, actions }: { head: ReactNode; note: ReactN
         <label>받을 채널 URL 또는 ID (한 줄에 하나)</label><textarea name="channels" placeholder="https://회사.slack.com/archives/C0123ABCD"></textarea>
         <label>평소 쓰는 Claude 실행 명령</label><input type="text" name="claude" defaultValue="claude" autoComplete="off" />
         <p className="hint">채널마다 <code>/invite @dougle</code> 로 봇을 초대해야 합니다. 비공개 채널도 같습니다.</p>
-        <div className="row" style={{ justifyContent: 'flex-end' }}><button className="primary" disabled={busy}>설정 저장</button></div>
+        <div className="actions"><button className="primary" disabled={busy}>설정 저장</button></div>
       </form>
       {note}
       <details open><summary>토큰 등록 안내 (터미널에서 직접 입력)</summary><TokenGuide commands={null} /></details>
@@ -348,7 +348,7 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
             <form className="row" style={{ margin: 0 }} onSubmit={ev => { ev.preventDefault(); change({ action: 'rename', id: d.id, name: renameRef.current?.value }); }}><input type="text" name="name" ref={renameRef} defaultValue={d.name} maxLength={40} /><button className="mini primary">저장</button><button type="button" className="mini" data-cancel="" onClick={() => draw(state)}>취소</button></form>
           ) : <>{tok(d.name)}{state.default === d.id ? <>{' '}<span className="chip ok" title="전송 창에서 처음 골라져 있는 곳입니다.">기본</span></> : null}</>}</td>
           <td className="nowrap"><span className="chip">{destKind(d)}</span> <code className="hint">{d.target}</code></td>
-          <td className="nowrap" style={{ textAlign: 'right' }}>{state.default === d.id ? '' : <><button type="button" className="mini" data-dest="default" onClick={() => change({ action: 'default', id: d.id })}>기본 지정</button>{' '}</>}<button type="button" className="mini" data-dest="rename" onClick={() => setRenaming(d.id)}>이름 변경</button> <button type="button" className="mini danger" data-dest="remove" onClick={() => {
+          <td className="nowrap" style={{ textAlign: 'right' }}>{state.default === d.id ? '' : <><button type="button" className="mini" data-dest="default" onClick={() => change({ action: 'default', id: d.id })}>기본 지정</button>{' '}</>}<button type="button" className="icon-btn sm" data-dest="rename" title="이름 변경" aria-label="이름 변경" onClick={() => setRenaming(d.id)}><PencilIcon /></button> <button type="button" className="mini danger" data-dest="remove" onClick={() => {
             if (confirm(`보낼 곳 "${d.name}" 을 목록에서 삭제할까요? 이미 보낸 메시지는 그대로 남습니다.`)) change({ action: 'remove', id: d.id });
           }}>삭제</button></td></tr>
       ))}</tbody></ListTable> : null}
@@ -373,7 +373,7 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
             {v.self ? null : <button type="button" className="mini" data-more={k} style={{ marginTop: 6 }} onClick={() => { setLines(all => ({ ...all, [k]: [...all[k], { name: '', target: '' }] })); setFocusKind(k); }}>{`+ ${v.type === 'channel' ? '채널' : '사람'} 더 추가`}</button>}
             <p className="hint" style={{ margin: '4px 0 0' }}>{v.type === 'channel' ? '내 계정이 들어가 있는 채널에만 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>
         ))}
-        <div className="row" style={{ justifyContent: 'flex-end', margin: '10px 0 0' }}><button className="primary" disabled={!kinds.length || anyTaken}>추가</button></div>
+        <div className="actions"><button className="primary" disabled={!kinds.length || anyTaken}>추가</button></div>
       </form>
       <div id="dest-note">{note}</div>
     </>

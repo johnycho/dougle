@@ -46,7 +46,7 @@ function QuestionCard({ runId, event }: { runId: string; event: RunEvent }) {
   return (
     <div className="approval question"><div><strong>{`${STATUS_ICON.asking} 확인이 필요합니다.`}</strong> 고르거나 직접 입력하면 이어서 진행합니다. 10분 동안 답하지 않으면 추측하지 않고 멈춘 뒤 보고합니다.</div>
       <Markdown text={event.question} />
-      {choices.length ? <div className="row actions">{choices.map((c, i) => <button key={i} type="button" data-choice={i} disabled={busy} onClick={() => send(c)}>{c}</button>)}</div> : null}
+      {choices.length ? <div className="row">{choices.map((c, i) => <button key={i} type="button" data-choice={i} disabled={busy} onClick={() => send(c)}>{c}</button>)}</div> : null}
       <form className="row answer-form" onSubmit={ev => { ev.preventDefault(); send(input.current?.value || ''); }}><input type="text" name="answer" ref={input} placeholder="직접 입력" autoComplete="off" disabled={busy} /><button className="primary" disabled={busy}>전송</button></form>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </div>
@@ -64,7 +64,7 @@ function ApprovalCard({ runId, event }: { runId: string; event: RunEvent }) {
   return (
     <div className="approval"><div><strong>권한이 필요한 작업입니다.</strong> 허용하면 이어서 진행하고, 거부하면 이 명령은 건너뜁니다.</div>
       <div className="row" style={{ margin: '6px 0' }}><code>{event.tool}</code></div><pre>{event.detail}</pre>
-      <div className="row actions"><button className="primary" data-d="allow" disabled={busy} onClick={() => decide('allow')}>허용</button><button data-d="allow_always" disabled={busy} onClick={() => decide('allow_always')}>같은 요청은 계속 허용</button><button className="danger" data-d="deny" disabled={busy} onClick={() => decide('deny')}>거부</button></div>
+      <div className="row"><button className="primary" data-d="allow" disabled={busy} onClick={() => decide('allow')}>허용</button><button data-d="allow_always" disabled={busy} onClick={() => decide('allow_always')}>같은 요청은 계속 허용</button><button className="danger" data-d="deny" disabled={busy} onClick={() => decide('deny')}>거부</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </div>
   );

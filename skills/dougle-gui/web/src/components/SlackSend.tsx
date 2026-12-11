@@ -28,7 +28,7 @@ export function SlackBar({ runId, sends, answerText, onRefresh }: { runId: strin
   return (
     <>
       {lines.map((e, i) => <SendLine key={i} e={e} />)}
-      <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
+      <div className="actions">
         <button type="button" className="mini" data-slack-open="" aria-expanded={!!opened}
           onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 전송 닫기' : 'Slack으로 전송'}</button>
       </div>
@@ -275,8 +275,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
             <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
         ) : null}
       </div>
-      <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <span className="hint" data-target-hint="" style={{ marginRight: 'auto' }}>{target ? '' : TARGET_HINT}</span>
+      <div className="actions">
+        <span className="hint" data-target-hint="">{target ? '' : TARGET_HINT}</span>
         <button type="button" data-cancel="" onClick={onClose}>취소</button>
         <button type="button" className="primary" data-send="" disabled={disabled} title={target ? '' : TARGET_HINT} onClick={send}>{m.sending ? <><RunningIcon /> 전송 중…</> : '전송'}</button>
       </div>

@@ -89,7 +89,7 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
     confirmNode = (
       <div className="panel confirm">
         <ConfirmBody preview={c.preview} />
-        <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" data-cancel="" onClick={() => setConfirm(null)}>취소</button><button type="button" className="danger" data-go="" disabled={going} onClick={() => go(c)}>삭제 실행</button></div>
+        <div className="actions"><button type="button" data-cancel="" onClick={() => setConfirm(null)}>취소</button><button type="button" className="danger" data-go="" disabled={going} onClick={() => go(c)}>삭제 실행</button></div>
         {goErrors.map((e, i) => <ErrorBox key={i} err={e} />)}
       </div>
     );
@@ -99,7 +99,7 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
   // the confirmation opens right under them. Packages come first: there are usually far fewer of them.
   return (
     <form id="remove" onSubmit={ev => ev.preventDefault()}>
-      <div className="panel remove-bar"><div className="row" style={{ justifyContent: 'flex-end', margin: 0 }}><span className="hint" id="picked" style={{ marginRight: 'auto' }}>{s || p ? `지식 패키지 ${p}개${withPackage ? `(가져온 소스 ${withPackage}개 함께)` : ''}, 소스 ${s}개 선택` : '정리할 대상을 아래 목록에서 고르세요.'}</span>
+      <div className="panel remove-bar"><div className="actions"><span className="hint" id="picked">{s || p ? `지식 패키지 ${p}개${withPackage ? `(가져온 소스 ${withPackage}개 함께)` : ''}, 소스 ${s}개 선택` : '정리할 대상을 아래 목록에서 고르세요.'}</span>
         <button type="button" className="danger" data-action="delete" disabled={!(s || p)} onClick={() => confirmRemoval(pickedSources, pickedPackages)}>삭제</button></div></div>
       <div id="confirm">{confirmNode}</div>{job}
       <div className="panel">

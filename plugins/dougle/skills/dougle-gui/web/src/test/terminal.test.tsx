@@ -222,33 +222,33 @@ describe('터미널 크기 조절', () => {
 });
 
 describe('복사 버튼', () => {
-  it('is an icon named 복사 that shows 복사됨 for a moment after copying, then turns back', async () => {
+  it('is an icon named 복사 that turns into a check named 복사됨 for 1.5 seconds, with no words shown, then turns back', async () => {
     vi.useFakeTimers();
     const copy = vi.fn(async () => {});
-    render(<CopyButton copy={copy} />);
+    const { container } = render(<CopyButton copy={copy} />);
     const button = screen.getByRole('button', { name: '복사' });
     expect(button.getAttribute('title')).toBe('복사');
-    expect(button.querySelector('svg')).toBeTruthy();
+    const icon = button.innerHTML;
     expect(button.dataset.state).toBe('idle');
     await act(async () => { fireEvent.click(button); });
     expect(copy).toHaveBeenCalledTimes(1);
     expect(button.dataset.state).toBe('done');
-    expect(screen.getByRole('status').textContent).toBe('복사됨');
+    expect([button.getAttribute('aria-label'), button.getAttribute('title')]).toEqual(['복사됨', '복사됨']);
+    expect(button.querySelector('svg path')?.getAttribute('d')).toBe('M3 8.5l3.2 3L13 4.5');
+    // Only the button: no words beside or inside it.
+    expect([container.textContent, container.children.length, screen.queryByRole('status')]).toEqual(['', 1, null]);
     act(() => { vi.advanceTimersByTime(COPY_SHOWN_MS - 100); });
     expect(button.dataset.state).toBe('done');
     act(() => { vi.advanceTimersByTime(200); });
-    expect(button.dataset.state).toBe('idle');
-    expect(screen.getByRole('status').textContent).toBe('');
-    expect(COPY_SHOWN_MS).toBeGreaterThanOrEqual(1500);
-    expect(COPY_SHOWN_MS).toBeLessThanOrEqual(2000);
+    expect([button.dataset.state, button.getAttribute('aria-label'), button.innerHTML]).toEqual(['idle', '복사', icon]);
+    expect(COPY_SHOWN_MS).toBe(1500);
   });
 
-  it('says 복사 실패 when the copy fails', async () => {
-    render(<CopyButton copy={async () => { throw new Error('denied'); }} />);
+  it('is named 복사 실패 (a cross) when the copy fails', async () => {
+    const { container } = render(<CopyButton copy={async () => { throw new Error('denied'); }} />);
     const button = screen.getByRole('button', { name: '복사' });
     await act(async () => { fireEvent.click(button); });
-    expect(button.dataset.state).toBe('failed');
-    expect(screen.getByRole('status').textContent).toBe('복사 실패');
+    expect([button.dataset.state, button.getAttribute('aria-label'), container.textContent]).toEqual(['failed', '복사 실패', '']);
   });
 
   it('is what the Slack send panel uses, next to a tab named 미리보기', async () => {

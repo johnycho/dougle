@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chain } from '../components/Chain';
-import { AskingChip, ErrorBox, ListTable, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
+import { AskingChip, ErrorBox, ListTable, NextIcon, PrevIcon, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
 import { api, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
@@ -86,11 +86,11 @@ export function PageRuns() {
             );
           })}</tbody></ListTable>
           {t.pages > 1 ? <div className="row pager" style={{ justifyContent: 'center', gap: 6, marginTop: 12 }}>
-            <button type="button" className="mini" data-page={t.page - 1} disabled={t.page === 0} onClick={() => { runsView.page = t.page - 1; redraw(); window.scrollTo(0, 0); }}>이전</button>
+            <button type="button" className="icon-btn sm" data-page={t.page - 1} title="이전" aria-label="이전" disabled={t.page === 0} onClick={() => { runsView.page = t.page - 1; redraw(); window.scrollTo(0, 0); }}><PrevIcon /></button>
             {Array.from({ length: t.pages }, (_, n) => (
               <button key={n} type="button" className={`mini${n === t.page ? ' primary' : ''}`} data-page={n} aria-current={n === t.page ? 'page' : undefined} onClick={() => { runsView.page = n; redraw(); window.scrollTo(0, 0); }}>{n + 1}</button>
             ))}
-            <button type="button" className="mini" data-page={t.page + 1} disabled={t.page === t.pages - 1} onClick={() => { runsView.page = t.page + 1; redraw(); window.scrollTo(0, 0); }}>다음</button></div> : null}
+            <button type="button" className="icon-btn sm" data-page={t.page + 1} title="다음" aria-label="다음" disabled={t.page === t.pages - 1} onClick={() => { runsView.page = t.page + 1; redraw(); window.scrollTo(0, 0); }}><NextIcon /></button></div> : null}
         </> : <p className="empty">아직 실행한 작업이 없습니다.</p>}
       </div>
     </>

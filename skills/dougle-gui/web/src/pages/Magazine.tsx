@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
+import { ErrorBox, ListTable, Loading, RefreshIcon, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
   clearFrameHash, findIssue, fitFrame, frameError, frameHash, issueLabel, issuePath, issueSrc, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget,
@@ -47,25 +47,25 @@ export function PageMagazine() {
   };
   useEffect(() => { load().then(focusView); }, []);
 
-  const head = <><h1>매거진</h1><p className="sub">Confluence에 게시된 매거진 호를 읽습니다. 호는 외부 자동화가 쓰고, Dougle은 내용 조사와 사실 검증을 맡습니다.</p></>;
-  if (error) return <>{head}<ErrorBox err={error} /></>;
-  if (!state) return <>{head}<Loading /></>;
-  if (!state.configured) return <>{head}<NotConnected state={state} /></>;
+  // The refresh arrow sits at the right end of the title line, so the list needs no line of its own for it.
+  const refresh = <button type="button" id="magazine-refresh" className={`icon-btn refresh-btn${busy ? ' busy' : ''}`} title="새로 고침" aria-label="새로 고침"
+    aria-busy={busy} disabled={busy} onClick={() => load(true)}><RefreshIcon /></button>;
+  const head = (withRefresh = false) => <><div className="page-head"><h1>매거진</h1>{withRefresh ? refresh : null}</div>
+    <p className="sub">RMS 기능을 실제 화면과 함께 하루 한 편씩 소개합니다.</p></>;
+  if (error) return <>{head()}<ErrorBox err={error} /></>;
+  if (!state) return <>{head()}<Loading /></>;
+  if (!state.configured) return <>{head()}<NotConnected state={state} /></>;
   return (
     <>
-      {head}
+      {head(true)}
       {state.error ? <div className={`notice ${state.stale ? 'warn' : 'bad'} magazine-error`}>
         {state.stale ? `Confluence에서 새 목록을 받지 못해 마지막으로 받은 목록을 보여 줍니다. ${message(state.error)}` : message(state.error)}
       </div> : null}
       <div className="panel">
-        <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          {state.parent ? <a href={state.parent} target="_blank" rel="noopener noreferrer">Confluence에서 보기</a> : <span />}
-          <button type="button" id="magazine-refresh" disabled={busy} onClick={() => load(true)}>새로 고침</button>
-        </div>
         {state.issues.length ? (
-          <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
+          <ListTable className="magazine-table"><thead><tr><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
             <tbody>{state.issues.map(i => (
-              <tr key={i.id}><td className="nowrap">{i.no ? `제${i.no}호` : ''}</td><td className="nowrap">{i.date || ''}</td>
+              <tr key={i.id}><td className="nowrap">{i.date || ''}</td>
                 <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.id)}</a></td></tr>
             ))}</tbody></ListTable>
         ) : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : '아직 게시된 호가 없습니다.'}</p>}
@@ -171,8 +171,7 @@ export function PageIssue({ route }: { route: string }) {
     <>
       {back}
       {state.error ? <div className="notice warn magazine-error">{`Confluence에 연결하지 못해 마지막으로 받은 내용을 보여 줍니다. ${message(state.error)}`}</div> : null}
-      <p className="hint magazine-meta">{issueLabel(issue)}{issueLabel(issue) && issue.url ? ' · ' : ''}
-        {issue.url ? <a href={issue.url} target="_blank" rel="noopener noreferrer">Confluence에서 보기</a> : null}</p>
+      {issueLabel(issue) ? <p className="hint magazine-meta">{issueLabel(issue)}</p> : null}
       <IssueFrame src={issueSrc(issue.id)} title={issue.title || `매거진 ${issue.id}`} onError={setError} />
     </>
   );

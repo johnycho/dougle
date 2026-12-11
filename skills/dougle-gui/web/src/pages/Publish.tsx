@@ -67,7 +67,7 @@ export function PagePublish() {
               onChange={ev => setPicked(ev.target.checked ? [...picked, t.title] : picked.filter(x => x !== t.title))} />{` ${t.title} `}<span className="chip">{`claim ${t.claims}`}</span></label>
           ))}</div>
         </> : <p className="hint" style={{ marginTop: 0 }}>내 PC에서 직접 연결한 토픽이 없습니다. 지금 있는 지식은 모두 팀 저장소에서 가져온 것입니다. <a href="#/connect">연결하기</a>로 자료를 연결하면 여기 표시됩니다.</p>}
-        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 8 }}><button className="primary">게시 준비</button></div></form>
+        <div className="actions"><button className="primary">게시 준비</button></div></form>
       {out.node}
     </>
   );
