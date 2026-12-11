@@ -13,6 +13,16 @@ An issue is a magazine a first-time reader skims without effort, not a report. P
 - **Same example throughout:** every example in the issue (figure captions, tables, flows, example rows) uses the same invented values (the same item, the same quantities, the same IDs), so the reader can follow one case from section to section. Give such values in one place (usually the example rows) and link to them.
 - **Length:** the markup outside `<style>`, SVG figures and screenshots stays at about 15 KB and never above 20 KB (around 6,000 visible characters). The whole file without data: images stays around 30 KB and never above 36 KB. Check with `wc -c` after writing; when over, cut text first, then simplify figures.
 
+### Reading flow
+
+The issue reads from top to bottom without jumping around. Each rule below is checked again in the verification pass.
+
+- **Pointers say why:** when the text points to another section, an example, a table or a figure, say in one sentence what to look at there and how it relates to the current sentence: `이렇게 발급된 예약키가 어떻게 저장되는지는 <a href="#rk-01">10절 예시 표의 rk-01 행</a>에서 볼 수 있습니다.` Never tack on a bare parenthesis such as `(8번 섹션 예시의 품목 102)`.
+- **Example values are introduced first:** an example value (an item, a reservation key, an order number) is introduced where it first appears, saying what it is (`예시로 품목 102를 따라가 보겠습니다. 장부에는 5개, 실제로는 3개가 있습니다.`), and keeps the same name afterwards. A later section never brings out an example value the reader has not met.
+- **Terms after their definition:** a term is not used before its definition or its card. When that cannot be avoided, explain it briefly where it first appears.
+- **Sections connect:** each section opens with a sentence linking it to the one before (why this comes next). Before a table or a figure, one sentence says what it shows; after it, one sentence says how to read it or what matters most.
+- **One fact per sentence:** a sentence does not pack several facts together, and no sentence needs the reader to go elsewhere to understand it.
+
 ### Facts only, no evidence labels
 
 The page states confirmed facts plainly. It never carries the evidence labels of a dougle-ask answer (`해석입니다:`, `추정:`, `사실:`, `확인 필요`, `근거:` and the like) or source markers. An inference is either confirmed through Dougle and written as a fact, or left out; an open point is left out of the page and named in the final answer (with the source that would settle it). The verification pass removes whatever is left unconfirmed.
@@ -35,7 +45,7 @@ Use the sections that the topic and its evidence support, in this order, numbere
 ### Section ids and links
 
 - Every explaining section's `<h2>` carries `id="sN"`, N being its number from 1 in order (`<h2 id="s3">3. 용어 카드</h2>`). The title is numbered the same way.
-- When the text points to another section or to a row of an example table ("8절 예시의 품목 102"), give the target an id (`<tr id="item-102">`, `<h3 id="issue-codes">`) and link to it: `<a href="#item-102">8번 섹션 예시의 품목 102</a>`, `<a href="#s4">상태 변화</a>`.
+- When the text points to another section or to a row of an example table, give the target an id (`<tr id="item-102">`, `<h3 id="issue-codes">`) and link to it inside a sentence that says what to see there ([Reading flow](#reading-flow)): `차이가 어떻게 계산되는지는 <a href="#item-102">8절 예시 표의 품목 102 행</a>에서 확인할 수 있습니다.`, `품목이 어떤 순서로 바뀌는지는 <a href="#s4">상태 변화</a>에서 이어서 봅니다.`
 - An id starts with a letter and uses only `[A-Za-z][A-Za-z0-9_-]*`; ids are unique in the file, and every `href="#…"` names an id that exists.
 
 ## Figures
@@ -93,6 +103,7 @@ The draft is checked in a separate pass after it is complete, never sentence by 
 - **Items:** each factual sentence (a sentence with two facts is two items), each table row, each card, each figure connection (arrow, state change, ERD line) and each screen → API → table link.
 - **Match:** the item must be supported by a source location read through the Dougle path (the store's topic memory pointing to an original, a registered source, a connected DB): file path and symbol or line, document URL and section, or DB table with the read time. A topic memory note alone is indirect evidence; confirm it in the original or remove the item.
 - **Examples:** invented values are not facts; check only that their field names, types and keys follow the confirmed definitions and that every example uses the same values.
+- **Reading flow:** after the facts, read the page once more from top to bottom as a first-time reader and fix every break of the [reading flow](#reading-flow): a bare pointer without its reason, an example value not introduced, a term before its definition, a section or a table or figure without its connecting sentence, a sentence with several facts or one that cannot be understood where it stands. Each break found is one item in `checked`; a fixed break is not `removed`, a sentence or pointer dropped because it could not be fixed is.
 - **Labels:** an item carrying an evidence label (`해석입니다`, `추정`, `사실:` and the like) is either confirmed and rewritten as a plain fact, or removed.
 - **Outcome:** correct an item from its evidence, or remove it (from the text, the table, the SVG and its caption). `checked` counts every item examined; `removed` counts the removed ones. Both go into the final JSON line and the index entry as `"verified":{"checked":N,"removed":M}`.
 - **Record:** write what was kept into the sources file below. The page itself shows no sources.
@@ -169,6 +180,7 @@ a[href^="#"]{color:inherit;text-decoration:underline dotted;text-underline-offse
 - No `<script`, ` on…=` attribute, `javascript:`, `<iframe`, `<link`, `@import`, `url(`, `foreignObject` or `<img` (the skill writes none).
 - Every explaining `<h2>` has `id="s1"`, `id="s2"`, … in order; every id matches `[A-Za-z][A-Za-z0-9_-]*` and is unique; every `href="#…"` names an existing id; every other link is `https://`.
 - Every section is one or two sentences plus a visual and fits about one screen; no paragraph over two sentences.
+- The reading-flow pass ran: every pointer says what to see and why, every example value was introduced where it first appears, no term comes before its definition, every section opens with a connecting sentence and every table or figure has its sentence before and after.
 - The figures present are the ones the evidence supports (whole flow, system links, states, screen → API → table, ERD); every SVG has `viewBox`, `width`, `height`, the SVG namespace, a background rect and colors set in attributes.
 - No field-by-field API tables, error-response lists, full column lists or long JSON; examples are marked 가상 값, use the same values throughout and hold no token, key, internal host or personal data; each link row's direction and number match its arrow.
 - Size: `wc -c` gives at most 36 KB for the file (no screenshots are in it yet); the markup outside `<style>` and SVG stays under 20 KB.
