@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fitFrame, frameError, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
+import { enableZoom, fitFrame, fitIssueToPhone, frameError, PHONE_CSS, PHONE_STYLE_ID, toggleZoom, ZOOM_ATTR, zoomWidth, isDate, issueLine, issuePath, issueSrc, issueTopic, routeDate, sameAddress, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
@@ -273,5 +273,85 @@ describe('매거진 보기', () => {
     expect(issueLine('{"date":"2026-12-11","error":"no_new_topic: 모두 다룸"}')?.error).toBe('no_new_topic: 모두 다룸');
     expect(issueLine('끝났습니다.')).toBeNull();
     expect(issueLine('{"date":"../x","no":1}')).toBeNull();
+  });
+
+  // On a 390px phone the issue's 16px text (enlarged further by the phone browser) and 1.75 line height read too big,
+  // while 680px diagrams shrank to half. The GUI puts a phone view into every issue; the issue file stays as written.
+  it('puts a phone view into the issue: smaller text and margins, tables scroll in their box, pictures full width', () => {
+    render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const doc = fill(frame, '<article><h1>제목</h1><p>본문</p><table><tr><td>a</td></tr></table><figure class="diagram"><svg viewBox="0 0 680 260" width="680" height="260"></svg></figure></article>');
+    fireEvent.load(frame);
+    const styles = doc.querySelectorAll(`style#${PHONE_STYLE_ID}`);
+    expect(styles.length).toBe(1);
+    expect(styles[0].textContent).toBe(PHONE_CSS);
+    fitIssueToPhone(doc);
+    expect(doc.querySelectorAll(`style#${PHONE_STYLE_ID}`).length).toBe(1);
+    // The rules apply only where the frame is narrow; the phone browser no longer enlarges the text.
+    expect(PHONE_CSS).toMatch(/text-size-adjust:100%/);
+    const phone = PHONE_CSS.slice(PHONE_CSS.indexOf('@media (max-width:640px){'));
+    expect(phone).toMatch(/:root body\{font-size:15px;line-height:1\.6\}/);
+    expect(phone).toMatch(/:root h1\{font-size:1\.45em/);
+    expect(phone).toMatch(/:root article\{padding:16px 12px 28px\}/);
+    expect(phone).toMatch(/:root table\{display:block;max-width:100%;overflow-x:auto/);
+    expect(phone).toMatch(/:root figure svg,:root figure img\{width:100%;max-width:100%;height:auto/);
+    // Light and dark stay the issue's own: the phone view sets no colour but the muted hint that follows the issue.
+    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888']);
+    expect(doc.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('shows a diagram drawn smaller than its width larger on a tap, in a box that scrolls sideways, and back', () => {
+    render(<IssueFrame src="./api/magazine/2026-12-12" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const doc = fill(frame, '<figure><svg viewBox="0 0 680 260" width="680" height="260"><rect width="10" height="10"/></svg><figcaption>흐름</figcaption></figure><figure><svg width="300" viewBox="0 0 300 100"></svg></figure>');
+    const [big, small] = [...doc.querySelectorAll('figure')] as HTMLElement[];
+    for (const fig of [big, small]) Object.defineProperty(fig, 'clientWidth', { configurable: true, value: 350 });
+    const svg = big.querySelector('svg') as SVGSVGElement;
+    svg.getBoundingClientRect = () => ({ left: 0, width: 350 }) as DOMRect;
+    (small.querySelector('svg') as SVGSVGElement).getBoundingClientRect = () => ({ left: 0, width: 300 }) as DOMRect;
+    let height = 900;
+    Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => height });
+    fireEvent.load(frame);
+    expect(frame.style.height).toBe('900px');
+    height = 1300;
+    fireEvent.click(svg.querySelector('rect') as Element, { clientX: 175 });
+    expect(big.hasAttribute(ZOOM_ATTR)).toBe(true);
+    expect(svg.style.width).toBe('680px');
+    expect(big.scrollLeft).toBe(165);
+    // The frame follows the new height.
+    expect(frame.style.height).toBe('1300px');
+    fireEvent.click(big.querySelector('figcaption') as Element);
+    expect(big.hasAttribute(ZOOM_ATTR)).toBe(false);
+    expect(svg.style.width).toBe('');
+    // A picture already shown at its own width is left as it is.
+    fireEvent.click(small.querySelector('svg') as Element);
+    expect(small.hasAttribute(ZOOM_ATTR)).toBe(false);
+    // A screenshot many times wider than the column is shown at most three times the column.
+    expect(zoomWidth(1512, 350)).toBe(1050);
+    expect(zoomWidth(400, 350)).toBe(525);
+    expect(zoomWidth(680, 350)).toBe(680);
+    expect(toggleZoom(document.createElement('figure'))).toBe(false);
+    const other = document.implementation.createHTMLDocument('x');
+    const changed = vi.fn();
+    enableZoom(other, changed);
+    other.body.innerHTML = '<figure><a href="#s1"><svg width="680"></svg></a></figure>';
+    (other.querySelector('svg') as Element).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('sizes the frame from the document box, so the frame also shrinks when the text gets smaller', () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const doc = fill(frame, '<p>본문</p>');
+    let box = 2400;
+    doc.documentElement.getBoundingClientRect = () => ({ height: box }) as DOMRect;
+    doc.body.getBoundingClientRect = () => ({ bottom: box - 20 }) as DOMRect;
+    // The frame's scrollHeight never falls below the frame's height; the box does.
+    Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => Math.max(box, 2400) });
+    expect(fitFrame(frame)).toBe(2400);
+    box = 1700.4;
+    expect(fitFrame(frame)).toBe(1701);
+    expect(frame.style.height).toBe('1701px');
+    frame.remove();
   });
 });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
-  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, prepareIssue, scrollToTarget, verifiedText,
+  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, enableZoom, fitIssueToPhone, prepareIssue, scrollToTarget, verifiedText,
   type Draft, type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
@@ -118,6 +118,8 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       const code = frameError(doc);
       if (code) { failed.current?.(code); return; }
       prepareIssue(doc, currentTheme());
+      fitIssueToPhone(doc);
+      enableZoom(doc, fit);
       fit();
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
       doc.querySelectorAll('img').forEach(img => img.addEventListener('load', fit));

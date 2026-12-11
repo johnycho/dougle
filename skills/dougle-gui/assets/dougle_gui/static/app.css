@@ -340,6 +340,10 @@ details summary:hover { color: var(--accent); }
 .notice.warn { background: var(--warn-soft); color: var(--warn); }
 .notice.bad { background: var(--bad-soft); color: var(--bad); }
 .notice.ok { background: var(--ok-soft); color: var(--ok); }
+/* A long command, path or URL with no space in it (a tool that could not run, an approval's command, a notice's
+   path, a run's summary line) wraps inside its card instead of widening the page; commands keep their monospace. */
+.run, .notice, .approval, .hint { min-width: 0; overflow-wrap: anywhere; }
+.notice li, .notice code, .approval code, .hint code, .run .denials li { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 
 /* ---- ask thread and run boxes ---------------------------------------------------- */
 .thread .msg { margin-bottom: 16px; }

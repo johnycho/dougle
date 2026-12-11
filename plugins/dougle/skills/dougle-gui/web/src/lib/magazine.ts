@@ -120,11 +120,94 @@ export function prepareIssue(doc: Document, theme: string) {
   });
 }
 
-// The frame takes the height of its content, again whenever the content grows (an image decoded, the width changed).
+// A phone view for every issue, put into the frame by the GUI (the issue file stays as written). The media query is
+// read against the frame's own width, so a wide screen keeps the issue's design. The phone browser does not enlarge
+// the text on its own; the body is 15px with a 1.6 line height and the headings shrink with it; the margins get
+// narrower; a table scrolls sideways inside its own box; a diagram or screenshot takes the full width, and a tap
+// shows it larger in a box that scrolls sideways (see `toggleZoom`). `:root` puts these rules above the issue's own.
+export const PHONE_STYLE_ID = 'dougle-phone';
+export const ZOOM_ATTR = 'data-dougle-zoom';
+export const PHONE_CSS = `
+:root{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:640px){
+:root body{font-size:15px;line-height:1.6}
+:root article{padding:16px 12px 28px}
+:root h1{font-size:1.45em;line-height:1.3}
+:root h2{font-size:1.2em;margin:1.6em 0 .5em}
+:root h3{font-size:1.05em;margin:1.2em 0 .35em}
+:root .lead{font-size:1.05em;margin:0 0 1.2em}
+:root table{display:block;max-width:100%;overflow-x:auto;font-size:.85em}
+:root th,:root td{padding:4px 7px}
+:root pre{font-size:.85em;overflow-x:auto}
+:root aside{padding:10px 12px}
+:root figure{margin:1.2em 0;max-width:100%}
+:root figure svg,:root figure img{width:100%;max-width:100%;height:auto;cursor:zoom-in}
+:root figure:has(svg,img)::after{content:"눌러서 크게 보기";display:block;margin-top:.3em;font-size:.75em;color:var(--muted,#888)}
+:root figure[${ZOOM_ATTR}]::after{content:"다시 누르면 원래 크기로 돌아갑니다"}
+}
+:root figure[${ZOOM_ATTR}]{overflow-x:auto;overscroll-behavior-x:contain}
+:root figure[${ZOOM_ATTR}] svg,:root figure[${ZOOM_ATTR}] img{max-width:none;cursor:zoom-out}
+`;
+export function fitIssueToPhone(doc: Document) {
+  if (doc.getElementById(PHONE_STYLE_ID)) return;
+  const style = doc.createElement('style');
+  style.id = PHONE_STYLE_ID;
+  style.textContent = PHONE_CSS;
+  (doc.head || doc.documentElement).appendChild(style);
+}
+
+// The width a picture was drawn for: a screenshot's pixels, a diagram's width (or its viewBox).
+function pictureWidth(pic: Element): number {
+  if (pic.tagName.toLowerCase() === 'img') return (pic as HTMLImageElement).naturalWidth || 0;
+  const width = parseFloat(pic.getAttribute('width') || '');
+  if (width > 0 && !/%$/.test(pic.getAttribute('width') || '')) return width;
+  const box = (pic.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  return box.length === 4 && box[2] > 0 ? box[2] : 0;
+}
+// Shown larger: its own width, at least one and a half and at most three times the column.
+export const zoomWidth = (natural: number, column: number) => Math.round(Math.min(Math.max(natural, column * 1.5), column * 3));
+
+// A tap on a diagram or screenshot drawn smaller than it was made shows it larger, in its figure that scrolls
+// sideways (the tapped spot stays under the finger); a second tap puts it back. Returns whether anything changed.
+export function toggleZoom(figure: Element, at?: number): boolean {
+  const pic = figure.querySelector('svg, img') as (HTMLElement | SVGElement) | null;
+  if (!pic) return false;
+  if (figure.hasAttribute(ZOOM_ATTR)) {
+    figure.removeAttribute(ZOOM_ATTR);
+    pic.style.removeProperty('width');
+    return true;
+  }
+  const column = figure.clientWidth || figure.getBoundingClientRect().width;
+  const natural = pictureWidth(pic);
+  const shown = pic.getBoundingClientRect().width;
+  if (!column || !natural || (shown && shown >= natural * 0.9)) return false;
+  const width = zoomWidth(natural, column);
+  figure.setAttribute(ZOOM_ATTR, '');
+  pic.style.width = `${width}px`;
+  if (at !== undefined && shown) figure.scrollLeft = Math.max(0, at / shown * width - column / 2);
+  return true;
+}
+export function enableZoom(doc: Document, changed: () => void) {
+  doc.addEventListener('click', ev => {
+    const target = ev.target as Element | null;
+    if (!target || typeof target.closest !== 'function' || target.closest('a')) return;
+    const figure = target.closest('figure');
+    if (!figure) return;
+    const pic = figure.querySelector('svg, img');
+    const at = pic && 'clientX' in ev ? (ev as MouseEvent).clientX - pic.getBoundingClientRect().left : undefined;
+    if (toggleZoom(figure, at)) changed();
+  });
+}
+
+// The frame takes the height of its content, again whenever it changes (an image decoded, the width changed, a
+// picture shown larger or back). The document's own box is measured, which also shrinks: the frame's scrollHeight
+// never falls below the frame's present height.
 export function fitFrame(frame: HTMLIFrameElement): number {
   const doc = frame.contentDocument;
   if (!doc || !doc.documentElement) return 0;
-  const height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0));
+  const box = doc.documentElement.getBoundingClientRect().height;
+  const height = Math.ceil(box > 0 ? Math.max(box, doc.body ? doc.body.getBoundingClientRect().bottom : 0)
+    : Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0));
   if (height) frame.style.height = `${height}px`;
   return height;
 }
