@@ -134,7 +134,9 @@ main:focus-visible { box-shadow: none; }
 .side-head .brand { margin-right: auto; }
 .brand { font-size: 19px; font-weight: 750; letter-spacing: -.01em; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
 .brand:hover { text-decoration: none; }
-.brand-mark { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font-size: 14px; color: #fff; background: linear-gradient(135deg, #7b6cff, #5b4ce0 55%, #3fa9f5); box-shadow: 0 2px 8px rgba(91, 76, 224, .35); }
+/* The star is a shape centred in its tile, 14px in a 26px tile wherever the logo is (top bar, menu drawer, sidebar). */
+.brand-mark { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 8px; line-height: 0; color: #fff; background: linear-gradient(135deg, #7b6cff, #5b4ce0 55%, #3fa9f5); box-shadow: 0 2px 8px rgba(91, 76, 224, .35); }
+.brand-mark svg { display: block; width: 14px; height: 14px; fill: currentColor; stroke: none; }
 .side a[data-nav] { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 8px 10px; border-radius: var(--radius-sm); font-weight: 500; transition: background .15s, color .15s; }
 .side a[data-nav]:hover { background: var(--panel-2); color: var(--text); text-decoration: none; }
 .side a[data-nav].on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
@@ -253,9 +255,9 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 
 /* ---- forms ---------------------------------------------------------------------- */
 .search { display: flex; gap: 8px; margin-bottom: 18px; }
-input[type=text], textarea { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 10px 13px; transition: border-color .15s, box-shadow .15s; }
-input[type=text]::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
-input[type=text]:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
+input[type=text], input[type=search], textarea { width: 100%; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 10px 13px; transition: border-color .15s, box-shadow .15s; }
+input[type=text]::placeholder, input[type=search]::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
+input[type=text]:focus, input[type=search]:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
 textarea { min-height: 84px; resize: vertical; }
 /* The arrow is drawn here, so it keeps the same gap from the edge as the text does on the left. */
 select { font: inherit; color: var(--text); background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238a8f98' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 9px 36px 9px 11px; max-width: 100%; appearance: none; -webkit-appearance: none; }
@@ -354,6 +356,13 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 .empty { color: var(--muted); padding: 36px 0; text-align: center; }
 /* Magazine: an issue is its own page in a sandboxed frame, as tall as its content (no inner scroll bar). */
 .magazine-frame { display: block; width: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+/* While an issue loads, its frame is invisible and a loading notice fills the screen's height; then the frame fades in. */
+.magazine-stage { position: relative; }
+.magazine-stage:not(.shown) { min-height: 60vh; }
+.magazine-stage .magazine-frame { opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+.magazine-stage.shown .magazine-frame { opacity: 1; pointer-events: auto; }
+.magazine-loading { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; min-height: 60vh; }
+.magazine-loading .sub { margin: 0; }
 .magazine-meta { margin: -10px 0 12px; overflow-wrap: anywhere; }
 .magazine-setup h2 { margin: 0 0 8px; font-size: 16px; }
 .magazine-setup ol { margin: 8px 0; padding-left: 20px; }
@@ -477,6 +486,12 @@ details summary:hover { color: var(--accent); }
 /* A list table's select box: on a phone its label is the 38px touch area around the 20px box (see the phone rules). */
 .box-hit { display: contents; }
 /* 작업 기록's type filter: chips without a radio dot; the chosen one is filled. Same shape as the deploy dashboard's. */
+/* The search field above a list (작업 기록, 매거진): the width of the list, a magnifier inside on the left. */
+.list-search { position: relative; display: flex; align-items: center; margin: 0 0 12px; }
+.list-search svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+.list-search input[type=search] { min-width: 0; padding-left: 36px; -webkit-appearance: none; appearance: none; }
+/* A long list's page switch, centred under it. */
+.pager { justify-content: center; gap: 6px; margin-top: 12px; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 /* No tap highlight: a phone browser's own highlight is a rectangle flashed over the round chip. */
 .filter-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 13px; font-weight: 550; line-height: 20px; box-shadow: none; -webkit-tap-highlight-color: transparent; }
@@ -537,8 +552,6 @@ table.pkg-info details ul { margin-top: 4px; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .topbar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 6px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: saturate(160%) blur(10px); -webkit-backdrop-filter: saturate(160%) blur(10px); border-bottom: 1px solid var(--line); }
   .topbar .brand { margin-right: auto; font-size: 17px; }
-  /* The star fills its tile as far as the letters beside it are tall; at 14px it read as a dot on a phone. */
-  .topbar .brand-mark { font-size: 20px; line-height: 1; }
   :root { --btn-py: 9px; --btn-sm-py: 8px; --icon-btn: 40px; --icon-btn-sm: 36px; }
   /* Closed, the drawer is hidden as well as moved away, so neither its shadow nor keyboard focus reaches the page. */
   .side { position: fixed; z-index: 60; inset: 0 auto 0 0; width: min(300px, 86vw); height: 100dvh; transform: translateX(-102%); visibility: hidden; overflow-y: auto; transition: transform .22s ease, visibility 0s linear .22s; padding-bottom: max(14px, env(safe-area-inset-bottom)); }

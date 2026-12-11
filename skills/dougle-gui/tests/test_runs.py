@@ -7,10 +7,12 @@ from dougle_gui.runs import (
     GUI_NOTE_NO_ASK,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
+    Run,
     RunError,
     Runner,
     build_prompt,
     build_removal,
+    search_runs,
     translate,
 )
 
@@ -394,3 +396,38 @@ def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_pat
     assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
     with pytest.raises(RunError):
         runner.send_slack(sending.id, [])
+
+
+def test_the_history_search_keeps_whole_jobs_any_run_of_which_holds_every_word():
+    def run(rid, title, result="", root="", events=(), denials=(), kind="ask"):
+        return Run(id=rid, kind=kind, title=title, phase="answer", argv=[], created=0, result=result, root=root,
+                   events=list(events), denials=list(denials))
+
+    prep = run("a" * 12, "receiving 패키지 게시 준비", kind="publish")
+    confirm = run("b" * 12, "게시", root=prep.id, kind="publish", result="커밋 abc1234 로 반영했습니다")
+    ask = run("c" * 12, "회송 메일은 언제?", events=[{"kind": "tool", "name": "Read", "detail": "/work/rts/MailJob.java"},
+                                                 {"kind": "text", "text": "승인 다음 날 09:00"}])
+    lost = run("d" * 12, "이어서 질문", root="e" * 12, result="재고 실사 결과")  # its first run is gone from the list
+    denied = run("f" * 12, "aws 확인", denials=[{"tool_name": "Bash", "tool_input": {"command": "aws s3 ls"}}])
+    runs = [confirm, prep, ask, lost, denied]
+    ids = lambda q: [r.id[0] for r in search_runs(runs, q)]  # noqa: E731
+    # A word of the confirmation's result brings its whole job, the preparation too, in the given order.
+    assert ids("ABC1234") == ["b", "a"]
+    # Steps count: a tool's detail, the assistant's text, a denied command.
+    assert ids("mailjob") == ["c"] and ids("09:00") == ["c"] and ids("s3 ls") == ["f"]
+    # Every word, any case; a continuation without its first run is a job of its own.
+    assert ids("재고 실사") == ["d"] and ids("재고 메일") == []
+    assert ids("  ") == ["b", "a", "c", "d", "f"]
+
+
+def test_the_runs_route_searches_with_q(server):
+    from .helpers import request
+    app, _ = server
+    one = app.runner.start("ask", "회송 메일 시각")
+    wait(one)
+    two = app.runner.start("ask", "입하 확정 위치")
+    wait(two)
+    status, data, _ = request(app, "GET", "/api/runs?q=" + "%ED%9A%8C%EC%86%A1")  # 회송
+    assert status == 200 and [r["id"] for r in data] == [one.id]
+    assert {r["id"] for r in request(app, "GET", "/api/runs")[1]} == {one.id, two.id}
+    assert request(app, "GET", "/api/runs?q=" + "x" * 5000)[1] == []

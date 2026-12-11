@@ -32,9 +32,10 @@ describe('페이지는 스스로 스크롤하지 않음', () => {
       expect(source).not.toMatch(/scrollIntoView|scrollingElement|followBottom|followRun/);
     }
     for (const source of [ask, common, remove, runsLib, chain, runBox, terminal]) expect(source).not.toMatch(/window\.scrollTo/);
-    // The run list's pager goes to the top of the list it draws when a page button is pressed, and only then.
-    expect(runsPage.match(/window\.scrollTo\(0, 0\)/g)?.length).toBe(3);
-    expect(runsPage.split('\n').filter(l => l.includes('window.scrollTo')).every(l => l.includes('onClick'))).toBe(true);
+    // The run list's pager (the shared Pager) goes to the top of the list it draws when a page button is pressed,
+    // and only then.
+    expect(runsPage.match(/window\.scrollTo\(0, 0\)/g)?.length).toBe(1);
+    expect(runsPage.split('\n').filter(l => l.includes('window.scrollTo')).every(l => /<Pager [^\n]*onPage=/.test(l))).toBe(true);
     // The terminal keeps to its own bottom: only its log box's scrollTop changes.
     expect(runBox).toContain('stepsRef.current.scrollTop = stepsRef.current.scrollHeight');
   });

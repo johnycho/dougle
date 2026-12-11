@@ -80,7 +80,8 @@ describe('매거진 목록 (Confluence)', () => {
     expect(button.className).toBe('icon-btn refresh-btn');
     const head = button.parentElement as HTMLElement;
     expect([head.className, head.firstElementChild?.tagName, head.lastElementChild]).toEqual(['page-head', 'H1', button]);
-    expect(document.querySelector('.panel')?.firstElementChild?.className).toContain('table-scroll');
+    // The list's card starts with its search field and then the list: no line for the arrow.
+    expect([...(document.querySelector('.panel')?.children || [])].slice(0, 2).map(el => el.className)).toEqual(['list-search', 'table-scroll']);
     expect(document.querySelector('.magazine-tools')).toBeNull();
     // Only the arrow turns, half a turn when pressed; the button's box stays still.
     const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';
@@ -203,6 +204,24 @@ describe('매거진 보기 (Confluence)', () => {
     Object.defineProperty(frame, 'contentDocument', { configurable: true, get: () => json('{"error":"magazine_not_found"}') });
     fireEvent.load(frame);
     expect(onError).toHaveBeenCalledWith('magazine_not_found');
+  });
+
+  it('keeps the frame invisible behind a loading notice until the issue has loaded and been fitted, then fades it in', () => {
+    render(<IssueFrame src="./api/magazine/6200" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const stage = frame.parentElement as HTMLElement;
+    // While it arrives a browser draws the issue in its own theme and text size in a small box: none of it shows.
+    expect([stage.className, stage.getAttribute('aria-busy')]).toEqual(['magazine-stage', 'true']);
+    expect(stage.querySelector('.magazine-loading')?.textContent).toContain('호를 불러오는 중입니다…');
+    fill(frame, '<article><h1>재고실사</h1><p>본문</p></article>');
+    act(() => { fireEvent.load(frame); });
+    expect([stage.className, stage.getAttribute('aria-busy'), stage.querySelector('.magazine-loading')]).toEqual(['magazine-stage shown', 'false', null]);
+    expect((frame.contentDocument as Document).documentElement.getAttribute('data-theme')).toBe('light');
+    const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';
+    expect(rule('.magazine-stage .magazine-frame')).toContain('opacity: 0; pointer-events: none; transition: opacity .2s ease;');
+    expect(rule('.magazine-stage.shown .magazine-frame')).toContain('opacity: 1;');
+    expect(rule('.magazine-stage:not(.shown)')).toContain('min-height: 60vh;');
+    expect(rule('.magazine-frame')).toContain('background: var(--panel);');
   });
 
   it('follows an in-page link on the GUI page, again when the same link is followed twice', async () => {

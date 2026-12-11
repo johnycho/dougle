@@ -407,6 +407,34 @@ def restore(data: dict) -> Run:
     return run
 
 
+SEARCH_EVENT_KEYS = ("text", "name", "detail", "tool", "question", "answer", "result", "target", "label", "message")
+
+
+def _haystack(run: Run) -> str:
+    """The words of a run for the history search: its request, result, who started it and its steps (assistant text,
+    tools with their detail, approvals, questions, Slack sends). Lower case."""
+    parts = [run.title, run.result, run.source or ""]
+    parts += [str(d.get("tool_name") or "") + " " + json.dumps(d.get("tool_input") or {}, ensure_ascii=False) for d in run.denials]
+    for event in run.events:
+        parts += [str(event[k]) for k in SEARCH_EVENT_KEYS if isinstance(event.get(k), (str, int, float))]
+        if isinstance(event.get("choices"), list):
+            parts += [str(c) for c in event["choices"]]
+    return " ".join(parts).lower()
+
+
+def search_runs(runs: list[Run], q: str) -> list[Run]:
+    """The runs of every job one of whose runs holds every word of `q` (any case), in the given order. A job is a run
+    with the runs that continue it (a publish confirmation, a follow-up); a continuation whose first run is gone from
+    the list is a job of its own, as the history shows it."""
+    words = [w for w in q.lower().split() if w][:8]
+    if not words:
+        return list(runs)
+    ids = {r.id for r in runs}
+    job = {r.id: (r.root if r.root and r.root in ids else r.id) for r in runs}
+    hit = {job[r.id] for r in runs if all(w in _haystack(r) for w in words)}
+    return [r for r in runs if job[r.id] in hit]
+
+
 class Runner:
     def __init__(
         self,

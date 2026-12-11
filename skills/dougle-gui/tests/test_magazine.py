@@ -4,6 +4,7 @@ import base64
 import json
 import subprocess
 import threading
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -218,6 +219,50 @@ def test_when_confluence_fails_the_last_list_is_shown_with_the_error(tmp_path, c
 
 
 # ---- an issue ---------------------------------------------------------------------------------------------------
+# ---- search ---------------------------------------------------------------------------------------------------
+def test_the_search_matches_every_word_in_the_title_or_the_words_of_the_attached_html(tmp_path, confluence):
+    mag = magazine(tmp_path, confluence)
+    downloads = lambda: confluence.urls().count(f"{SITE}/wiki/download/attachments/101/new.html")  # noqa: E731
+    # "관계도" and "rms" are in issue 101's attached HTML (a caption, a diagram's text), not in its title.
+    found = mag.search("RMS  관계도")
+    assert [i["id"] for i in found["issues"]] == ["101"]
+    assert (found["q"], found["configured"]) == ("RMS  관계도", True)
+    # 102 and 103 have no HTML attachment: matched by their titles only, and counted.
+    assert found["unsearched"] == 2
+    assert downloads() == 1
+    # A title is enough: 102's words are never needed for "capa".
+    assert [i["id"] for i in mag.search("capa 예약")["issues"]] == ["102"]
+    # Every word must be there; style rules and image addresses are not words of the issue.
+    assert mag.search("관계도 없는말")["issues"] == []
+    assert mag.search("fill:var")["issues"] == []
+    assert mag.search("base64")["issues"] == []
+    # The words are kept per page version (the HTML is not: only an opened issue keeps it).
+    assert downloads() == 1 and mag._html == {}
+    confluence.versions["101"] = 2
+    confluence.set_pages()
+    confluence.answers[f"{SITE}/wiki/download/attachments/101/new.html"] = "<p>새 판: 실사 마감</p>".encode()
+    assert [i["id"] for i in mag.search("마감", force=True)["issues"]] == ["101"]
+    assert downloads() == 2
+    # No words: the whole list.
+    assert len(mag.search("   ")["issues"]) == 3
+
+
+def test_an_opened_issue_gives_its_words_without_a_new_download(tmp_path, confluence):
+    mag = magazine(tmp_path, confluence)
+    mag.html("101")
+    assert [i["id"] for i in mag.search("재고실사 목록")["issues"]] == ["101"]
+    assert confluence.urls().count(f"{SITE}/wiki/download/attachments/101/new.html") == 1
+
+
+def test_the_list_route_searches_with_q(mag_server):
+    app, confluence, _ = mag_server
+    status, data, _ = request(app, "GET", "/api/magazine?q=" + urllib.parse.quote("관계도"))
+    assert status == 200 and [i["id"] for i in data["issues"]] == ["101"] and data["q"] == "관계도"
+    assert [i["id"] for i in request(app, "GET", "/api/magazine")[1]["issues"]] == ["102", "101", "103"]
+    # A very long query is cut, never refused.
+    assert request(app, "GET", "/api/magazine?q=" + urllib.parse.quote("가" * 5000))[0] == 200
+
+
 def test_an_issue_shows_its_attached_html_with_the_sandbox_policy(mag_server):
     app, confluence, _ = mag_server
     status, data, response = request(app, "GET", "/api/magazine/101")

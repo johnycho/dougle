@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chain } from '../components/Chain';
-import { AskingChip, ErrorBox, ListTable, NextIcon, PrevIcon, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
+import { AskingChip, ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Pager, SearchBox, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
 import { api, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
@@ -11,7 +11,7 @@ import { focusView } from '../lib/view';
 export const runsSignature = (runs: Run[]) => runs.map(r => `${r.id}:${r.status}:${r.pending_approvals || 0}:${r.pending_questions || 0}`).join(',');
 
 // The run list's kind filter and page; kept while the page redraws on new runs, reset when the GUI reloads.
-export const RUNS_PAGE_SIZE = 20;
+export const RUNS_PAGE_SIZE = LIST_PAGE_SIZE;
 export const runsView = { kind: 'all', page: 0 };
 
 // One row per job: a publish confirmation and follow-up instructions go with the run they continue, and the row
@@ -45,31 +45,43 @@ export function runsColumns(noted: boolean) {
   return <colgroup>{RUNS_COLUMNS.filter(c => noted || c !== 'note').map(c => <col key={c} className={`c-${c}`} />)}</colgroup>;
 }
 
-export function PageRuns() {
+export function PageRuns({ q = '' }: { q?: string }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [error, setError] = useState<Err | null>(null);
   const seen = useRef('');
-  const load = async () => {
+  // The search words (in the address too); the server keeps the jobs that hold them, the chips and pages work on those.
+  const query = useRef(q);
+  const all = useRef('');
+  const load = async (first = false) => {
     try {
-      const list = await api<Run[]>('/api/runs');
+      const list = await api<Run[]>(`/api/runs${query.current ? `?q=${encodeURIComponent(query.current)}` : ''}`);
       seen.current = runsSignature(list);
       setRuns(list);
       setError(null);
     } catch (e) { setError(e as Err); }
-    focusView();
+    // Only on arriving: a search typed on the page keeps the focus in its field.
+    if (first) focusView();
   };
   useEffect(() => {
-    load();
-    return onRuns(list => { if (seen.current && runsSignature(list) !== seen.current) load(); });
+    load(true);
+    // A new or changed run reloads the list; while searching, the whole list's changes are what tell it.
+    return onRuns(list => {
+      const now = runsSignature(list);
+      if (query.current) { if (all.current && now !== all.current) load(); all.current = now; }
+      else if (seen.current && now !== seen.current) load();
+    });
   }, []);
-  if (error) return <><h1>작업 기록</h1><ErrorBox err={error} /></>;
-  if (!runs) return <><h1>작업 기록</h1><Loading /></>;
+  const search = (next: string) => { query.current = next; runsView.page = 0; keepQuery(next); load(); };
+  const head = <><h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p></>;
+  if (error) return <>{head}<ErrorBox err={error} /></>;
+  if (!runs) return <>{head}<Loading /></>;
   const t = runsTable(runs, runsView);
   const redraw = () => load();
   return (
     <>
-      <h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p>
+      {head}
       <div className="panel">
+        <SearchBox value={query.current} onSearch={search} label="작업 기록 검색" placeholder="요청·결과·단계의 글자로 검색" />
         {t.roots.length ? <div className="runs-filter filter-bar" role="group" aria-label="타입">
           {t.filters.map(([k, label, n]) => (
             <button key={k} type="button" className={runsView.kind === k ? 'filter-chip on' : 'filter-chip'} data-kind={k} aria-pressed={runsView.kind === k} onClick={() => { runsView.kind = k; runsView.page = 0; redraw(); }}>{label}<small>{n}</small></button>
@@ -85,13 +97,8 @@ export function PageRuns() {
                 {t.noted ? <td>{denied ? <span title="작업 상세의 '실행하지 못한 도구' 목록을 확인해 주세요.">{`실행 못 한 도구 ${denied}`}</span> : <span className="hint">-</span>}</td> : null}<td>{state}</td></tr>
             );
           })}</tbody></ListTable>
-          {t.pages > 1 ? <div className="row pager" style={{ justifyContent: 'center', gap: 6, marginTop: 12 }}>
-            <button type="button" className="icon-btn sm" data-page={t.page - 1} title="이전" aria-label="이전" disabled={t.page === 0} onClick={() => { runsView.page = t.page - 1; redraw(); window.scrollTo(0, 0); }}><PrevIcon /></button>
-            {Array.from({ length: t.pages }, (_, n) => (
-              <button key={n} type="button" className={`mini${n === t.page ? ' primary' : ''}`} data-page={n} aria-current={n === t.page ? 'page' : undefined} onClick={() => { runsView.page = n; redraw(); window.scrollTo(0, 0); }}>{n + 1}</button>
-            ))}
-            <button type="button" className="icon-btn sm" data-page={t.page + 1} title="다음" aria-label="다음" disabled={t.page === t.pages - 1} onClick={() => { runsView.page = t.page + 1; redraw(); window.scrollTo(0, 0); }}><NextIcon /></button></div> : null}
-        </> : <p className="empty">아직 실행한 작업이 없습니다.</p>}
+          <Pager page={t.page} pages={t.pages} onPage={n => { runsView.page = n; redraw(); window.scrollTo(0, 0); }} />
+        </> : <p className="empty">{query.current ? `"${query.current}"에 맞는 작업이 없습니다.` : '아직 실행한 작업이 없습니다.'}</p>}
       </div>
     </>
   );
