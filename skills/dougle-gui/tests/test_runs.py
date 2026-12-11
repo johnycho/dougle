@@ -52,6 +52,15 @@ def test_translate_maps_stream_json_events():
     assert translate("") == []
 
 
+def test_a_long_question_keeps_its_whole_text_as_the_run_title(fake_claude, tmp_path):
+    # The list and the run page show the title whole (wrapped), so it is not cut at a short length.
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    question = "회송 흐름에서 https://wiki.example/pages/" + "a" * 300 + " 문서의 내용을 " + "가" * 600 + " 알려 줘"
+    run = wait(runner.start("ask", question))
+    assert run.title == question and len(run.title) > 900
+
+
 def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)

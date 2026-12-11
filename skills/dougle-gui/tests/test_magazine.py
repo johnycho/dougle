@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from dougle_gui.magazine import ISSUE_CSP, MAX_ISSUE_BYTES, Magazine, fetch_hosts, today, valid_date
+from dougle_gui.magazine import ISSUE_CSP, MAX_ISSUE_BYTES, Magazine, fetch_hosts, issue_file, today, valid_date
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
     SLACK_WRITE_TOOLS,
@@ -26,9 +26,9 @@ ISSUE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>입
 """
 
 
-def entry(no, date, title="제목", topics=("receiving",), verified=None):
+def entry(no, date, title="제목", topics=("receiving",), verified=None, file=None):
     item = {"no": no, "date": date, "title": title, "summary": "요약입니다.", "topics": list(topics),
-            "systems": ["WMS"], "file": f"{date}.html", "created_at": f"{date}T09:00:00+09:00"}
+            "systems": ["WMS"], "file": file or f"{date}.html", "created_at": f"{date}T09:00:00+09:00"}
     if verified is not None:
         item["verified"] = verified
     return item
@@ -88,6 +88,46 @@ def test_index_lists_valid_issues_newest_first_and_skips_malformed_entries(store
     assert issues[1]["verified"] is None
     # A date named by any entry counts as taken, so a run never makes a second issue for it.
     assert Magazine(store_root).has("2026-12-11") and not Magazine(store_root).has("2026-12-13")
+
+
+@pytest.mark.parametrize("name", ["2026-12-11.html", "2026-12-11_재고실사.html", "2026-12-11_장부-수량_v2.html",
+                                  "2026-12-11_" + "가" * 40 + ".html"])
+def test_issue_file_names_with_a_topic_are_accepted(name):
+    assert issue_file("2026-12-11", name)
+
+
+@pytest.mark.parametrize("name", ["2026-12-10_재고실사.html", "2026-12-10.html", "2026-12-11_.html", "2026-12-11_../x.html",
+                                  "2026-12-11_a/b.html", "2026-12-11_a\\b.html", "2026-12-11_a:b.html",
+                                  "2026-12-11_a b.html", "2026-12-11_a\nb.html", "2026-12-11_a?.html",
+                                  "2026-12-11_" + "가" * 41 + ".html", "2026-12-11_재고실사.htm",
+                                  "2026-12-11_재고실사.sources.json", "재고실사.html", "../2026-12-11.html", None, 3])
+def test_issue_file_names_of_another_date_or_a_path_are_refused(name):
+    assert not issue_file("2026-12-11", name)
+
+
+def test_an_issue_named_with_its_topic_is_listed_and_served_next_to_an_old_one(server, store_root):
+    app, _ = server
+    folder = write_issues(store_root, entry(1, "2026-12-11"), entry(2, "2026-12-12", file="2026-12-12_재고실사.html"),
+                          entry(3, "2026-12-13", file="2026-12-12_재고실사.html"))
+    (folder / "2026-12-12.html").write_text("<!doctype html><p>다른 파일</p>", encoding="utf-8")
+    issues = Magazine(store_root).issues()
+    assert [(i["date"], i["file"]) for i in issues] == [("2026-12-12", "2026-12-12_재고실사.html"),
+                                                        ("2026-12-11", "2026-12-11.html")]
+    status, body, _ = request(app, "GET", "/api/magazine/2026-12-12")
+    assert status == 200 and "입하 확정".encode() in body and "다른 파일".encode() not in body
+    assert request(app, "GET", "/api/magazine/2026-12-11")[0] == 200
+    # The entry naming another date's file is left out, so that date has no page.
+    assert request(app, "GET", "/api/magazine/2026-12-13")[0] == 404
+
+
+def test_a_topic_named_issue_that_is_a_link_is_refused(server, store_root, tmp_path):
+    app, _ = server
+    folder = write_issues(store_root, entry(1, "2026-12-11", file="2026-12-11_재고실사.html"))
+    target = tmp_path / "outside.html"
+    target.write_text("<!doctype html><p>밖</p>", encoding="utf-8")
+    (folder / "2026-12-11_재고실사.html").unlink()
+    (folder / "2026-12-11_재고실사.html").symlink_to(target)
+    assert request(app, "GET", "/api/magazine/2026-12-11")[:2] == (403, {"error": "magazine_unsafe_path"})
 
 
 def test_index_passes_the_verification_counts_through(store_root):
@@ -273,14 +313,21 @@ def test_issue_page_is_served_with_a_sandbox_policy(server, store_root):
     assert status == 200 and body.startswith(b"<!doctype html>") and "입하 확정".encode() in body
     assert response.getheader("Content-Type") == "text/html; charset=utf-8"
     assert response.getheader("Content-Security-Policy") == ISSUE_CSP
-    assert ISSUE_CSP == "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+    policy = dict((part.strip().split(" ", 1) + [""])[:2] for part in ISSUE_CSP.split(";"))
+    # The GUI frames the page at this address: scripts stay off, nothing is fetched, only the GUI may frame it.
+    assert policy["sandbox"].split() == ["allow-same-origin", "allow-popups", "allow-popups-to-escape-sandbox"]
+    assert "allow-scripts" not in ISSUE_CSP and "allow-top-navigation" not in ISSUE_CSP
+    assert (policy["default-src"], policy["style-src"], policy["img-src"]) == ("'none'", "'unsafe-inline'", "data:")
+    assert policy["frame-ancestors"] == "'self'"
     assert response.getheader("X-Content-Type-Options") == "nosniff"
-    # The frame cannot send a header, so the token may come in the query like other GET calls.
+    # The frame cannot send a header, so the token comes in the query like other GET calls.
     assert request(app, "GET", "/api/magazine/2026-12-11", token=None)[0] == 401
+    assert request(app, "GET", f"/api/magazine/2026-12-11?token={app.token}", token=None)[0] == 200
+    assert request(app, "GET", "/api/magazine/2026-12-11?token=wrong", token=None)[0] == 401
 
 
 @pytest.mark.parametrize("path", ["2026-13-01", "2026-1-1", "..%2Findex.json", "..%2F..%2Fknowledge%2Freceiving.md",
-                                  "2026-12-11.html", "index.json", "config.json"])
+                                  "2026-12-11.html", "2026-12-11.sources.json", "index.json", "config.json"])
 def test_issue_page_needs_a_real_date(server, store_root, path):
     app, _ = server
     write_issues(store_root, entry(1, "2026-12-11"))

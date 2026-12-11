@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { errorCode, message, type Err } from '../lib/api';
 import { FRESH, MARKS, PROVENANCE, STATE, STATUS_ICON, STATUS_LABEL, statusText, type Label } from '../lib/labels';
 import { keepTokens, markdownBody, tokenParts } from '../lib/markdown';
@@ -126,4 +126,32 @@ export function CommitLink({ repository, sha }: { repository: string; sha?: stri
   return /^github\.com\/[\w.-]+\/[\w.-]+$/.test(repository)
     ? <a href={`https://${repository}/commit/${sha}`} target="_blank" rel="noopener noreferrer"><code>{short}</code></a>
     : <code>{short}</code>;
+}
+
+// A copy button drawn as an icon, named "복사". After a click the icon turns into a check ("복사됨") or a cross
+// ("복사 실패") for a moment, then back. `copy` throws when the copy did not happen.
+export const COPY_SHOWN_MS = 1800;
+const COPY_ICON: Record<string, ReactNode> = {
+  idle: <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4a1.5 1.5 0 0 0-1.5 1.5v5A1.5 1.5 0 0 0 4 9.5h.5" /></svg>,
+  done: <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8.5l3.2 3L13 4.5" /></svg>,
+  failed: <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M4 4l8 8M12 4l-8 8" /></svg>,
+};
+export function CopyButton({ copy }: { copy: () => Promise<unknown> }) {
+  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle');
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const click = async () => {
+    let ok = true;
+    try { await copy(); } catch (_) { ok = false; }
+    setState(ok ? 'done' : 'failed');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setState('idle'), COPY_SHOWN_MS);
+  };
+  const said = state === 'done' ? '복사됨' : state === 'failed' ? '복사 실패' : '';
+  return (
+    <span className="copy-wrap">
+      <button type="button" className={`icon-btn copy-btn${state === 'idle' ? '' : ` ${state}`}`} aria-label="복사" title="복사" data-copy="" data-state={state} onClick={click}>{COPY_ICON[state]}</button>
+      <span className={`copy-state${state === 'failed' ? ' bad' : ''}`} role="status">{said}</span>
+    </span>
+  );
 }

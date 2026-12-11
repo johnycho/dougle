@@ -2,23 +2,53 @@
 
 An outside tool turns each issue into a Confluence page and the Dougle GUI shows it in a sandboxed frame. Keep to this contract exactly; anything outside it may be dropped or break the conversion.
 
+## Reader and tone
+
+An issue is a magazine a first-time reader skims without effort, not a report. Pictures, tables and cards carry the content; text only frames them.
+
+- **Each section:** one or two key sentences, then one visual: a card table, an icon summary, a short table or a figure. A `<p>` holds at most two sentences. No long paragraphs, no prose that lists one thing after another (put a list in a table or `<ul>`).
+- **One screen:** each section fits about one screen (one figure or one table, plus an `aside` at most). Split a section that grows beyond that, or cut it.
+- **Cards:** a card is a table row or list item that starts with one emoji as its icon (📄 📣 🔢 ⚖️ ⚠️ ✅ …), a short bold or first-cell name and one plain sentence. An `aside` with an icon works as a single highlighted card.
+- **Concepts:** explain an idea as a card or a short line next to a figure, never as a paragraph.
+- **Same example throughout:** every example in the issue (figure captions, tables, flows, example rows) uses the same invented values (the same item, the same quantities, the same IDs), so the reader can follow one case from section to section. Give such values in one place (usually the example rows) and link to them.
+- **Length:** the markup outside `<style>`, SVG figures and screenshots stays at about 15 KB and never above 20 KB (around 6,000 visible characters). The whole file without data: images stays around 30 KB and never above 36 KB. Check with `wc -c` after writing; when over, cut text first, then simplify figures.
+
+### Facts only, no evidence labels
+
+The page states confirmed facts plainly. It never carries the evidence labels of a dougle-ask answer (`해석입니다:`, `추정:`, `사실:`, `확인 필요`, `근거:` and the like) or source markers. An inference is either confirmed through Dougle and written as a fact, or left out; an open point is left out of the page and named in the final answer (with the source that would settle it). The verification pass removes whatever is left unconfirmed.
+
 ## Content outline
 
-Write for a reader meeting the topic for the first time. Explain the topic itself and, for each system listed in `systems` that it touches, what data goes which way and when. A typical issue:
+Use the sections that the topic and its evidence support, in this order, numbered from 1. Leave out a section without evidence rather than filling it.
 
-1. `<h1>` title — names the topic in everyday words.
-2. `<p class="lead">` — one sentence that says what it is and why it matters.
-3. 왜 알아야 하나요 — who meets this and what goes wrong without it.
-4. 용어 풀이 — a `<table>` or `<ul>` of the terms the rest uses, each in one plain sentence.
-5. 흐름과 관계 — the steps from start to end; when other systems take part, a relationship diagram (SVG) and a table of the links: from → to, what data, when (trigger, API/queue/batch, timing).
-6. 단계별 설명 — each step with its conditions and exceptions.
-7. 화면과 서버 — when the topic has screens: screen → API → tables in one flow, with internal API specs; see below.
-8. 시스템 연계 스펙 — one spec per link with another system, only for what is evidenced; see below.
-9. 개발 구현 관점 — only when evidenced; see below.
-10. 자주 헷갈리는 점 — mistakes and look-alike concepts, each with the evidence that settles it.
-11. 출처 — the sources section.
+1. `<h1>` title — names the topic in everyday words. `<p class="lead">` right after it: one sentence on what it is and why it matters.
+2. 왜 하나요 — why the work or concept exists and what goes wrong without it: one or two sentences and a concept figure or an `aside`.
+3. 한눈에 보는 흐름 — the whole flow from start to end as one figure, plus a 누가 · 하는 일 table (one row per actor).
+4. 용어 카드 — the core concepts as cards: a table of icon + term, one-sentence meaning and, when useful, the identifier in code (`<code>`). Only terms the rest of the issue uses.
+5. 상태 변화 — when the data has states: the state figure, then a 상태값 읽는 법 table (state name with its code value, one-sentence meaning).
+6. The topic's own key points — one section per rule or case that matters (a condition, an exception, a calculation), each as one or two sentences with an `aside`, a short table or a figure.
+7. 시스템 연계 — when other systems take part: the relationship figure and one line per link (see [Integration specs](#integration-specs)).
+8. 화면 → API → 테이블 — when the topic has screens: one flow figure (see [Screens and server](#screens-and-server)).
+9. 핵심 테이블과 관계 — when tables are evidenced: the ERD and the example rows (see [Development view](#development-view)).
+10. 자주 헷갈리는 점 — look-alike concepts and common mistakes as a `<ul>` of short cards (icon, bold lead, one or two sentences).
 
-Adapt the outline to the topic; keep the lead and the sources. Every material fact or relationship carries a source marker such as `[1]` that maps to the sources list. Separate facts from interpretation (say 해석입니다 or similar) and keep unresolved points visible instead of filling them in.
+### Section ids and links
+
+- Every explaining section's `<h2>` carries `id="sN"`, N being its number from 1 in order (`<h2 id="s3">3. 용어 카드</h2>`). The title is numbered the same way.
+- When the text points to another section or to a row of an example table ("8절 예시의 품목 102"), give the target an id (`<tr id="item-102">`, `<h3 id="issue-codes">`) and link to it: `<a href="#item-102">8번 섹션 예시의 품목 102</a>`, `<a href="#s4">상태 변화</a>`.
+- An id starts with a letter and uses only `[A-Za-z][A-Za-z0-9_-]*`; ids are unique in the file, and every `href="#…"` names an id that exists.
+
+## Figures
+
+Draw each of these when the evidence supports it, one figure each, and no other large figures:
+
+- **Whole flow** — the steps from start to end with the actors (always, when the topic has steps).
+- **System links** — when other systems take part: one box per system, numbered arrows matching the 시스템 연계 table.
+- **States** — when the data has states: the states and the actions that change them.
+- **Screen → API → table** — when screens and backend code were read.
+- **ERD** — when two or more table relationships are evidenced.
+
+A small concept figure for 왜 하나요 may be added. Every figure follows the SVG rules of the [HTML contract](#html-contract), with short labels and a one-sentence `<figcaption>`.
 
 ## Plain sentences
 
@@ -26,59 +56,79 @@ When no style source is configured: one idea per sentence; short sentences; the 
 
 ## Screens and server
 
-Even when the topic stays inside one system, show how its screens (web or PDA front ends) reach the backend. Add `<h2>화면과 서버</h2>` when front-end and backend code for the topic was read.
+Even when the topic stays inside one system, show how its screens (web or PDA front ends) reach the backend, as one big picture: add the 화면 → API → 테이블 section when front-end and backend code for the topic was read.
 
-- **Flow:** for each relevant user action, one line of the flow — screen (menu path and screen name, front-end repository and component or route) → action (button, scan, page load) → backend service and API (method and path) → tables read and written (with the status value written, when the code shows it) → other systems reached, if any. A `<table>` with columns 화면 · 동작 · API · 테이블(읽기/쓰기) · 다른 시스템 works well.
-- **Diagram:** a diagram figure of screen → API (service) → table, arrows labeled with the action or method and path; other systems in the same figure or a separate one, drawn the same way as the integration diagram.
-- **Internal API specs:** for each API in the flow, the same items as an integration spec below (method and path, authentication, main request and response fields, typical error responses, an invented JSON example marked as such).
-- **Evidence:** front-end API call sites and routes, backend controllers, services, DTOs, repositories or mappers actually read, each cited with file and symbol or line. A screen, call or table link you could not confirm is not drawn and not listed; name it as unconfirmed in the text when it matters.
+- **Figure:** one figure: screen (and the action: button, scan, page load) → API (service, method and path) → tables written (with the status value written, when the code shows it) → other systems reached. Up to about six actions; merge the rest.
+- **No API details:** no request or response field lists, no error responses, no JSON. A caption or one line may name where the front-end calls live.
+- **Evidence:** front-end API call sites and routes, backend controllers, services, repositories or mappers actually read. A screen, call or table link you could not confirm is not drawn and not mentioned.
 
 ## Integration specs
 
-When the topic communicates with another system — HTTP API, message queue or Kafka, batch file, DB link (shared table, view, DB link or replication) — add `<h2>시스템 연계 스펙</h2>` with one `<h3>` per link, named like `RMS → WMS: 입하 확정 전달`. Number or name the links so each matches one arrow of the relationship diagram (same direction, same label).
+When the topic communicates with another system — HTTP API, message queue or Kafka, batch file, DB link (shared table, view, DB link or replication) — the 시스템 연계 section shows the relationship figure and a table with one row per link, numbered like the figure's arrows (same direction, same number):
 
-For each link, as far as the evidence shows:
+| # | 누가 → 누구 | 언제 | 무엇으로 |
+|---|---|---|---|
+| ① | caller → callee (or publisher → subscribers) | the trigger (a button, an event, a schedule) | method and path, topic, file or table; sync or async in a few words |
 
-- **Who, when, how:** caller and callee (or publisher and subscribers), the trigger and timing (on an event, schedule, user action), sync or async, retries when the code shows them.
-- **HTTP:** method and path, the host only as the service name (`wms-api`), never an environment-specific host or IP; authentication method (for example 서비스 토큰 헤더, OAuth client credentials) without any value; a `<table>` of the main request fields and one of the main response fields (name, type, meaning, required); typical error responses (status, error code, when it happens).
-- **Messages:** topic or queue and event name, the message key, a `<table>` of the main payload fields (name, type, meaning), the publisher and the subscribers, ordering or duplicate handling when the code shows it.
-- **Batch file / DB link:** file or table name, direction, schedule, the main columns or fields, how the receiver marks what it took.
-- **Examples:** a request and response (or a payload) as JSON in `<pre><code>…</code></pre>`, with invented values that follow the confirmed fields and types, preceded by a note such as `<aside class="note">아래 예시는 설명을 위해 만든 가상 값입니다.</aside>`. Never put tokens, keys, passwords, internal hosts or personal data (names, phone numbers, addresses, emails) in an example.
+- The host only as the service name (`wms-api`), never an environment-specific host or IP; no authentication values.
+- No field-by-field request, response or payload tables, no error-response lists, no long JSON. When one detail is essential to understand the link (a key that ties two systems, one surprising behaviour), put it in an `aside` as one or two sentences; at most one or two short examples in the whole issue, marked as invented.
+- Write a row only from code (controllers, HTTP clients, Kafka listeners and producers, schedulers, mappers) or connected documents actually read. A link known only from a summary is confirmed in the original or left out of the page (and named in the final answer).
 
-Write a spec only from code (controllers, HTTP clients, DTOs and their serialization names, Kafka listeners and producers, schedulers, mappers) or connected documents (API documents, event catalogs) actually read, and cite each in the sources with the file and symbol or the document section. A field, error or header you could not confirm is left out, not guessed; when a whole link is only known from a summary, describe it in the flow as unconfirmed and give no spec for it.
+## Development view
+
+Show the data side as a big picture in the 핵심 테이블과 관계 section, only when code (entities, DDL, migrations, mappers) or connected DB metadata actually read shows the tables behind the topic.
+
+- **Core tables:** the two or three tables the topic turns on, no more; name what each holds in a sentence.
+- **ERD:** with two or more relationships, one figure: one box per table with its keys and a few columns (say 컬럼은 일부만 표시했습니다), a line per relationship labeled with the joining column and cardinality (1:N, N:1).
+- **State flow:** belongs in the 상태 변화 section and figure, not here.
+- **Example rows:** one short table (three or so rows) of invented values whose keys really join and that follow the same example as the rest of the issue; mark it right above (`<aside class="note">다음 표의 값은 설명을 위해 만든 가상 데이터입니다.</aside>`) and give rows that the text points to an id.
+- **Not here:** no full column lists, no per-table column tables, no DDL. Never copy production rows or personal data (names, phone numbers, addresses, emails, account numbers and the like).
+
+Without that evidence, leave the section out. Never guess table or column names from a topic summary.
 
 ## Verification
 
 The draft is checked in a separate pass after it is complete, never sentence by sentence while writing.
 
-- **Items:** each factual sentence (a sentence with two facts is two items), each table row, each spec field (request, response, payload, header, error), each diagram connection (arrow or ERD line) and each screen → API → table link.
-- **Match:** the item must be supported by a source location read through the Dougle path (the store's topic memory pointing to an original, a registered source, a connected DB): file path and symbol or line, document URL and section, or DB table with the read time. The source marker beside the item must point to that location. A topic memory note alone is indirect evidence; mark it as such or confirm it in the original.
-- **Examples:** invented values are not facts; check only that their field names, types and keys follow the confirmed definitions.
+- **Items:** each factual sentence (a sentence with two facts is two items), each table row, each card, each figure connection (arrow, state change, ERD line) and each screen → API → table link.
+- **Match:** the item must be supported by a source location read through the Dougle path (the store's topic memory pointing to an original, a registered source, a connected DB): file path and symbol or line, document URL and section, or DB table with the read time. A topic memory note alone is indirect evidence; confirm it in the original or remove the item.
+- **Examples:** invented values are not facts; check only that their field names, types and keys follow the confirmed definitions and that every example uses the same values.
+- **Labels:** an item carrying an evidence label (`해석입니다`, `추정`, `사실:` and the like) is either confirmed and rewritten as a plain fact, or removed.
 - **Outcome:** correct an item from its evidence, or remove it (from the text, the table, the SVG and its caption). `checked` counts every item examined; `removed` counts the removed ones. Both go into the final JSON line and the index entry as `"verified":{"checked":N,"removed":M}`.
+- **Record:** write what was kept into the sources file below. The page itself shows no sources.
 
-## Development view
+## Sources file
 
-Add a section `<h2>개발 구현 관점</h2>` only when code (entities, DDL, migrations, mappers) or connected DB metadata actually read shows the tables behind the topic. Cite each definition in the sources (file path and symbol or line, or the DB label and table with the read time).
+The page carries no sources section and no source markers (`[1]`); the evidence goes into `magazine/<name>.sources.json` (`<name>` is the issue's file name without `.html`, see [File name](#file-name)), written after the verification pass and before the index entry:
 
-- **Table shapes:** for each main table a `<table>` of its important columns: name, type, meaning; mark the primary key, foreign keys and unique keys.
-- **State flow:** how the data is created and changed — which step writes which table with which status value, in order (for example 생성 `READY` → 확정 `CONFIRMED` → 취소 `CANCELLED`). An `<ol>` or a table of step, table, status, trigger.
-- **Relationships:** which key links which tables and how (1:N, N:1, optional). With two or more relationships, draw an ERD as a diagram figure (below): one box per table listing its keys and a few columns, a line per relationship labeled with the joining column and cardinality.
-- **Example data:** a few rows per table as `<table>`s whose key values really join across the tables, so a reader can follow one record through. Every value is invented for illustration; say so right above the tables (예: `<aside class="note">아래 값은 설명을 위해 만든 가상 데이터입니다.</aside>`). Never copy production rows or personal data (names, phone numbers, addresses, emails, account numbers and the like).
+```json
+{"version":1,"date":"YYYY-MM-DD","items":[{"fact":"차이 수량이 0인 품목은 결과 화면에서 대상아님으로 표시됩니다.","section":"s5","sources":["rms-server src/main/resources/mapper/CountingMapper.xml#selectResult (main@1a2b3c4)","rms-front-web src/view/counting/viewmodel/ResultViewModel.ts#confirm"]}]}
+```
 
-Without that evidence, leave the whole section out. Never guess table or column names from a topic summary.
+- One item per kept fact, card, table row or figure connection, or per group of them sharing the same evidence: `fact` is a one-sentence summary, `section` the id of the section it appears in, `sources` the list of original locations actually read (document title and URL with section, code path with symbol or line and the commit or branch when known, or DB label, schema/table and read time). Follow dougle-ask's source rules; never cite only a Dougle memory file.
+- No credentials, tokens or personal data, and no copied rows. Removed items are not listed.
+
+## File name
+
+The issue is written as `magazine/<date>_<주제>.html`, its evidence as `magazine/<date>_<주제>.sources.json`, and the index entry's `file` holds that HTML name.
+
+- `<주제>` is the title's core noun phrase: the part before `:` when the title has one, otherwise the whole title.
+- Remove every character a file name cannot hold (`/ \ : * ? " < > |` and control characters), replace each run of spaces with `-`, trim `-` and `.` at both ends, and keep at most 40 characters (cut at a word boundary when possible). Korean stays as it is.
+- Example: title `재고실사: 장부 수량과 실제 수량을 맞추는 하루 작업` → `2026-12-11_재고실사.html`, `2026-12-11_재고실사.sources.json`.
+- When nothing is left (a title of only such characters), use `<date>.html` and `<date>.sources.json`.
 
 ## HTML contract
 
 - One file starting with `<!doctype html>`, with `<html lang="ko">`, `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, a `<title>` and one inline `<style>` in `<head>`.
-- No `<script>`, no event attributes (`onclick` and the like), no `javascript:` links, no `<iframe>`, `<object>`, `<embed>`, `<form>`, no `<link>` or `@import`, no external fonts, images or other references. Links (`<a href>`) point to `https://` sources only.
-- The body holds one `<article>`. Inside it use only: `<h1>` (once), `<p class="lead">` (once, right after the h1), `<h2>`, `<h3>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<table>` with `<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>`, `<blockquote>`, `<pre><code>`, `<code>`, `<strong>`, `<em>`, `<a href>`, `<aside class="note">`, `<aside class="tip">`, `<aside class="warn">`, `<section class="sources">` and diagram figures. Escape `<`, `>` and `&` in text.
+- No `<script>`, no event attributes (`onclick` and the like), no `javascript:` links, no `<iframe>`, `<object>`, `<embed>`, `<form>`, no `<link>` or `@import`, no external fonts, images or other references. A link (`<a href>`) is either an `https://` address or `#id` of an element in the same file.
+- The body holds one `<article>`. Inside it use only: `<h1>` (once), `<p class="lead">` (once, right after the h1), `<h2 id="sN">`, `<h3>`, `<p>`, `<ul>`, `<ol>`, `<li>`, `<table>` with `<thead>`/`<tbody>`/`<tr>`/`<th>`/`<td>`, `<blockquote>`, `<pre><code>`, `<code>`, `<strong>`, `<em>`, `<a href>`, `<aside class="note">`, `<aside class="tip">`, `<aside class="warn">` and diagram figures. `id` may appear on `<h2>`, `<h3>`, `<tr>`, `<li>` and `<figure>` (see [Section ids and links](#section-ids-and-links)). Escape `<`, `>` and `&` in text.
+- No `<section class="sources">`, no 출처 heading, no source markers and no evidence labels (`해석입니다`, `추정`, `사실:`); the evidence is in the [sources file](#sources-file).
 - Diagrams: `<figure class="diagram"><svg viewBox="0 0 W H" width="W" height="H" xmlns="http://www.w3.org/2000/svg">…</svg><figcaption>…</figcaption></figure>`. Inside the SVG use shapes (`rect`, `line`, `path`, `polygon`, `circle`, `g`, `defs`/`marker` for arrowheads) and text only as `<text>`/`<tspan>`; no `foreignObject`, `<image>`, `<use href>` to outside, CSS classes or CSS variables. Set every color as an attribute in the SVG itself, starting with a background `<rect width="100%" height="100%" fill="#ffffff"/>`, so it reads the same in a light or dark page and after conversion to PNG. Give text an explicit `font-size` and `font-family="sans-serif"`, keep every label inside the viewBox and leave room for Korean text width (about 1em per character).
-- Sources: `<section class="sources"><h2>출처</h2><ol><li>…</li></ol></section>` as the last part of the article. Each item names the original: document title and URL with section, code path with symbol or line (and the commit or branch when known), or DB label, schema/table and read time. Follow dougle-ask's source rules; never cite only a Dougle memory file.
 - Images: the skill itself draws no raster images. The format admits `<img>` only with a `data:image/png;base64,…` or `data:image/jpeg;base64,…` source, inside `<figure class="screenshot">`; outside images stay forbidden.
 
 ### Walkthrough added later
 
-After an issue is made, a tool outside this repository may insert a hands-on section into the same file, inside the `<article>` right before `<section class="sources">`:
+After an issue is made, a tool outside this repository may add screenshots and a hands-on section to the same file: `<figure class="screenshot">` after a section's content, and at the end of the `<article>`:
 
 ```html
 <section class="walkthrough"><h2>…</h2><aside class="note">…</aside>
@@ -87,7 +137,7 @@ After an issue is made, a tool outside this repository may insert a hands-on sec
 </section>
 ```
 
-Do not write this section yourself and do not assume it exists. When reading an earlier issue (for topic overlap), skip it; it can make the file several megabytes.
+Do not write these yourself and do not assume they exist; the walkthrough's headings carry no `sN` id. When reading an earlier issue (for topic overlap), skip them; they can make the file several megabytes.
 
 ### Style template
 
@@ -108,18 +158,21 @@ table{border-collapse:collapse;width:100%;margin:1em 0;font-size:.95em;display:b
 blockquote{margin:1em 0;padding:.2em 1em;border-left:4px solid var(--line);color:var(--muted)}
 aside{margin:1.2em 0;padding:12px 16px;border-radius:8px;border:1px solid var(--line)}aside.note{background:var(--note)}aside.tip{background:var(--tip)}aside.warn{background:var(--warn)}
 figure{margin:1.5em 0}figure svg,figure img{max-width:100%;height:auto;display:block;border-radius:8px;border:1px solid var(--line)}figcaption{color:var(--muted);font-size:.9em;margin-top:.5em}
-.sources ol{font-size:.92em;color:var(--muted)}
+a[href^="#"]{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
 </style>
 ```
 
 ### Checklist before registering
 
-- The file starts with `<!doctype html>` and has exactly one `<article>`, one `<h1>`, one `p.lead` and one `section.sources`.
+- The file is named as in [File name](#file-name), starts with `<!doctype html>` and has exactly one `<article>`, one `<h1>` and one `p.lead`; no `section.sources`, no 출처 heading, no `[1]`-style markers.
+- No evidence label anywhere in the page (`해석입니다`, `추정`, `사실:`, `확인 필요` and the like); every unconfirmed point is gone from the page and named in the final answer.
 - No `<script`, ` on…=` attribute, `javascript:`, `<iframe`, `<link`, `@import`, `url(`, `foreignObject` or `<img` (the skill writes none).
-- Every SVG has `viewBox`, `width`, `height`, the SVG namespace, a background rect and colors set in attributes.
-- Every source marker in the text has its item in the sources list, and every item supports a claim in the text.
-- The verification pass ran after the draft was complete, and its counts are ready for the index entry.
-- Every screen-to-API-to-table link, integration spec and table definition comes from a cited code or document read; each example (JSON or rows) is marked 가상 값 and holds no token, key, internal host or personal data; each spec's direction matches its arrow in the diagram.
+- Every explaining `<h2>` has `id="s1"`, `id="s2"`, … in order; every id matches `[A-Za-z][A-Za-z0-9_-]*` and is unique; every `href="#…"` names an existing id; every other link is `https://`.
+- Every section is one or two sentences plus a visual and fits about one screen; no paragraph over two sentences.
+- The figures present are the ones the evidence supports (whole flow, system links, states, screen → API → table, ERD); every SVG has `viewBox`, `width`, `height`, the SVG namespace, a background rect and colors set in attributes.
+- No field-by-field API tables, error-response lists, full column lists or long JSON; examples are marked 가상 값, use the same values throughout and hold no token, key, internal host or personal data; each link row's direction and number match its arrow.
+- Size: `wc -c` gives at most 36 KB for the file (no screenshots are in it yet); the markup outside `<style>` and SVG stays under 20 KB.
+- The verification pass ran after the draft was complete, its counts are ready for the index entry, and `<name>.sources.json` lists the evidence of what was kept.
 - No credentials, tokens, internal secrets, real operational rows or personal data.
 
 ## Issue index
@@ -127,10 +180,10 @@ figure{margin:1.5em 0}figure svg,figure img{max-width:100%;height:auto;display:b
 `magazine/index.json`:
 
 ```json
-{"version":1,"issues":[{"no":1,"date":"YYYY-MM-DD","title":"...","summary":"한두 문장","topics":["<topic key>"],"systems":["RMS","WMS"],"file":"YYYY-MM-DD.html","created_at":"2026-12-11T09:00:00+09:00","verified":{"checked":42,"removed":3}}]}
+{"version":1,"issues":[{"no":1,"date":"YYYY-MM-DD","title":"...","summary":"한두 문장","topics":["<topic key>"],"systems":["RMS","WMS"],"file":"YYYY-MM-DD_재고실사.html","created_at":"2026-12-11T09:00:00+09:00","verified":{"checked":42,"removed":3}}]}
 ```
 
-- `no` starts at 1 and increases by 1 (highest existing + 1). `date` is unique. `file` is always `<date>.html`.
+- `no` starts at 1 and increases by 1 (highest existing + 1). `date` is unique. `file` is the issue's file name, `<date>_<주제>.html` (see [File name](#file-name)); entries written before that rule hold `<date>.html`, and both stay valid. Its evidence is in `<name>.sources.json` next to it.
 - `topics` holds the knowledge topic keys the issue covers (the note's file stem, or `<collection>~<stem>` for a legacy collection). `systems` lists the other systems the issue explains links with (empty when none).
 - `summary` is one or two plain sentences; `created_at` is ISO 8601 with the local offset.
 - `verified` holds the counts of the verification pass: `checked` items matched against evidence and `removed` items taken out. Entries written before this field may lack it.

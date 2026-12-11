@@ -1,4 +1,4 @@
-import { ApiError, local, token } from './api';
+import { local, token } from './api';
 
 // The server's magazine shapes (GET /api/magazine).
 export interface Issue {
@@ -35,16 +35,21 @@ export function makeState(state: MagazineState | null, busy: boolean): { disable
   return { disabled: busy, reason: null };
 }
 
-// An issue page as text: it is HTML, not JSON, and goes into the sandboxed frame as it is.
-export async function issueHtml(date: string): Promise<string> {
-  const headers: Record<string, string> = {};
-  if (token()) headers['X-Dougle-Token'] = token();
-  const response = await fetch(local(`/api/magazine/${encodeURIComponent(date)}`), { headers });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new ApiError(data.error || String(response.status));
-  }
-  return response.text();
+// Where the frame loads an issue from. A page at its own address resolves its "#s3" links against itself, so
+// in-page links move within the issue; inline HTML (srcdoc) would resolve them against the GUI's address.
+// A frame sends no header, so an access token goes in the query (the server reads it for GET requests).
+export function issueSrc(date: string): string {
+  const path = local(`/api/magazine/${encodeURIComponent(date)}`);
+  return token() ? `${path}?token=${encodeURIComponent(token())}` : path;
+}
+
+// The server answers JSON instead of the page (an issue removed meanwhile, a bad token): its error code.
+export function frameError(doc: Document): string | null {
+  if (!doc.contentType || doc.contentType === 'text/html') return null;
+  try {
+    const data = JSON.parse(doc.body ? doc.body.textContent || '' : '');
+    return typeof data.error === 'string' ? data.error : 'magazine_not_found';
+  } catch (_) { return 'magazine_not_found'; }
 }
 
 // The skill's last line: {"date":…,"no":…,"title":…,"file":…,"verified":{"checked":…,"removed":…}} on success,
@@ -60,6 +65,12 @@ export function issueLine(text: string | null | undefined): { date: string; no?:
       title: typeof data.title === 'string' ? data.title : undefined, error: typeof data.error === 'string' ? data.error : undefined,
       verified: verifiedText(data.verified) ? data.verified : undefined };
   } catch (_) { return null; }
+}
+
+// How a link or a heading names an issue: "2026-12-11 · 1호 · 재고실사: 장부 수량과 …" (the title whole; the page
+// wraps it). Parts that are not known yet (a run's line without a number or title) are left out.
+export function issueLabel(issue: { date: string; no?: number | null; title?: string | null }): string {
+  return [issue.date, issue.no ? `${issue.no}호` : '', (issue.title || '').trim()].filter(Boolean).join(' · ');
 }
 
 // "검증 42항목 · 뺀 항목 3" for valid counts, '' otherwise.
@@ -90,4 +101,35 @@ export function fitFrame(frame: HTMLIFrameElement): number {
   const height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0));
   if (height) frame.style.height = `${height}px`;
   return height;
+}
+
+// The fragment the frame moved to ("#s3"), '' when none or unreadable.
+export function frameHash(frame: HTMLIFrameElement): string {
+  try { return frame.contentWindow ? frame.contentWindow.location.hash : ''; } catch (_) { return ''; }
+}
+
+// The frame has no scroll of its own (it is as tall as its content), so a link inside it that moves to "#s3" or
+// "#item-102" scrolls the GUI page instead: the target's top lands under the phone's top bar. Returns whether the
+// target exists.
+export function scrollToTarget(frame: HTMLIFrameElement, hash: string): boolean {
+  const doc = frame.contentDocument;
+  let id = '';
+  try { id = decodeURIComponent(hash.replace(/^#/, '')); } catch (_) { return false; }
+  const target = id && doc ? doc.getElementById(id) : null;
+  if (!target) return false;
+  const bar = document.querySelector('.topbar');
+  const offset = (bar ? bar.getBoundingClientRect().height : 0) + 12;
+  const top = window.scrollY + frame.getBoundingClientRect().top + target.getBoundingClientRect().top - offset;
+  const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: Math.max(0, Math.round(top)), behavior: still ? 'auto' : 'smooth' });
+  return true;
+}
+
+// After following a link, the frame's address drops the fragment again (no navigation, no event), so the same
+// link followed twice scrolls twice.
+export function clearFrameHash(frame: HTMLIFrameElement) {
+  try {
+    const win = frame.contentWindow;
+    if (win && win.location.hash) win.history.replaceState(win.history.state, '', win.location.href.split('#')[0]);
+  } catch (_) { /* a frame of another origin is left alone */ }
 }

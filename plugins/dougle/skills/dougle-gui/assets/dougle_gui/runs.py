@@ -793,7 +793,7 @@ class Runner:
             run = Run(
                 id=run_id,
                 kind=kind,
-                title=title[:200],
+                title=title[:MAX_INPUT],
                 phase=phase,
                 argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret,
                                allow=allow, base=base),

@@ -80,7 +80,8 @@ describe('목록 표의 모바일 카드', () => {
     expect(css).toContain('@media (max-width: 640px)');
     expect(css).not.toContain('max-width: 600px');
     const rule = (selector: string) => (phone.split('\n').find(line => line.trim().startsWith(`.table-scroll > table.list:has(> thead) > tbody > ${selector} {`)) || '');
-    expect(rule('tr > td[data-card="main"]')).toMatch(/order: -4;.*font-size: 15px; font-weight: 600;.*-webkit-line-clamp: 3/);
+    expect(rule('tr > td[data-card="main"]')).toMatch(/order: -4;.*font-size: 15px; font-weight: 600;.*overflow-wrap: anywhere/);
+    expect(rule('tr > td[data-card="main"]')).not.toMatch(/line-clamp|overflow: hidden|ellipsis/);
     expect(rule('tr > td[data-card="time"]')).toContain('order: -3');
     expect(rule('tr > td[data-card="type"]')).toContain('order: -2');
     expect(rule('tr > td[data-card="state"]')).toContain('order: -1');

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
-import { fitFrame, isDate, issueHtml, makeState, prepareIssue, verifiedText, type Issue, type MagazineState } from '../lib/magazine';
+import {
+  clearFrameHash, fitFrame, frameError, frameHash, isDate, issueLabel, issueSrc, makeState, prepareIssue, scrollToTarget, verifiedText,
+  type Issue, type MagazineState,
+} from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
 import { focusView } from '../lib/view';
 
@@ -57,7 +60,7 @@ export function PageMagazine() {
           <span>{`오늘(${state.today}) 호`}</span>
           <button type="button" className="primary" id="magazine-make" disabled={disabled} onClick={make}>오늘 호 만들기</button>
         </div>
-        {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={`#/magazine/${todayIssue.date}`}>{`제${todayIssue.no}호 보기`}</a></p> : null}
+        {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={`#/magazine/${todayIssue.date}`}>{issueLabel(todayIssue)}</a></p> : null}
         {reason === 'making' && state.active ? <p className="hint">오늘 호를 만드는 중입니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'busy' && state.active ? <p className="hint">다른 작업이 실행 중입니다. 끝난 뒤 만들 수 있습니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'index' ? <div className="notice bad">{message(state.index_error || '')}</div> : null}
@@ -68,7 +71,7 @@ export function PageMagazine() {
           <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th><th>요약</th></tr></thead>
             <tbody>{state.issues.map(i => (
               <tr key={i.date}><td className="nowrap">{`제${i.no}호`}</td><td className="nowrap">{i.date}</td>
-                <td className="msg"><a href={`#/magazine/${i.date}`}>{tok(i.title || i.date)}</a></td><td>{i.summary}</td></tr>
+                <td className="msg"><a href={`#/magazine/${i.date}`}>{tok(issueLabel(i))}</a></td><td>{i.summary}</td></tr>
             ))}</tbody></ListTable>
         ) : <p className="empty">아직 만든 호가 없습니다.</p>}
       </div>
@@ -76,23 +79,43 @@ export function PageMagazine() {
   );
 }
 
-// An issue page in a sandboxed frame: no script runs in it (no allow-scripts) and the server's policy blocks every
-// request; same-origin only so the GUI can size the frame, match its theme and open links in a new tab.
-export function IssueFrame({ html, title }: { html: string; title: string }) {
+// An issue page in a sandboxed frame at its own address: no script runs in it (no allow-scripts, and the server's
+// policy blocks every request); same-origin only so the GUI can size the frame, match its theme, open web links in
+// a new tab and follow its in-page links ("#s3") on the GUI page, since the frame itself never scrolls.
+export function IssueFrame({ src, title, onError }: { src: string; title: string; onError?: (code: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
+  const failed = useRef(onError);
+  failed.current = onError;
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
     let observer: ResizeObserver | null = null;
+    let seen = '';
     const fit = () => { fitFrame(frame); };
     const theme = () => { if (frame.contentDocument) prepareIssue(frame.contentDocument, currentTheme()); };
+    // A link inside the frame changes its fragment. Events of a frame without scripts may not reach the GUI, so the
+    // fragment is also read on a short timer (a string comparison).
+    const follow = () => {
+      const hash = frameHash(frame);
+      if (hash === seen) return;
+      seen = hash;
+      if (hash && scrollToTarget(frame, hash)) {
+        clearFrameHash(frame);
+        seen = '';
+      }
+    };
+    const timer = window.setInterval(follow, 250);
     const onLoad = () => {
       const doc = frame.contentDocument;
       if (!doc) return;
+      const code = frameError(doc);
+      if (code) { failed.current?.(code); return; }
       prepareIssue(doc, currentTheme());
       fit();
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
       doc.querySelectorAll('img').forEach(img => img.addEventListener('load', fit));
+      try { frame.contentWindow?.addEventListener('hashchange', follow); } catch (_) { /* the timer still follows */ }
+      observer?.disconnect();
       if (typeof ResizeObserver !== 'undefined') {
         observer = new ResizeObserver(fit);
         observer.observe(doc.documentElement);
@@ -108,36 +131,41 @@ export function IssueFrame({ html, title }: { html: string; title: string }) {
     return () => {
       frame.removeEventListener('load', onLoad);
       window.removeEventListener('resize', fit);
+      window.clearInterval(timer);
       themeWatch.disconnect();
       observer?.disconnect();
     };
-  }, [html]);
-  return <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" srcDoc={html} />;
+  }, [src]);
+  return <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />;
 }
 
 export function PageIssue({ date }: { date: string }) {
   const [issue, setIssue] = useState<Issue | null>(null);
-  const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<Err | null>(null);
   useEffect(() => {
     if (!isDate(date)) { setError('invalid_date'); return; }
     let live = true;
-    Promise.all([api<MagazineState>('/api/magazine'), issueHtml(date)]).then(([state, text]) => {
+    setIssue(null);
+    setError(null);
+    // The list says whether the issue exists, so a missing one is an error here instead of a page in the frame.
+    api<MagazineState>('/api/magazine').then(state => {
       if (!live) return;
-      setIssue(state.issues.find(i => i.date === date) || null);
-      setHtml(text);
+      if (state.index_error) { setError(state.index_error); return; }
+      const found = state.issues.find(i => i.date === date);
+      if (!found) { setError('magazine_not_found'); return; }
+      setIssue(found);
       focusView();
     }, e => { if (live) setError(e as Err); });
     return () => { live = false; };
   }, [date]);
   const back = <p className="sub"><a href="#/magazine">← 매거진</a></p>;
   if (error) return <>{back}<ErrorBox err={error} /></>;
-  if (html === null) return <>{back}<Loading /></>;
+  if (!issue) return <>{back}<Loading /></>;
   return (
     <>
       {back}
-      <p className="hint magazine-meta">{issue ? [`제${issue.no}호`, issue.date, verifiedText(issue.verified)].filter(Boolean).join(' · ') : date}</p>
-      <IssueFrame html={html} title={issue?.title || `매거진 ${date}`} />
+      <p className="hint magazine-meta">{[issueLabel(issue), verifiedText(issue.verified)].filter(Boolean).join(' · ')}</p>
+      <IssueFrame src={issueSrc(date)} title={issue.title || `매거진 ${date}`} onError={setError} />
     </>
   );
 }

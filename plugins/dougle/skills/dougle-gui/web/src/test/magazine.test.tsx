@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fitFrame, isDate, issueLine, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
+import { fitFrame, frameError, isDate, issueLabel, issueLine, issueSrc, makeState, prepareIssue, verifiedText, type MagazineState } from '../lib/magazine';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
 import { stubFetch } from './fetchStub';
@@ -14,19 +14,28 @@ const ISSUES = [
 ];
 const state = (extra: Partial<MagazineState> = {}): MagazineState =>
   ({ issues: ISSUES, today: '2026-12-11', today_exists: false, active: null, index_error: null, ...extra });
-const HTML = '<!doctype html><html><head><meta charset="utf-8"><style>p{color:red}</style></head><body><article><h1>입하 확정</h1><p class="lead">요약</p><a href="https://wiki.example/x">문서</a></article></body></html>';
+// jsdom does not load a frame's address: the test writes the issue into the frame's document itself.
+function fill(frame: HTMLIFrameElement, body: string): Document {
+  const doc = frame.contentDocument as Document;
+  if (!doc.documentElement) doc.appendChild(doc.createElement('html'));
+  if (!doc.body) doc.documentElement.appendChild(doc.createElement('body'));
+  doc.body.innerHTML = body;
+  return doc;
+}
 
 describe('매거진 목록', () => {
   it('lists the issues newest first as cards and links each to its page', async () => {
     stubFetch({ '/api/magazine': state() });
     render(<PageMagazine />);
-    await screen.findByText('입하 확정과 재고');
+    await screen.findByText('입하를 확정하면 WMS 재고가 생깁니다.');
     expect([...document.querySelectorAll('.magazine-table thead th')].map(th => th.textContent)).toEqual(['호', '날짜', '제목', '요약']);
     const rows = [...document.querySelectorAll('.magazine-table tbody tr')];
     expect(rows.map(r => r.querySelector('a')?.getAttribute('href'))).toEqual(['#/magazine/2026-12-10', '#/magazine/2026-12-09']);
     const cells = [...rows[0].children] as HTMLElement[];
     expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([[null, '호'], ['time', ''], ['main', '제목'], [null, '요약']]);
     expect(cells[0].textContent).toBe('제2호');
+    // The link names the issue by date, number and its whole title.
+    expect(rows.map(r => r.querySelector('a')?.textContent)).toEqual(['2026-12-10 · 2호 · 입하 확정과 재고', '2026-12-09 · 1호 · 회송 메일']);
     expect(rows[0].textContent).toContain('입하를 확정하면 WMS 재고가 생깁니다.');
   });
 
@@ -51,7 +60,7 @@ describe('매거진 목록', () => {
 
   it("turns the button off while today's issue exists, a run is going or the index is broken", async () => {
     const cases: [Partial<MagazineState>, string][] = [
-      [{ today_exists: true, issues: [{ ...ISSUES[0], no: 3, date: '2026-12-11' }, ...ISSUES] }, '제3호 보기'],
+      [{ today_exists: true, issues: [{ ...ISSUES[0], no: 3, date: '2026-12-11' }, ...ISSUES] }, '2026-12-11 · 3호 · 입하 확정과 재고'],
       [{ active: { id: 'aaaaaaaaaaaa', kind: 'magazine' } }, '오늘 호를 만드는 중입니다.'],
       [{ active: { id: 'bbbbbbbbbbbb', kind: 'ask' } }, '다른 작업이 실행 중입니다.'],
       [{ index_error: 'magazine_index_invalid' }, '매거진 목록 파일'],
@@ -80,31 +89,73 @@ describe('매거진 보기', () => {
     expect(isDate('2026-12-11') && !isDate('2026-02-30') && !isDate('../x') && !isDate('2026-1-1')).toBe(true);
   });
 
-  it('shows the issue in a sandboxed frame that runs no script', async () => {
-    const fetch = vi.fn(async (url: string) => {
-      if (url.endsWith('/api/magazine')) return { ok: true, status: 200, json: async () => state() };
-      return { ok: true, status: 200, text: async () => HTML, json: async () => ({}) };
-    });
-    vi.stubGlobal('fetch', fetch);
+  it('shows the issue in a sandboxed frame loaded from its own address, so its in-page links stay inside it', async () => {
+    const calls = stubFetch({ '/api/magazine': state() });
     render(<PageIssue date="2026-12-10" />);
     const frame = await waitFor(() => { const f = document.querySelector('iframe.magazine-frame'); if (!f) throw new Error('no frame'); return f as HTMLIFrameElement; });
     expect(frame.getAttribute('sandbox')?.split(' ').sort()).toEqual(['allow-popups', 'allow-popups-to-escape-sandbox', 'allow-same-origin']);
     expect(frame.getAttribute('sandbox')).not.toContain('allow-scripts');
-    expect(frame.getAttribute('srcdoc')).toBe(HTML);
+    expect(frame.getAttribute('src')).toBe('./api/magazine/2026-12-10');
+    expect(frame.hasAttribute('srcdoc')).toBe(false);
     expect(frame.getAttribute('title')).toBe('입하 확정과 재고');
-    expect(document.querySelector('.magazine-meta')?.textContent).toBe('제2호 · 2026-12-10 · 검증 42항목 · 뺀 항목 3');
-    expect(fetch.mock.calls.map(c => c[0])).toContain('./api/magazine/2026-12-10');
+    expect(document.querySelector('.magazine-meta')?.textContent).toBe('2026-12-10 · 2호 · 입하 확정과 재고 · 검증 42항목 · 뺀 항목 3');
+    // The page itself is fetched once, by the frame; the GUI only reads the list.
+    expect(calls.map(c => c.url)).toEqual(['/api/magazine']);
+  });
+
+  it('puts the access token in the frame address, since a frame sends no header', () => {
+    sessionStorage.setItem('dougle-gui-token', 'tok_123');
+    try { expect(issueSrc('2026-12-10')).toBe('./api/magazine/2026-12-10?token=tok_123'); }
+    finally { sessionStorage.removeItem('dougle-gui-token'); }
+    expect(issueSrc('2026-12-10')).toBe('./api/magazine/2026-12-10');
   });
 
   it('refuses a date that is not real and shows a missing issue as an error', async () => {
     render(<PageIssue date="2026-13-01" />);
     expect(await screen.findByText(/실제 있는 날짜/)).toBeTruthy();
     cleanup();
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/api/magazine')
-      ? { ok: true, status: 200, json: async () => state() }
-      : { ok: false, status: 404, json: async () => ({ error: 'magazine_not_found' }) })));
+    stubFetch({ '/api/magazine': state() });
     render(<PageIssue date="2026-12-01" />);
     expect(await screen.findByText(/호를 찾지 못했습니다/)).toBeTruthy();
+    expect(document.querySelector('iframe')).toBeNull();
+    cleanup();
+    stubFetch({ '/api/magazine': state({ issues: [], index_error: 'magazine_index_invalid' }) });
+    render(<PageIssue date="2026-12-10" />);
+    expect(await screen.findByText(/매거진 목록 파일/)).toBeTruthy();
+  });
+
+  it('shows an error answer that reaches the frame instead of the page', async () => {
+    const json = (text: string) => ({ contentType: 'application/json', body: { textContent: text } }) as unknown as Document;
+    expect(frameError(json('{"error":"invalid_token"}'))).toBe('invalid_token');
+    expect(frameError(json('oops'))).toBe('magazine_not_found');
+    expect(frameError(document.implementation.createHTMLDocument('x'))).toBeNull();
+    const onError = vi.fn();
+    render(<IssueFrame src="./api/magazine/2026-12-10" title="t" onError={onError} />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    Object.defineProperty(frame, 'contentDocument', { configurable: true, get: () => json('{"error":"magazine_not_found"}') });
+    fireEvent.load(frame);
+    expect(onError).toHaveBeenCalledWith('magazine_not_found');
+  });
+
+  it('follows an in-page link on the GUI page, again when the same link is followed twice', async () => {
+    const scrollTo = vi.fn();
+    vi.stubGlobal('scrollTo', scrollTo);
+    render(<IssueFrame src="./api/magazine/2026-12-10" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const doc = fill(frame, '<article><h2 id="s3">3. 용어</h2><table><tbody><tr id="item-102"><td>102</td></tr></tbody></table></article>');
+    fireEvent.load(frame);
+    frame.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    (doc.getElementById('item-102') as HTMLElement).getBoundingClientRect = () => ({ top: 900 }) as DOMRect;
+    const win = frame.contentWindow as Window;
+    win.location.hash = '#item-102';
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(1));
+    expect(scrollTo.mock.calls[0][0]).toMatchObject({ top: 988 });
+    expect(win.location.hash).toBe('');
+    win.location.hash = '#item-102';
+    await waitFor(() => expect(scrollTo).toHaveBeenCalledTimes(2));
+    win.location.hash = '#missing';
+    await new Promise(r => setTimeout(r, 400));
+    expect(scrollTo).toHaveBeenCalledTimes(2);
   });
 
   it('matches the theme and opens only web links, in a new tab', () => {
@@ -119,10 +170,9 @@ describe('매거진 보기', () => {
   });
 
   it('sizes the frame to its content and again after a screenshot decodes', () => {
-    render(<IssueFrame html={HTML} title="t" />);
+    render(<IssueFrame src="./api/magazine/2026-12-10" title="t" />);
     const frame = document.querySelector('iframe') as HTMLIFrameElement;
-    const doc = frame.contentDocument as Document;
-    doc.body.innerHTML = '<article><p>본문</p><figure class="screenshot"><img src="data:image/png;base64,iVBORw0KGgo=" alt="화면"></figure></article>';
+    const doc = fill(frame, '<article><p>본문</p><figure class="screenshot"><img src="data:image/png;base64,iVBORw0KGgo=" alt="화면"></figure></article>');
     let height = 480;
     Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => height });
     fireEvent.load(frame);
@@ -132,6 +182,15 @@ describe('매거진 보기', () => {
     fireEvent.load(doc.querySelector('img') as HTMLImageElement);
     expect(frame.style.height).toBe('2300px');
     expect(fitFrame(document.createElement('iframe'))).toBe(0);
+  });
+
+  it('names an issue by date, number and whole title wherever it links to one', () => {
+    const title = '재고실사: 장부 수량과 실제 수량을 맞추는 하루 작업, 지시서 업로드부터 WMS 재고 반영까지 한 번에 따라가기';
+    expect(issueLabel({ date: '2026-12-11', no: 1, title })).toBe(`2026-12-11 · 1호 · ${title}`);
+    // A run's last line gives the same words for its "보기" link.
+    const line = issueLine(`끝났습니다.\n{"date":"2026-12-11","no":1,"title":"${title}","file":"2026-12-11_재고실사.html"}`);
+    expect(issueLabel(line!)).toBe(`2026-12-11 · 1호 · ${title}`);
+    expect(issueLabel({ date: '2026-12-11' })).toBe('2026-12-11');
   });
 
   it("reads the skill's last line", () => {
