@@ -4,7 +4,7 @@ import { AskingChip, ErrorBox, ListTable, SourceChip, UnpublishedChip, WaitingCh
 import { api, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
-import { followBottom, onRuns } from '../lib/runs';
+import { onRuns } from '../lib/runs';
 import { rootOf, type Run } from '../lib/types';
 import { focusView } from '../lib/view';
 
@@ -99,17 +99,15 @@ export function PageRuns() {
 
 export function PageRun({ runId }: { runId: string }) {
   const [root, setRoot] = useState<string | null>(null);
-  const out = useRef<HTMLDivElement>(null);
   useEffect(() => {
     focusView();
-    if (out.current) followBottom(out.current);
     let live = true;
     api<Run>(`/api/runs/${runId}`).then(run => rootOf(run), () => runId /* rendered as not found */).then(r => { if (live) setRoot(r); });
     return () => { live = false; };
   }, []);
   return (
     <>
-      <p className="sub"><a href="#/runs">← 작업 기록</a></p><div id="out" ref={out}>{root ? <Chain rootId={root} /> : null}</div>
+      <p className="sub"><a href="#/runs">← 작업 기록</a></p><div id="out">{root ? <Chain rootId={root} /> : null}</div>
     </>
   );
 }

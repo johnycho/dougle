@@ -132,6 +132,9 @@ class Magazine:
                 "file": item["file"],
                 "created_at": str(item.get("created_at") or "")[:40],
                 "verified": _verified(item.get("verified")),
+                # Published unless marked otherwise: a draft waits for an outside step; an unknown value is not
+                # shown as finished either.
+                "state": "published" if item.get("state") in (None, "published") else "draft",
             })
         return sorted(result, key=lambda i: (i["date"], i["no"]), reverse=True)
 
@@ -142,10 +145,15 @@ class Magazine:
     def overview(self) -> dict:
         day = today()
         try:
-            issues, error = self.issues(), None
+            every, error = self.issues(), None
         except MagazineError as exc:
-            issues, error = [], exc.code
-        return {"issues": issues, "today": day, "today_exists": any(i["date"] == day for i in issues),
+            every, error = [], exc.code
+        # The list shows published issues; drafts (finished later by an outside step) only as previews. A draft
+        # still takes its date, so today's issue exists once either is there.
+        issues = [i for i in every if i["state"] == "published"]
+        drafts = [{"date": i["date"], "no": i["no"], "title": i["title"], "file": i["file"]} for i in every
+                  if i["state"] == "draft"]
+        return {"issues": issues, "drafts": drafts, "today": day, "today_exists": any(i["date"] == day for i in every),
                 "index_error": error, "folder": str(self.root)}
 
     def html(self, date: str) -> bytes:

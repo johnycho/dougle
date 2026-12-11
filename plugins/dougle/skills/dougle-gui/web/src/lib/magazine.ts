@@ -12,9 +12,14 @@ export interface Issue {
   created_at: string;
   // Counts of the skill's verification pass; null for an entry written before the field existed.
   verified?: { checked: number; removed: number } | null;
+  // "draft" while an outside step (a walkthrough, polishing, posting) still has to finish it.
+  state?: 'published' | 'draft';
 }
+// An issue registered as a draft: shown apart from the list, as a preview.
+export interface Draft { date: string; no: number; title: string; file: string }
 export interface MagazineState {
   issues: Issue[];
+  drafts?: Draft[];
   today: string;
   today_exists: boolean;
   active: { id: string; kind: string } | null;
@@ -54,7 +59,7 @@ export function frameError(doc: Document): string | null {
 
 // The skill's last line: {"date":…,"no":…,"title":…,"file":…,"verified":{"checked":…,"removed":…}} on success,
 // {"date":…,"error":…} on failure.
-export function issueLine(text: string | null | undefined): { date: string; no?: number; title?: string; file?: string; error?: string; verified?: Issue['verified'] } | null {
+export function issueLine(text: string | null | undefined): { date: string; no?: number; title?: string; file?: string; error?: string; verified?: Issue['verified']; draft?: boolean } | null {
   const lines = String(text || '').trim().split('\n').map(l => l.trim()).filter(Boolean);
   const last = lines[lines.length - 1] || '';
   if (!last.startsWith('{')) return null;
@@ -63,7 +68,7 @@ export function issueLine(text: string | null | undefined): { date: string; no?:
     if (!data || typeof data.date !== 'string' || !isDate(data.date)) return null;
     return { date: data.date, no: typeof data.no === 'number' ? data.no : undefined,
       title: typeof data.title === 'string' ? data.title : undefined, file: typeof data.file === 'string' ? data.file : undefined, error: typeof data.error === 'string' ? data.error : undefined,
-      verified: verifiedText(data.verified) ? data.verified : undefined };
+      verified: verifiedText(data.verified) ? data.verified : undefined, draft: data.state === 'draft' ? true : undefined };
   } catch (_) { return null; }
 }
 

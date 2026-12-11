@@ -1,6 +1,10 @@
 # 작업 인계
 
-## 0.8.60: GUI 진행 과정 터미널 (미배포)
+## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기 (미배포)
+
+2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다([index 규약](skills/dougle-magazine/references/issue.md#issue-index)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
+
+## 0.8.60: GUI 진행 과정 터미널
 
 2026-12-11 진행 과정의 접기(`details`/`summary`)를 없애 터미널을 항상 펼쳐 보이게 했습니다. 모든 실행 화면이 `RunBox` → `Terminal` 하나로 그리므로 질문하기·연결·가져오기·공유·정리·매거진 실행·작업 기록 상세에 함께 적용됩니다. 크기는 80ch × 24줄(`--term-lh` × 24 + 여백, `max-width: 100%`), 머리줄 아이콘 버튼으로 줄바꿈(기본)과 한 줄 + 좌우 스크롤을 바꾸며 `localStorage`(`dougle-gui-terminal-wrap`)에 기억하고 저장이 막혀도 전환은 됩니다. 모서리 손잡이(포인터·방향키)로 크기를 바꾸고(`clampSize`: 최소 40열 × 6줄, 최대 부모 폭·창 높이 85%, 휴대폰은 높이만) `dougle-gui-terminal-size`에 기억하며 같은 화면의 터미널끼리 창 이벤트로 공유하고 "기본 크기"로 되돌립니다. 매거진 상세 주소를 `#/magazine/<날짜>_<주제>`로 바꾸고(주제는 파일 이름 규칙, 예전 날짜 주소·다른 주제도 앞 10자로 열고 `replaceState`로 정정, API 경로는 그대로) 0.8.59의 "날짜 · 호수 · 제목" 링크 글자는 되돌렸습니다. 실제 브라우저에서의 크기·드래그·스크롤 확인은 하지 않았습니다(jsdom 테스트만).
 

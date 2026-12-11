@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useState } from 'react';
 import { RunBox } from '../components/RunBox';
 import { ErrorBox } from '../components/ui';
 import type { Err } from '../lib/api';
-import { followBottom, startRun } from '../lib/runs';
+import { startRun } from '../lib/runs';
 import { sendOnEnter, useFocusView } from '../lib/view';
 
 // Ask keeps one conversation per tab: follow-ups resume the same Claude session.
@@ -13,12 +13,7 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Err[]>([]);
   const [q, setQ] = useState(params.get('q') || '');
-  const box = useRef<HTMLDivElement>(null);
-  const toBottom = useRef<() => void>(() => {});
   useFocusView();
-  useEffect(() => { if (box.current) toBottom.current = followBottom(box.current); }, []);
-  const lastLive = items.length && items[items.length - 1].live;
-  useEffect(() => { if (lastLive) toBottom.current(); }, [items.length]);
 
   const submit = async () => {
     const text = q.trim();
@@ -37,7 +32,7 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
   return (
     <>
       <h1>질문하기</h1><p className="sub">연결한 지식과 원본을 근거로 답합니다. 이어서 질문하면 같은 대화로 이어집니다.</p>
-      <div className="thread" id="thread" ref={box}>{items.map(item => (
+      <div className="thread" id="thread">{items.map(item => (
         <Fragment key={item.run}>
           <div className="msg q">{item.q}</div>
           <div className="msg"><RunBox runId={item.run} showPrompt={false} onFinish={run => {

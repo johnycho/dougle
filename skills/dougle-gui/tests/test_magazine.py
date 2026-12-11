@@ -26,11 +26,13 @@ ISSUE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>입
 """
 
 
-def entry(no, date, title="제목", topics=("receiving",), verified=None, file=None):
+def entry(no, date, title="제목", topics=("receiving",), verified=None, file=None, state=None):
     item = {"no": no, "date": date, "title": title, "summary": "요약입니다.", "topics": list(topics),
             "systems": ["WMS"], "file": file or f"{date}.html", "created_at": f"{date}T09:00:00+09:00"}
     if verified is not None:
         item["verified"] = verified
+    if state is not None:
+        item["state"] = state
     return item
 
 
@@ -286,10 +288,33 @@ def test_magazine_refusal_applies_before_automatic_approval(server, store_root):
 # ---- the API ---------------------------------------------------------------------
 
 
+def test_drafts_are_listed_apart_and_still_take_their_date(server, store_root):
+    app, _ = server
+    write_issues(store_root, entry(1, "2026-12-01", "첫 호"), entry(2, "2026-12-02", "게시된 호", state="published"),
+                 entry(3, today(), "작성 중인 호", file=f"{today()}_작성중.html", state="draft"),
+                 entry(4, "2026-12-03", "알 수 없는 상태", state="review"))
+    data = request(app, "GET", "/api/magazine")[1]
+    # Only published issues (no state, or "published") are in the list; drafts come apart, as previews.
+    assert [i["title"] for i in data["issues"]] == ["게시된 호", "첫 호"]
+    assert {i["state"] for i in data["issues"]} == {"published"}
+    assert data["drafts"] == [
+        {"date": today(), "no": 3, "title": "작성 중인 호", "file": f"{today()}_작성중.html"},
+        {"date": "2026-12-03", "no": 4, "title": "알 수 없는 상태", "file": "2026-12-03.html"},
+    ]
+    # A draft takes its date: today's issue exists, and its page still opens.
+    assert data["today_exists"] is True
+    status, body, _ = request(app, "GET", f"/api/magazine/{today()}")
+    assert status == 200 and "입하 확정".encode() in body
+    assert Magazine(store_root).has(today())
+    status, data, _ = request(app, "POST", "/api/runs", body={"kind": "magazine", "input": today()})
+    assert (status, data) == (409, {"error": "magazine_exists"})
+
+
 def test_magazine_list_shows_issues_and_todays_state(server, store_root):
     app, _ = server
     status, data, _ = request(app, "GET", "/api/magazine")
-    assert status == 200 and data["issues"] == [] and data["today"] == today() and data["today_exists"] is False
+    assert status == 200 and data["issues"] == [] and data["drafts"] == [] and data["today"] == today()
+    assert data["today_exists"] is False
     assert data["active"] is None and data["index_error"] is None
     write_issues(store_root, entry(1, "2026-12-01", "첫 호"), entry(2, today(), "오늘 호", verified={"checked": 7, "removed": 1}))
     data = request(app, "GET", "/api/magazine")[1]

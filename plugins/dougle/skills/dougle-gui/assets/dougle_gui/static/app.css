@@ -1,7 +1,9 @@
 /* ---- colour tokens ---------------------------------------------------------
    `data-theme="light"` or `"dark"` pins the theme; without the attribute (nothing chosen yet) the operating
    system decides. Every colour below comes from these tokens. */
+/* --gap: the space between a page's blocks (panels, the terminal, a run's answer). */
 :root {
+  --gap: 16px;
   --bg: #f5f6fa;
   --panel: #ffffff;
   --panel-2: #f9fafc;
@@ -214,7 +216,7 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow-sm); }
 .stat b { display: block; font-size: 26px; font-weight: 750; letter-spacing: -.02em; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .stat span { color: var(--muted); font-size: 13px; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; box-shadow: var(--shadow-sm); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: var(--gap); box-shadow: var(--shadow-sm); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; }
 .card { display: block; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 15px 17px; color: var(--text); box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s, transform .15s; }
 .card:hover { border-color: var(--accent); text-decoration: none; box-shadow: var(--shadow); transform: translateY(-1px); }
@@ -326,6 +328,9 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 .magazine-meta { margin: -10px 0 12px; overflow-wrap: anywhere; }
 .magazine-link { overflow-wrap: anywhere; }
 .magazine-make .hint { margin: 10px 0 0; }
+.magazine-drafts summary { font-size: 14px; color: var(--text); font-weight: 600; }
+.magazine-drafts ul { margin: 6px 0 0; padding-left: 18px; }
+.magazine-drafts li { overflow-wrap: anywhere; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details summary:hover { color: var(--accent); }
 .legend summary { font-size: 14px; color: var(--text); font-weight: 600; }
@@ -347,9 +352,10 @@ details summary:hover { color: var(--accent); }
 .chain > .run + .run, .chain > .panel { margin-top: 12px; }
 /* 진행 과정 as a terminal window, dark in both themes. Contrast on #0d1117: text 16.0:1, time and prompt 5.1:1,
    tool 9.7:1, error 7.5:1, skipped 6.2:1 (its tag 9.7:1), allowed and done 12.3:1; the bar 5.6:1 (all above 4.5:1). */
-/* Always open, 80 columns by 24 lines like a new macOS Terminal window: the font is set on the window, so 80ch is 80
-   characters of it; a narrower page shrinks it (no sideways page scroll). */
-.term { --term-lh: 1.55; position: relative; width: var(--term-w, calc(80ch + 26px)); max-width: 100%; min-width: min(calc(40ch + 26px), 100%); margin: 6px 0; border: 1px solid #30363d; border-radius: var(--radius-sm); overflow: hidden; background: #0d1117; font: 12px/var(--term-lh) ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* Always open, 120 columns by 30 lines at a 1.4 line height, like the macOS Terminal window it is measured on
+   (860 × 499px, about 1.72:1). The font is set on the window, so 120ch is 120 characters of it. A narrower page
+   shrinks it at the same shape: the log keeps 12:7 (120 × 0.6em : 30 × 1.4em) until a height is chosen by hand. */
+.term { --term-lh: 1.4; position: relative; width: var(--term-w, calc(120ch + 26px)); max-width: 100%; min-width: min(calc(40ch + 26px), 100%); margin: var(--gap) 0; border: 1px solid #30363d; border-radius: var(--radius-sm); overflow: hidden; background: #0d1117; font: 12px/var(--term-lh) ui-monospace, SFMono-Regular, Menlo, monospace; }
 .term-bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; background: #161b22; border-bottom: 1px solid #30363d; color: #8b949e; font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .term-dots { display: inline-flex; gap: 6px; }
 .term-bar i { width: 9px; height: 9px; border-radius: 50%; background: #ff5f57; }
@@ -361,8 +367,9 @@ details summary:hover { color: var(--accent); }
 .term-btn:hover { color: #e6edf3; background: #21262d; }
 .term-wrap { margin-left: auto; }
 .term-wrap[aria-pressed="true"] { color: #e6edf3; border-color: #30363d; background: #21262d; }
-.steps { color: #e6edf3; background: #0d1117; height: var(--term-h, calc(24 * var(--term-lh) * 1em + 16px)); min-height: calc(6 * var(--term-lh) * 1em + 16px); max-height: 85vh; overflow-y: auto; overflow-x: hidden; margin: 0; padding: 8px 12px; font: inherit; scrollbar-color: #30363d #0d1117; }
+.steps { color: #e6edf3; background: #0d1117; height: auto; aspect-ratio: 12 / 7; min-height: calc(6 * var(--term-lh) * 1em + 16px); max-height: 85vh; overflow-y: auto; overflow-x: hidden; margin: 0; padding: 8px 12px; font: inherit; scrollbar-color: #30363d #0d1117; }
 .term[data-wrap="off"] .steps { overflow-x: auto; }
+.term[data-sized="h"] .steps { height: var(--term-h); aspect-ratio: auto; }
 /* The corner to drag (or move with the arrow keys): width and height; on a phone only the height. */
 .term-grip { position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; border: none; border-radius: 0; background: none; color: #8b949e; box-shadow: none; cursor: nwse-resize; touch-action: none; }
 .term-grip:hover, .term-grip:focus-visible { color: #e6edf3; }
@@ -385,8 +392,15 @@ details summary:hover { color: var(--accent); }
 .panel.follow textarea { min-height: 64px; }
 .panel.follow .quick { margin-bottom: 8px; }
 .panel.confirm ul { margin: 6px 0 10px; }
-.run .answer { max-height: min(60vh, 560px); overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
+/* The answer is shown whole, as part of the page: no box of its own to scroll, so a finished run reads from its
+   first line. Only the terminal follows new lines. */
+.run .answer { max-height: none; overflow: visible; }
 .run .answer:empty { display: none; }
+/* Waiting approval or question cards below the visible part of the page: a button fixed at the bottom, centred on the
+   content column (the side menu left out; PendingCards sets `left`), above a phone's home indicator, that brings the
+   first one into view. */
+.pending-cards { position: fixed; z-index: 45; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 9px 18px; border-radius: 999px; border: 1px solid var(--warn); background: var(--warn-soft); color: var(--warn); font-weight: 650; box-shadow: var(--shadow-pop); }
+.pending-cards:hover { background: var(--warn); color: var(--panel); }
 /* Each turn starts with a dot, terminal style; its content lines up after the dot. */
 .run .answer .turn { position: relative; padding-left: 18px; }
 .run .answer .turn::before { content: ''; position: absolute; left: 2px; top: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -589,8 +603,6 @@ table.pkg-info details ul { margin-top: 4px; }
   /* Code blocks and the question bubble wrap their long lines instead of scrolling sideways. */
   pre, .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .thread .q { overflow-wrap: anywhere; }
-  /* The answer grows with the page instead of scrolling in a box of its own, so it reads from its first line. */
-  .run .answer { max-height: none; overflow-y: visible; padding-right: 0; }
   /* The terminal keeps the page's width; its corner changes the height only. */
   .term { width: 100%; }
   .term-grip { cursor: ns-resize; }

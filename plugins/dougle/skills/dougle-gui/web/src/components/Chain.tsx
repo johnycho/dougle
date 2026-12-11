@@ -37,7 +37,6 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
   const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
   const [errors, setErrors] = useState<Err[]>([]);
   const [going, setGoing] = useState(false);
-  const reviewRef = useRef<HTMLDivElement>(null);
   const change = (next: Record<Group, Set<string>>) => { setPicked(next); setReview(null); setErrors([]); setGoing(false); };
   const toggle = (group: Group, id: string, on: boolean) => {
     const set = new Set(picked[group]);
@@ -47,7 +46,6 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
   const order = (group: Group) => plan[group].filter(i => picked[group].has(i.id)).map(i => i.id);
   const up = picked.add.size;
   const down = picked.remove.size;
-  useEffect(() => { if (review) reviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [review?.seq]);
 
   const target = [plan.repository, plan.branch, plan.package].filter(Boolean).join(' · ');
   const section = ([group, title, hint]: [Group, string, string]) => plan[group].length ? (
@@ -75,7 +73,7 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
       <div className="row" style={{ justifyContent: 'flex-end' }}><span className="hint" data-picked="" style={{ marginRight: 'auto' }}>{`올림 ${up}개 · 삭제 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down)}
         onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
-      <div data-review-box="" ref={reviewRef}>{review ? <>
+      <div data-review-box="">{review ? <>
         <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
         {list('add', '올림', review.add)}{list('remove', '삭제', review.remove)}
         <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}

@@ -4,7 +4,7 @@ import { Chip, CommitLink, ErrorBox, ListTable, MarkChip, StateChip, tok, Loadin
 import { api, type Err } from '../lib/api';
 import { sourceTitle } from '../lib/format';
 import { MARKS } from '../lib/labels';
-import { followRun, refreshActive } from '../lib/runs';
+import { refreshActive } from '../lib/runs';
 import { rootOf, type Binding, type Run } from '../lib/types';
 import { useLoad } from './Knowledge';
 
@@ -181,7 +181,7 @@ export function PageRemove() {
   // A package already deleted here has nothing left to remove; one whose deletion stopped midway stays to resume.
   const bindings = (overview.bindings || []).filter(b => b.holds_knowledge || b.pending);
   const jobNode = (
-    <div id="out" ref={out}>{job ? <Chain key={`${job.root}:${job.seq}`} rootId={job.root} onDone={job.onDone} onReady={() => followRun(out.current)} /> : null}</div>
+    <div id="out" ref={out}>{job ? <Chain key={`${job.root}:${job.seq}`} rootId={job.root} onDone={job.onDone} /> : null}</div>
   );
   return (
     <>

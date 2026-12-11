@@ -2,10 +2,9 @@ import { useRef, useState } from 'react';
 import { Chain } from '../components/Chain';
 import { ErrorBox } from '../components/ui';
 import { api, type Err } from '../lib/api';
-import { followRun } from '../lib/runs';
 import { rootOf, type Binding, type Run } from '../lib/types';
 
-// The output box under a page's form: the job a submit started (followed to the bottom while it grows), or the error
+// The output box under a page's form: the job a submit started, or the error
 // that kept it from starting. Every start draws the job anew.
 export function useRunOut(onDone?: (run: Run) => void) {
   const [out, setOut] = useState<{ root: string; seq: number } | { err: Err; seq: number } | null>(null);
@@ -13,7 +12,7 @@ export function useRunOut(onDone?: (run: Run) => void) {
   const seq = useRef(0);
   const node = (
     <div id="out" ref={ref}>{out === null ? null : 'err' in out ? <ErrorBox err={out.err} />
-      : <Chain key={`${out.root}:${out.seq}`} rootId={out.root} onDone={onDone} onReady={() => followRun(ref.current)} />}</div>
+      : <Chain key={`${out.root}:${out.seq}`} rootId={out.root} onDone={onDone} />}</div>
   );
   const show = (root: string) => setOut({ root, seq: ++seq.current });
   const fail = (err: Err) => setOut({ err, seq: ++seq.current });

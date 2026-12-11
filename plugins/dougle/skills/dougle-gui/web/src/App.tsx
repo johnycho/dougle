@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { PendingCards } from './components/PendingCards';
 import { StatusFoot } from './components/StatusFoot';
 import { ActiveRunLink } from './components/ActiveRunLink';
 import { refreshActive } from './lib/runs';
@@ -84,6 +85,13 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  // Every screen opens at its top: a page change, an address opened directly, a reload. The browser does not put
+  // back an old position, and nothing on a page scrolls the window by itself (a link to a place on the page, such
+  // as a claim or a magazine section, still goes there).
+  useLayoutEffect(() => {
+    try { history.scrollRestoration = 'manual'; } catch (_) { /* not every browser lets a page choose */ }
+    window.scrollTo(0, 0);
+  }, [visit]);
   // Opening a sub-item (from a link or the address bar) unfolds its group for this visit without changing the choice.
   useEffect(() => { if (NAV_SUBS.includes(section)) setNavOpen(true); }, [hash, visit]);
   useEffect(() => { if (window.dougleTheme) window.dougleTheme.onSystemChange(() => setTheme(currentTheme())); }, []);
@@ -151,6 +159,7 @@ export function App() {
         </nav>
         <div className="scrim" id="scrim" hidden={!menu} onClick={close}></div>
         <main id="view" tabIndex={-1}><Page key={visit} hash={hash} /></main>
+        <PendingCards />
       </div>
     </>
   );
