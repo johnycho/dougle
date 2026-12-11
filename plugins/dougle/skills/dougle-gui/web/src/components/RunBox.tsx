@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
-import { issueLabel, issueLine, verifiedText } from '../lib/magazine';
+import { issueLine, issuePath, verifiedText } from '../lib/magazine';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { SlackBar } from './SlackSend';
@@ -35,7 +35,7 @@ function IssueLink({ text }: { text: string }) {
   const line = issueLine(text);
   if (!line || line.error) return null;
   const checked = verifiedText(line.verified);
-  return <p className="magazine-link"><a href={`#/magazine/${line.date}`}>{issueLabel(line)}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
+  return <p className="magazine-link"><a href={issuePath(line)}>{`${line.no ? `제${line.no}호` : line.date} 보기`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
 }
 export interface RunReport { status: string; pending: number; asking: number; phase?: string }
 
@@ -110,7 +110,6 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
   const boxRef = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<HTMLDivElement>(null);
   const answerRef = useRef<HTMLDivElement>(null);
-  const logRef = useRef<HTMLDetailsElement>(null);
   const props = useRef({ onFinish, onReport });
   props.current = { onFinish, onReport };
 
@@ -210,7 +209,6 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         step({ kind: status === 'done' ? 'done' : 'err', tag: '종료', text: STATUS_LABEL[status] || status });
         report();
         if (document.hidden) document.title = `${STATUS_ICON[status] || `(${STATUS_LABEL[status] || status})`} Dougle`;
-        if (logRef.current) logRef.current.open = false;
         const shown = m.turns.length || (m.live && m.live.text.trim()) || m.meta || m.answerErrors.length;
         if (status !== 'done' && !shown) m.endNotice = `작업이 ${STATUS_LABEL[status] || status} 상태로 끝났습니다. 진행 과정을 확인해 주세요.`;
       }
@@ -286,7 +284,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         try { await api(`/api/runs/${runId}/cancel`, { body: {} }); } catch (e) { m.answerErrors.push(e as Err); redraw(); }
       }}>취소</button></div></div>
       <div className={m.reported ? progressClass : 'progress'}>{m.reported ? progress : null}</div>
-      <details className="log" open ref={logRef}><summary>진행 과정</summary><Terminal steps={m.steps} logRef={stepsRef} /></details>
+      <Terminal steps={m.steps} logRef={stepsRef} />
       <div className="connectors">{m.connectors.map((e, i) => <ConnectorNotice key={i} event={e} />)}</div>
       <div className="approvals">{m.approvals.map(e => <ApprovalCard key={e.id} runId={runId} event={e} />)}</div>
       <div className="questions">{m.questions.map(e => <QuestionCard key={e.id} runId={runId} event={e} />)}</div>

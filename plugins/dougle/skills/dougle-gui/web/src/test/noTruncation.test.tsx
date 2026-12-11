@@ -69,7 +69,7 @@ describe('잘림 없음', () => {
       'input[type=text]',
     ]);
     // The step log wraps instead of running past its box.
-    expect(rules(/^\.steps div \{/)).toEqual(['.steps div { padding: 1px 0; white-space: pre-wrap; overflow-wrap: anywhere; }']);
+    expect(rules(/^\.steps div \{/)).toEqual(['.steps div { padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }']);
     expect(rules(/^\.card p \{/)[0]).not.toMatch(/overflow: hidden|-webkit-box/);
   });
 });

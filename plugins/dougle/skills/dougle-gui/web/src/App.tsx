@@ -58,7 +58,7 @@ function Page({ hash }: { hash: string }) {
     case 'fetch': return <PageFetch />;
     case 'publish': return <PagePublish />;
     case 'remove': return <PageRemove />;
-    case 'magazine': return parts[1] ? <PageIssue date={parts[1]} /> : <PageMagazine />;
+    case 'magazine': return parts[1] ? <PageIssue route={parts[1]} /> : <PageMagazine />;
     case 'bot': return <PageBot />;
     case 'runs': return <PageRuns />;
     case 'run': return <PageRun runId={parts[1]} />;

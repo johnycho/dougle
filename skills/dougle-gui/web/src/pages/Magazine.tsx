@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBox, ListTable, Loading, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
-  clearFrameHash, fitFrame, frameError, frameHash, isDate, issueLabel, issueSrc, makeState, prepareIssue, scrollToTarget, verifiedText,
+  clearFrameHash, fitFrame, frameError, frameHash, isDate, issuePath, issueSrc, routeDate, sameAddress, makeState, prepareIssue, scrollToTarget, verifiedText,
   type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
@@ -60,7 +60,7 @@ export function PageMagazine() {
           <span>{`오늘(${state.today}) 호`}</span>
           <button type="button" className="primary" id="magazine-make" disabled={disabled} onClick={make}>오늘 호 만들기</button>
         </div>
-        {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={`#/magazine/${todayIssue.date}`}>{issueLabel(todayIssue)}</a></p> : null}
+        {reason === 'today' && todayIssue ? <p className="hint">오늘 호가 이미 있습니다. <a href={issuePath(todayIssue)}>{`제${todayIssue.no}호 보기`}</a></p> : null}
         {reason === 'making' && state.active ? <p className="hint">오늘 호를 만드는 중입니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'busy' && state.active ? <p className="hint">다른 작업이 실행 중입니다. 끝난 뒤 만들 수 있습니다. <a href={`#/run/${state.active.id}`}>진행 보기</a></p> : null}
         {reason === 'index' ? <div className="notice bad">{message(state.index_error || '')}</div> : null}
@@ -71,7 +71,7 @@ export function PageMagazine() {
           <ListTable className="magazine-table"><thead><tr><th>호</th><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th><th>요약</th></tr></thead>
             <tbody>{state.issues.map(i => (
               <tr key={i.date}><td className="nowrap">{`제${i.no}호`}</td><td className="nowrap">{i.date}</td>
-                <td className="msg"><a href={`#/magazine/${i.date}`}>{tok(issueLabel(i))}</a></td><td>{i.summary}</td></tr>
+                <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.date)}</a></td><td>{i.summary}</td></tr>
             ))}</tbody></ListTable>
         ) : <p className="empty">아직 만든 호가 없습니다.</p>}
       </div>
@@ -139,7 +139,10 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
   return <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />;
 }
 
-export function PageIssue({ date }: { date: string }) {
+// `route` is the address part after #/magazine/: `2026-12-11_재고실사`, or an older `2026-12-11`. The issue is found by
+// the date (its first ten characters); the address is then set to the issue's current one without a new history entry.
+export function PageIssue({ route }: { route: string }) {
+  const date = routeDate(route);
   const [issue, setIssue] = useState<Issue | null>(null);
   const [error, setError] = useState<Err | null>(null);
   useEffect(() => {
@@ -154,17 +157,19 @@ export function PageIssue({ date }: { date: string }) {
       const found = state.issues.find(i => i.date === date);
       if (!found) { setError('magazine_not_found'); return; }
       setIssue(found);
+      const path = issuePath(found);
+      if (!sameAddress(location.hash, path)) history.replaceState(history.state, '', path);
       focusView();
     }, e => { if (live) setError(e as Err); });
     return () => { live = false; };
-  }, [date]);
+  }, [route]);
   const back = <p className="sub"><a href="#/magazine">← 매거진</a></p>;
   if (error) return <>{back}<ErrorBox err={error} /></>;
   if (!issue) return <>{back}<Loading /></>;
   return (
     <>
       {back}
-      <p className="hint magazine-meta">{[issueLabel(issue), verifiedText(issue.verified)].filter(Boolean).join(' · ')}</p>
+      <p className="hint magazine-meta">{[`제${issue.no}호`, issue.date, verifiedText(issue.verified)].filter(Boolean).join(' · ')}</p>
       <IssueFrame src={issueSrc(date)} title={issue.title || `매거진 ${date}`} onError={setError} />
     </>
   );
