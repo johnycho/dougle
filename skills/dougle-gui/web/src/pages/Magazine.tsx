@@ -6,6 +6,7 @@ import {
   type Draft, type Issue, type MagazineState,
 } from '../lib/magazine';
 import { onActive, startRun } from '../lib/runs';
+import { fitTables } from '../lib/tables';
 import { focusView } from '../lib/view';
 
 const currentTheme = () => (window.dougleTheme ? window.dougleTheme.get() : 'light');
@@ -98,7 +99,12 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
     if (!frame) return;
     let observer: ResizeObserver | null = null;
     let seen = '';
-    const fit = () => { fitFrame(frame); };
+    // The frame follows its content's height; a table that became wider or narrower than the frame (a turned
+    // phone, a resized window) gets or loses the line saying it scrolls sideways first.
+    const fit = () => {
+      if (frame.contentDocument) fitTables(frame.contentDocument);
+      fitFrame(frame);
+    };
     const theme = () => { if (frame.contentDocument) prepareIssue(frame.contentDocument, currentTheme()); };
     // A link inside the frame changes its fragment. Events of a frame without scripts may not reach the GUI, so the
     // fragment is also read on a short timer (a string comparison).

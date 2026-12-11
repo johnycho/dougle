@@ -2,17 +2,28 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { errorCode, message, type Err } from '../lib/api';
 import { FRESH, MARKS, PROVENANCE, STATE, STATUS_ICON, STATUS_LABEL, statusText, type Label } from '../lib/labels';
 import { keepTokens, markdownBody, tokenParts } from '../lib/markdown';
+import { fitTables } from '../lib/tables';
 import type { Run } from '../lib/types';
 
 export function ErrorBox({ err }: { err: Err }) {
   return <div className="notice bad">{message(errorCode(err))}</div>;
 }
 
-// An answer's Markdown. The HTML is drawn by the safe renderer; cells of its tables keep short tokens whole.
+// An answer's Markdown. The HTML is drawn by the safe renderer; cells of its tables keep short tokens whole, short
+// value columns stay narrow, and a table wider than the screen says it scrolls sideways (again after a resize).
 export function Markdown({ text }: { text: string | null | undefined }) {
   const ref = useRef<HTMLDivElement>(null);
   const html = markdownBody(text);
-  useLayoutEffect(() => { if (ref.current) keepTokens(ref.current); }, [html]);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    keepTokens(box);
+    fitTables(box);
+    if (!box.querySelector('table')) return;
+    const refit = () => fitTables(box);
+    window.addEventListener('resize', refit);
+    return () => window.removeEventListener('resize', refit);
+  }, [html]);
   return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 

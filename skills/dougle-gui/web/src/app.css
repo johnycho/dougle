@@ -286,6 +286,7 @@ label { display: block; font-weight: 600; margin: 14px 0 6px; }
 .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .md th { background: var(--panel-2); }
+.dougle-table-hint { margin: 8px 0 -4px; font-size: 12px; color: var(--muted); }
 .md blockquote { margin: 6px 0; padding-left: 12px; border-left: 3px solid var(--accent-soft); color: var(--muted); }
 .md h1, .md h2, .md h3, .md h4 { margin: 14px 0 6px; font-size: 15px; }
 table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -600,10 +601,14 @@ table.pkg-info details ul { margin-top: 4px; }
   .table-scroll > table.dest-list > tbody > tr > td.num { display: none; }
   .table-scroll > table.dest-list > tbody > tr > td:last-child { flex: 1 0 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
   .table-scroll > table.dest-list .dest-name .row { flex-wrap: wrap; }
-  /* An answer's table fits the width, as johny-dev's article tables do: smaller type, and any word may break. */
-  .md table { display: table; width: 100%; font-size: 12px; }
-  .md th, .md td { padding: 4px 6px; overflow-wrap: anywhere; }
-  .md td .nowrap, .md th .nowrap { white-space: normal; }
+  /* An answer's or a topic's table: smaller type, and every column keeps a minimum width (the first, label column
+     6em, the others 7em) so a label or a phrase does not wrap word by word; a column of short values ("#", "1",
+     "14:36", marked by lib/tables.ts) stays as narrow as its text. When the columns are wider than the screen the
+     table scrolls sideways in its own box, under a line saying so; the page keeps its width. */
+  .md table { display: block; width: auto; max-width: 100%; overflow-x: auto; font-size: 12px; }
+  .md th, .md td { padding: 4px 6px; min-width: 7em; word-break: keep-all; overflow-wrap: break-word; }
+  .md tr > :first-child { min-width: 6em; }
+  .md th[data-dougle-narrow], .md td[data-dougle-narrow] { min-width: 0; white-space: nowrap; }
   /* Code blocks and the question bubble wrap their long lines instead of scrolling sideways. */
   pre, .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .thread .q { overflow-wrap: anywhere; }
