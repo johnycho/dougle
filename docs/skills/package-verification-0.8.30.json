@@ -1,0 +1,28 @@
+{
+  "version": "0.8.30",
+  "optionalBotRuntime": "0.1.27",
+  "status": "PASS_RELEASE",
+  "publication": "PUBLISHED",
+  "archive": ".tools/releases/0.8.30/Dougle_Skills_0.8.30.zip",
+  "files": 60,
+  "archiveBytes": 340733,
+  "sha256": "0c7faebcac3dc00d5e880c022fc96dbe104f354d1fa09f10f803fce7640db2b9",
+  "wheelSha256": "c5fc4a17190dcc9541e989462a7b28d5be59c1590fc9742e83a030f7094457d7",
+  "checks": {
+    "wheelCurrentSourceBytes": "PASS",
+    "skillMirrors": "PASS",
+    "runtimeChecksums": "PASS",
+    "archiveBytesAndCRC": "PASS",
+    "isolatedWheelInstall": "PASS Python 3.13",
+    "botTests": "1736 passed; failures=0, xfail=0",
+    "ruff": "PASS",
+    "ci": "PASS Python 3.12 and 3.13; 1736 passed each; https://github.com/thisisnew/dougle/actions/runs/42704023325",
+    "prescribedChecks": "PASS",
+    "authenticatedDownload": "PASS ZIP/checksum byte-for-byte",
+    "anonymousDownload": "PASS ZIP byte-for-byte"
+  },
+  "companyAcceptance": "NOT_RUN; real reviewed query definitions must be registered on company PC",
+  "realModelCalls": 0,
+  "source": "07ffd6b9d16bfa1052ff2755b736abe4c5f3379e",
+  "release": "https://github.com/thisisnew/dougle/releases/tag/v0.8.30-skills-preview.1"
+}

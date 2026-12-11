@@ -1,23 +1,23 @@
 {
-  "tag": "v0.8.30-skills-preview.1",
-  "source": "07ffd6b9d16bfa1052ff2755b736abe4c5f3379e",
-  "ci": "https://github.com/thisisnew/dougle/actions/runs/42704023325",
-  "ciStatus": "PASS Python 3.12 and 3.13; 1736 passed, 0 xfailed",
-  "authenticatedDownload": "PASS byte-for-byte",
-  "anonymousDownload": "PASS ZIP byte-for-byte",
+  "tag": "v0.8.62-skills-preview.1",
+  "source": "c6be941199e90cf4985c669b355c34f65d0558b4",
+  "ci": "https://github.com/thisisnew/dougle/actions/runs/48723509392",
+  "ciStatus": "PASS Python 3.12 and 3.13",
+  "authenticatedDownload": "PASS ZIP/checksum byte-for-byte",
+  "anonymousDownload": "PASS ZIP/checksum byte-for-byte",
   "assets": [
     {
-      "name": "Dougle_Skills_0.8.30.zip",
-      "bytes": 340733,
-      "sha256": "0c7faebcac3dc00d5e880c022fc96dbe104f354d1fa09f10f803fce7640db2b9",
-      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.30-skills-preview.1/Dougle_Skills_0.8.30.zip"
+      "name": "Dougle_Skills_0.8.62.zip",
+      "bytes": 879208,
+      "sha256": "3e1676b2c876bf97c13a99ab3ae4a8dc4fa3ef0cc7f7d7725094d7ea1e9b6a75",
+      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.62-skills-preview.1/Dougle_Skills_0.8.62.zip"
     },
     {
-      "name": "Dougle_Skills_0.8.30_SHA256SUMS",
+      "name": "Dougle_Skills_0.8.62_SHA256SUMS",
       "bytes": 91,
-      "sha256": "4cf14f8f4a95722e4d802f7b4b7bdcc9ee5ef7ac269c768f0f61a4bc0725fae8",
-      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.30-skills-preview.1/Dougle_Skills_0.8.30_SHA256SUMS"
+      "sha256": "8ca63c62664c82eb671f7fee2236e28f5b5c4f7e3a65b648652acb79e0d49d18",
+      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.62-skills-preview.1/Dougle_Skills_0.8.62_SHA256SUMS"
     }
   ],
-  "companyAcceptance": "NOT_RUN; company-reviewed business query definitions still require registration"
+  "companyAcceptance": "NOT_RUN; GUI in a real browser and magazine issues from a real model are not evaluated"
 }

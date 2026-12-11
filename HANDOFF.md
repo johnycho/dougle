@@ -1,10 +1,14 @@
 # 작업 인계
 
-## 0.8.62: 매거진 작성 규칙 전 항목 점검 (미배포)
+## 0.8.62 Preview 배포
+
+2026-12-11 사용자 요청으로 main `c6be941`(PR #35 머지)에서 [0.8.62 Preview](https://github.com/thisisnew/dougle/releases/tag/v0.8.62-skills-preview.1)를 공개했습니다. 0.8.30 이후 첫 GitHub 릴리스이며 0.8.31~0.8.62(GUI 스킬, 정리하기, 공유 비교, 매거진)를 묶었습니다. 마켓플레이스 설치본은 main 반영 때마다 이미 갱신됐습니다. ZIP은 `plugins/dougle/`을 `Dougle/`로, `docs/skills/install.md`를 `Dougle/INSTALL.md`로 넣은 169파일(879,208바이트)이고, git 파일 모드와 고정 시각으로 만들어 다시 만들어도 바이트가 같습니다. 필수 검사, GUI 빌드 재현, 배포 사본 일치, main CI(Python 3.12/3.13), 인증·익명 다운로드의 ZIP·체크섬 바이트 일치를 확인했습니다. 실제 브라우저 GUI 확인, 실제 모델로 매거진 호를 만드는 평가, 회사 PC 설치본 갱신은 하지 않았습니다. [패키지 검증](docs/skills/package-verification.json) · [릴리스](docs/skills/public-release.json) · [0.8.30 기록](docs/skills/package-verification-0.8.30.json)
+
+## 0.8.62: 매거진 작성 규칙 전 항목 점검
 
 2026-12-11 사용자 결정으로 매거진 문장 규칙은 스킬에 따로 두지 않고 `style_sources`(원격 작성 규칙)를 단일 기준으로 합니다. 이 PR에서 잠시 넣었던 별도 Reading flow 목록은 뺐고, 빠져 있던 항목(이유 없는 괄호 참조, 소개하지 않은 예시 값, 절 제목과 예시 불일치, 예시 결론 누락)은 원격 규칙(phrasing-style #39~42)에 들어갔습니다. 11단계 검증에 작성 규칙 전 항목 판단 점검(규칙 문서를 새로 받아 번호 체크리스트 처음~끝, 낱말 목록, 작성 가이드 문장 규칙을 하나씩 대조, 기계 스캔은 보조, `checked`에 포함)을 두고, 설명마다 이유를 본문에 적되 출처 번호·링크·섹션은 넣지 않는 규칙을 [호 형식](skills/dougle-magazine/references/issue.md#say-why-without-citing)에 넣었습니다. 모델로 새 호를 만드는 평가는 하지 않았습니다.
 
-## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기 (미배포)
+## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기
 
 2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다([index 규약](skills/dougle-magazine/references/issue.md#issue-index)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
 
@@ -18,7 +22,7 @@
 
 GUI 매거진 보기는 `srcdoc` 대신 `GET /api/magazine/<날짜>`(토큰은 `?token=`)를 `src`로 불러와 호 안의 `#…` 링크가 같은 문서로 이동합니다. 틀은 높이 맞춤으로 자체 스크롤이 없으므로 부모가 틀의 hash를 읽어(hashchange와 250ms 확인) GUI 화면을 대상 위치로 스크롤하고 hash를 지워 같은 링크를 다시 눌러도 동작합니다. 서버 CSP는 `sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`이고 스크립트는 계속 막습니다. 실제 브라우저에서의 링크 스크롤과 실제 Claude로 새 형식의 호를 만드는 평가는 하지 않았습니다(jsdom 테스트만). GUI 표시도 정리했습니다. 작업 기록 목록은 열 폭을 고정해(`table-layout: fixed`) 타입 필터나 쪽을 바꿔도 "전체"와 같은 폭을 유지하고, 제목·긴 링크·식별자를 자르지 않고 줄바꿈해 가로 스크롤이 생기지 않습니다. 작업 제목은 200자에서 자르지 않고 입력 전체(최대 4,000자)를 저장해 목록과 상세에 모두 보여 줍니다. 휴대폰 카드 제목의 3줄 제한, 지식 토픽 카드 설명의 2줄 제한, 넓은 화면 진행 과정 줄의 가로 스크롤, 봇 화면 진행 중 문의의 5건 제한도 없앴습니다. 매거진 목록·보기 화면 머리·끝난 실행의 링크는 날짜만이 아니라 "날짜 · 호수 · 제목"(예: `2026-12-11 · 1호 · 재고실사: …`)으로 호를 부릅니다. 작업의 진행 과정은 라이트·다크 테마 모두 검은 터미널 창(시각·`$`는 흐리게, 도구·오류·건너뜀·허용·종료는 색으로 구분, 긴 줄은 줄바꿈)으로 보이고, Slack 보내기 영역의 "Slack 미리보기" 탭은 "미리보기"로, "Slack에 붙여 넣기용 복사" 버튼은 복사 아이콘 버튼(성공하면 체크와 "복사됨", 실패하면 "복사 실패"를 1.8초 보여 줌)으로 바꿨습니다.
 
-## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴 (미배포)
+## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴
 
 2026-12-11 `dougle-magazine` 스킬을 추가했습니다. 날짜(생략 시 오늘)마다 `~/.dougle/magazine/index.json`의 기존 호와 topic key·제목이 겹치지 않는 주제를 골라, dougle-ask 조사·근거·최신성 규약으로 확인한 내용만 단일 HTML(`<date>.html`, [형식](skills/dougle-magazine/references/issue.md))로 쓰고 index를 임시 파일 후 `mv`로 교체합니다. `config.json`의 `style_sources`는 매번 새로 받아야 하며 하나라도 실패하면 호를 만들지 않습니다. 근거가 있을 때만 화면과 서버(화면 → API → 테이블 흐름·내부 API 스펙), 시스템 연계 스펙(HTTP·메시지·배치·DB 연동, 가상 예시 JSON), 개발 구현 관점(테이블·상태 흐름·ERD·키가 맞물리는 가상 예시 데이터)을 넣습니다. 모든 내용은 Dougle 경로(공통 저장소와 등록 소스)로만 조사하고, 초안 뒤 별도 검증 단계에서 사실 문장·표 행·스펙 필드·관계도 연결을 근거와 대조해 `verified: {checked, removed}`를 마지막 JSON과 index에 남깁니다. 외부 도구가 나중에 끼워 넣는 `section.walkthrough`(data: PNG/JPEG 스크린샷)를 허용 형식으로 두었고 스킬은 이를 만들지 않습니다.
 
