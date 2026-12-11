@@ -127,10 +127,11 @@ export function prepareIssue(doc: Document, theme: string) {
 // the text on its own; the body is 15px with a 1.6 line height and the headings shrink with it; the margins get
 // narrower; a table's columns keep a minimum width (label column 6em, others 7em, a column of short values as
 // narrow as its text, see lib/tables.ts) and the table scrolls sideways inside its own box under a line saying so;
-// a diagram or screenshot takes the full width, and a tap shows it larger in a box that scrolls sideways (see
-// `toggleZoom`). `:root` puts these rules above the issue's own.
+// a diagram or screenshot takes the full width, and a tap on it shows it larger in a box that scrolls sideways and
+// a second tap puts it back (see `fitZoom`). `:root` puts these rules above the issue's own.
 export const PHONE_STYLE_ID = 'dougle-phone';
-export const ZOOM_ATTR = 'data-dougle-zoom';
+export const ZOOM_CLASS = 'dougle-zoom';
+export const ZOOM_HIT_CLASS = 'dougle-zoom-hit';
 export const PHONE_CSS = `
 :root{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 @media (max-width:640px){
@@ -149,12 +150,13 @@ export const PHONE_CSS = `
 :root pre{font-size:.85em;overflow-x:auto}
 :root aside{padding:10px 12px}
 :root figure{margin:1.2em 0;max-width:100%}
-:root figure svg,:root figure img{width:100%;max-width:100%;height:auto;cursor:zoom-in}
-:root figure:has(svg,img)::after{content:"눌러서 크게 보기";display:block;margin-top:.3em;font-size:.75em;color:var(--muted,#888)}
-:root figure[${ZOOM_ATTR}]::after{content:"다시 누르면 원래 크기로 돌아갑니다"}
+:root figure svg,:root figure img{width:100%;max-width:100%;height:auto}
 }
-:root figure[${ZOOM_ATTR}]{overflow-x:auto;overscroll-behavior-x:contain}
-:root figure[${ZOOM_ATTR}] svg,:root figure[${ZOOM_ATTR}] img{max-width:none;cursor:zoom-out}
+:root .${ZOOM_CLASS}{position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+:root .${ZOOM_HIT_CLASS}{display:block;cursor:zoom-in;-webkit-tap-highlight-color:transparent}
+:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}{overflow-x:auto;overscroll-behavior-x:contain;cursor:zoom-out}
+:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>svg,:root .${ZOOM_CLASS}:checked+.${ZOOM_HIT_CLASS}>img{width:clamp(150%,var(--dougle-natural,200%),300%);max-width:none}
+:root .${ZOOM_CLASS}:focus-visible+.${ZOOM_HIT_CLASS}{outline:2px solid currentColor;outline-offset:2px}
 :root .${HINT_CLASS}{margin:1em 0 -.6em;font-size:.8em;color:var(--muted,#888)}
 `;
 export function fitIssueToPhone(doc: Document) {
@@ -167,6 +169,7 @@ export function fitIssueToPhone(doc: Document) {
   // Table cells keep a short token whole and let a word over 30 characters break, as the GUI's own tables do.
   if (doc.body) keepTokens(doc.body);
   fitTables(doc);
+  fitZoom(doc);
 }
 
 // The width a picture was drawn for: a screenshot's pixels, a diagram's width (or its viewBox).
@@ -177,38 +180,36 @@ function pictureWidth(pic: Element): number {
   const box = (pic.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
   return box.length === 4 && box[2] > 0 ? box[2] : 0;
 }
-// Shown larger: its own width, at least one and a half and at most three times the column.
-export const zoomWidth = (natural: number, column: number) => Math.round(Math.min(Math.max(natural, column * 1.5), column * 3));
 
-// A tap on a diagram or screenshot drawn smaller than it was made shows it larger, in its figure that scrolls
-// sideways (the tapped spot stays under the finger); a second tap puts it back. Returns whether anything changed.
-export function toggleZoom(figure: Element, at?: number): boolean {
-  const pic = figure.querySelector('svg, img') as (HTMLElement | SVGElement) | null;
-  if (!pic) return false;
-  if (figure.hasAttribute(ZOOM_ATTR)) {
-    figure.removeAttribute(ZOOM_ATTR);
-    pic.style.removeProperty('width');
-    return true;
-  }
-  const column = figure.clientWidth || figure.getBoundingClientRect().width;
-  const natural = pictureWidth(pic);
-  const shown = pic.getBoundingClientRect().width;
-  if (!column || !natural || (shown && shown >= natural * 0.9)) return false;
-  const width = zoomWidth(natural, column);
-  figure.setAttribute(ZOOM_ATTR, '');
-  pic.style.width = `${width}px`;
-  if (at !== undefined && shown) figure.scrollLeft = Math.max(0, at / shown * width - column / 2);
-  return true;
-}
-export function enableZoom(doc: Document, changed: () => void) {
-  doc.addEventListener('click', ev => {
-    const target = ev.target as Element | null;
-    if (!target || typeof target.closest !== 'function' || target.closest('a')) return;
-    const figure = target.closest('figure');
-    if (!figure) return;
-    const pic = figure.querySelector('svg, img');
-    const at = pic && 'clientX' in ev ? (ev as MouseEvent).clientX - pic.getBoundingClientRect().left : undefined;
-    if (toggleZoom(figure, at)) changed();
+// A tap on a diagram or screenshot shows it larger: its own width, at least one and a half and at most three times
+// the column (twice when its width is unknown), in a box that scrolls sideways; a second tap puts it back. No button
+// and no line of text: the picture itself is the switch.
+// The frame runs no script, and WebKit (every iPhone browser) runs no listener the GUI adds to a node inside it
+// either, so the switch is the browser's own: the picture is wrapped in a <label> for a hidden checkbox put before
+// it, a tap ticks or clears the box, and the CSS above draws the picture by the box. The GUI's ResizeObserver then
+// resizes the frame. A picture inside a link is left alone; running again changes nothing more but the width.
+export function fitZoom(doc: Document) {
+  doc.querySelectorAll('figure').forEach((figure, i) => {
+    let hit = figure.querySelector(`.${ZOOM_HIT_CLASS}`) as HTMLElement | null;
+    if (!hit) {
+      const pic = figure.querySelector('svg, img');
+      if (!pic || pic.closest('a') || pic.closest('label')) return;
+      const box = doc.createElement('input');
+      box.type = 'checkbox';
+      box.className = ZOOM_CLASS;
+      box.id = `${ZOOM_CLASS}-${i}`;
+      box.setAttribute('aria-label', '그림 크게 보기');
+      const label = doc.createElement('label');
+      label.className = ZOOM_HIT_CLASS;
+      label.htmlFor = box.id;
+      pic.replaceWith(box, label);
+      label.appendChild(pic);
+      hit = label;
+    }
+    // A screenshot's own width is known once it is decoded, so this runs again whenever the frame is fitted.
+    const pic = hit.firstElementChild;
+    const natural = pic ? pictureWidth(pic) : 0;
+    if (natural) hit.style.setProperty('--dougle-natural', `${Math.round(natural)}px`);
   });
 }
 
