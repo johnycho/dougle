@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
-import { issueLine, issuePath, verifiedText } from '../lib/magazine';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { SlackBar } from './SlackSend';
@@ -30,13 +29,6 @@ interface RunEvent {
   denials?: { tool: string; detail: string }[];
 }
 
-// A finished magazine run links to the issue its last line names (an issue that already existed included).
-function IssueLink({ text }: { text: string }) {
-  const line = issueLine(text);
-  if (!line || line.error) return null;
-  const checked = verifiedText(line.verified);
-  return <p className="magazine-link"><a href={issuePath(line)}>{`${line.no ? `제${line.no}호` : line.date} ${line.draft ? '미리 보기' : '보기'}`}</a>{checked ? <span className="hint">{` (${checked})`}</span> : null}</p>;
-}
 export interface RunReport { status: string; pending: number; asking: number; phase?: string }
 
 // A question from the skill (the ask_user tool): one button per choice and a free-text answer. The skill waits for it.
@@ -289,7 +281,6 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
           {m.turns.map((t, i) => block(t.text, t.at, '', `t${i}`))}
           {m.live ? block(m.live.text, m.live.at, ' live', 'live') : null}
           {m.meta ? <p className="hint">{m.meta}</p> : null}
-          {run && run.kind === 'magazine' && m.status === 'done' && last ? <IssueLink text={last.text} /> : null}
           {m.answerErrors.map((e, i) => <ErrorBox key={`e${i}`} err={e} />)}
         </>}
       </div>

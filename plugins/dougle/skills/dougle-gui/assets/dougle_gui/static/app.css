@@ -331,11 +331,11 @@ ul.obs li:first-child::before { background: var(--accent); border-color: var(--a
 /* Magazine: an issue is its own page in a sandboxed frame, as tall as its content (no inner scroll bar). */
 .magazine-frame { display: block; width: 100%; min-height: 240px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
 .magazine-meta { margin: -10px 0 12px; overflow-wrap: anywhere; }
-.magazine-link { overflow-wrap: anywhere; }
-.magazine-make .hint { margin: 10px 0 0; }
-.magazine-drafts summary { font-size: 14px; color: var(--text); font-weight: 600; }
-.magazine-drafts ul { margin: 6px 0 0; padding-left: 18px; }
-.magazine-drafts li { overflow-wrap: anywhere; }
+.magazine-setup h2 { margin: 0 0 8px; font-size: 16px; }
+.magazine-setup ol { margin: 8px 0; padding-left: 20px; }
+.magazine-setup li { margin: 6px 0; overflow-wrap: anywhere; }
+.magazine-setup pre { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.magazine-error { overflow-wrap: anywhere; }
 details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 details summary:hover { color: var(--accent); }
 .legend summary { font-size: 14px; color: var(--text); font-weight: 600; }

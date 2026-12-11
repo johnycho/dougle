@@ -24,13 +24,13 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
 
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
-from .magazine import Magazine, MagazineError, fetch_hosts, valid_date
 from .runstore import FIELDS, RunStore
 
-KINDS = ("ask", "connect", "fetch", "publish", "remove", "magazine")
+# The magazine is written by an outside automation and read from Confluence, so there is no magazine run any more;
+# runs of that kind recorded before stay in the history.
+KINDS = ("ask", "connect", "fetch", "publish", "remove")
 # Kinds whose finished run can be continued in its session; every kind can, a publish only as another preparation.
 FOLLOW_UP_KINDS = KINDS
 REMOVE_ACTIONS = ("delete",)
@@ -136,72 +136,6 @@ SLACK_SEND_TEXT = (
     "마세요. 목록 밖의 곳에는 보내지 마세요. 한 대상이 실패해도 나머지는 보냅니다. 끝나면 설명 없이 JSON 객체 하나로만 "
     "답하세요: {{\"<대상 키>\": \"<보낸 메시지 링크>\" 또는 null}}."
 )
-# A magazine run researches like an ask but writes only the issue and its index in <store>/magazine, fetches only
-# its style sources on the network and never writes anywhere outside this PC. Knowledge writes, open web access and
-# remote writes are taken out of its allow list; what it still asks for goes through magazine_refusal.
-MAGAZINE_DROPPED = ("WebFetch", "WebSearch", "Write(~/.dougle/**)", "Edit(~/.dougle/**)")
-MAGAZINE_BLOCKED = ("WebSearch", *SLACK_WRITE_TOOLS, *PUBLISH_PREPARE_BLOCKED)
-MAGAZINE_ASK = PUBLISH_PREPARE_ASK
-MAGAZINE_DENY_MESSAGE = (
-    "매거진 실행은 magazine 폴더 밖 쓰기, 원격·외부 쓰기, 작성 규칙 문서 밖 네트워크 접근을 허용하지 않습니다."
-)
-_WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-# MCP tools whose name says they change something (send a message, create a page, move a ticket and the like).
-_MCP_WRITE = re.compile(
-    r"(^|_)(create|update|edit|delete|remove|send|post|add|write|publish|transition|upload|move|archive|merge|"
-    r"comment|reply|schedule|set|put|patch|insert|assign|invite|share|react|close|reopen)", re.I)
-_GH_API_WRITE = re.compile(r"(^|\s)(-X|--method|-f|-F|--field|--raw-field|--input)(\s|=|$)")
-
-
-def magazine_tools(allowed: tuple[str, ...], folder: Path, urls: list[str]) -> tuple[str, ...]:
-    """The allow list of a magazine run: ask's reads and connectors, writes only in the magazine folder (the issue,
-    and the index through its temporary file), and fetches only from the style sources' hosts."""
-    folder_text = str(folder)
-    kept = tuple(rule for rule in allowed if rule not in MAGAZINE_DROPPED)
-    # A rule path starting with // is absolute.
-    return (
-        *kept,
-        f"Write(/{folder_text}/**)",
-        f"Edit(/{folder_text}/**)",
-        f"Bash(mkdir -p {folder_text})",
-        f"Bash(mv {folder_text}/index.json.tmp {folder_text}/index.json)",
-        *(f"WebFetch(domain:{host})" for host in fetch_hosts(urls)),
-    )
-
-
-def _inside(path: str, folder: Path) -> bool:
-    try:
-        Path(path).expanduser().resolve().relative_to(folder.expanduser().resolve())
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-def magazine_refusal(tool: str, data: dict, folder: Path, hosts: list[str]) -> str | None:
-    """Why a magazine run may not use a tool it asked for, or None when the ordinary approval applies.
-
-    Applied before the approval card and before automatic approval, so turning approvals off never widens it."""
-    if tool in _WRITE_TOOLS:
-        path = data.get("file_path") or data.get("notebook_path") or data.get("path")
-        return None if isinstance(path, str) and path and _inside(path, folder) else "write_outside_magazine"
-    if tool == "WebSearch":
-        return "network_outside_style_sources"
-    if tool == "WebFetch":
-        host = (urlparse(str(data.get("url") or "")).hostname or "").lower()
-        return None if host and host in hosts else "network_outside_style_sources"
-    if tool == "Bash":
-        command = " ".join(str(data.get("command") or "").split())
-        # Only a GitHub API read can be asked for (a private style source); every other command outside the allow
-        # list could write, so it is refused.
-        if command.startswith("gh api ") and not _GH_API_WRITE.search(command) and not re.search(r"[;&|<>`$]", command):
-            return None
-        return "command_not_allowed"
-    if tool.startswith("mcp__"):
-        name = tool.rsplit("__", 1)[-1]
-        return "external_write" if _MCP_WRITE.search(name) else None
-    return None
-
-
 PLAN_FORMAT = "dougle-publish-plan/v1"
 PLAN_GROUPS = ("add", "remove", "kept")
 MAX_PLAN_ITEMS = 2000
@@ -242,8 +176,6 @@ def build_prompt(kind: str, text: str) -> str:
         return f"/dougle:dougle-publish {text}"
     if kind == "remove":
         return f"/dougle:dougle-remove {text}"
-    if kind == "magazine":
-        return f"/dougle:dougle-magazine {text}"
     raise RunError("invalid_kind")
 
 
@@ -486,11 +418,8 @@ class Runner:
         auto_approve: bool = False,
         store: RunStore | None = None,
         plan_dir: Path | None = None,
-        store_root: Path | None = None,
     ):
         self.claude_bin = claude_bin
-        # The knowledge store whose magazine folder a magazine run writes; the GUI sets it from its store.
-        self.store_root = Path(store_root).expanduser() if store_root else None
         # Where publish preparations write their comparison with the remote package; None turns the picking off.
         self.plan_dir = Path(plan_dir) if plan_dir else None
         # When on, every prompt is allowed without a card; tools blocked outright still never run.
@@ -611,23 +540,6 @@ class Runner:
         blocked: tuple[str, ...] = ()
         ask: tuple[str, ...] = ()
         phase = "run"
-        if kind == "magazine":
-            magazine = self.magazine()
-            if session is None:
-                date = text.split()[0]
-                if not valid_date(date):
-                    raise RunError("invalid_magazine_date")
-                try:
-                    exists = magazine.has(date)
-                except MagazineError as exc:
-                    raise RunError(exc.code, exc.status) from exc
-                if exists:
-                    raise RunError("magazine_exists", 409)
-                title = title or f"매거진 {date}"
-            # A follow-up keeps the same limits: the rules are those of the kind, not of the first prompt.
-            return self._launch(kind, title or text, phase, prompt, session=session, blocked=MAGAZINE_BLOCKED,
-                                ask=MAGAZINE_ASK, parent=parent, source=source,
-                                base=magazine_tools(self.allowed_tools, magazine.root, magazine.style_sources()))
         if kind == "publish":
             # Every publish run started here, a follow-up after a confirmation included, is only a preparation;
             # remote writes happen only through confirm_publish.
@@ -640,11 +552,6 @@ class Runner:
                                     parent=parent, source=source, plan=True)
         return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
                             parent=parent, source=source)
-
-    def magazine(self) -> Magazine:
-        if self.store_root is None:
-            raise RunError("magazine_unavailable", 503)
-        return Magazine(self.store_root)
 
     def plan_path(self, run_id: str) -> Path | None:
         if self.plan_dir is None or not re.fullmatch(r"[0-9a-f]{12}", run_id):
@@ -907,13 +814,6 @@ class Runner:
         key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = _approval_detail(tool_input)
-        if run.kind == "magazine" and self.store_root is not None:
-            magazine = Magazine(self.store_root)
-            reason = magazine_refusal(tool, tool_input, magazine.root, fetch_hosts(magazine.style_sources()))
-            if reason:
-                run.emit({"kind": "approval_blocked", "id": approval_id, "tool": tool, "detail": detail,
-                          "reason": reason})
-                return {"behavior": "deny", "message": MAGAZINE_DENY_MESSAGE}
         if self.auto_approve or key in self.always_allowed:
             reason = "auto" if self.auto_approve else "always"
             run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})

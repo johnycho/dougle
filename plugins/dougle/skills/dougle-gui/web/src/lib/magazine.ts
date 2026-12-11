@@ -2,55 +2,44 @@ import { local, token } from './api';
 import { keepTokens } from './markdown';
 import { fitTables, NARROW_ATTR } from './tables';
 
-// The server's magazine shapes (GET /api/magazine).
+// An issue as the server lists it from Confluence (GET /api/magazine): a child page of the magazine's parent page.
 export interface Issue {
-  no: number;
-  date: string;
+  id: string;
   title: string;
-  summary: string;
-  topics: string[];
-  systems: string[];
-  file: string;
-  created_at: string;
-  // Counts of the skill's verification pass; null for an entry written before the field existed.
-  verified?: { checked: number; removed: number } | null;
-  // "draft" while an outside step (a walkthrough, polishing, posting) still has to finish it.
-  state?: 'published' | 'draft';
+  // From the page title "<date> <title>" and the page's signature; null when the page does not say.
+  date: string | null;
+  no: number | null;
+  version: number;
+  created: string;
+  updated: string;
+  // The page on Confluence.
+  url: string;
 }
-// An issue registered as a draft: shown apart from the list, as a preview.
-export interface Draft { date: string; no: number; title: string; file: string }
 export interface MagazineState {
+  // false until the settings file and the Keychain token are there; `reason` says which is missing.
+  configured: boolean;
+  reason: string | null;
   issues: Issue[];
-  drafts?: Draft[];
-  today: string;
-  today_exists: boolean;
-  active: { id: string; kind: string } | null;
-  index_error: string | null;
-  folder?: string;
+  // Confluence failed this time; with `stale` the list is the last one received.
+  error: string | null;
+  stale: boolean;
+  parent?: string;
+  service: string;
+  config: string;
 }
 
 export const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !isNaN(Date.parse(`${value}T00:00:00Z`))
   && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 
-// The '오늘 호 만들기' button: off while today's issue exists, any run is going (one run at a time) or the index is
-// unreadable (the skill would stop on it). The reason is shown under the button.
-export function makeState(state: MagazineState | null, busy: boolean): { disabled: boolean; reason: string | null } {
-  if (!state) return { disabled: true, reason: null };
-  if (state.today_exists) return { disabled: true, reason: 'today' };
-  if (state.active) return { disabled: true, reason: state.active.kind === 'magazine' ? 'making' : 'busy' };
-  if (state.index_error) return { disabled: true, reason: 'index' };
-  return { disabled: busy, reason: null };
-}
-
 // Where the frame loads an issue from. A page at its own address resolves its "#s3" links against itself, so
 // in-page links move within the issue; inline HTML (srcdoc) would resolve them against the GUI's address.
 // A frame sends no header, so an access token goes in the query (the server reads it for GET requests).
-export function issueSrc(date: string): string {
-  const path = local(`/api/magazine/${encodeURIComponent(date)}`);
+export function issueSrc(id: string): string {
+  const path = local(`/api/magazine/${encodeURIComponent(id)}`);
   return token() ? `${path}?token=${encodeURIComponent(token())}` : path;
 }
 
-// The server answers JSON instead of the page (an issue removed meanwhile, a bad token): its error code.
+// The server answers JSON instead of the page (an issue gone meanwhile, a bad token): its error code.
 export function frameError(doc: Document): string | null {
   if (!doc.contentType || doc.contentType === 'text/html') return null;
   try {
@@ -59,55 +48,21 @@ export function frameError(doc: Document): string | null {
   } catch (_) { return 'magazine_not_found'; }
 }
 
-// The skill's last line: {"date":…,"no":…,"title":…,"file":…,"verified":{"checked":…,"removed":…}} on success,
-// {"date":…,"error":…} on failure.
-export function issueLine(text: string | null | undefined): { date: string; no?: number; title?: string; file?: string; error?: string; verified?: Issue['verified']; draft?: boolean } | null {
-  const lines = String(text || '').trim().split('\n').map(l => l.trim()).filter(Boolean);
-  const last = lines[lines.length - 1] || '';
-  if (!last.startsWith('{')) return null;
-  try {
-    const data = JSON.parse(last);
-    if (!data || typeof data.date !== 'string' || !isDate(data.date)) return null;
-    return { date: data.date, no: typeof data.no === 'number' ? data.no : undefined,
-      title: typeof data.title === 'string' ? data.title : undefined, file: typeof data.file === 'string' ? data.file : undefined, error: typeof data.error === 'string' ? data.error : undefined,
-      verified: verifiedText(data.verified) ? data.verified : undefined, draft: data.state === 'draft' ? true : undefined };
-  } catch (_) { return null; }
+// The GUI address of an issue: #/magazine/<page id>.
+export const issuePath = (issue: { id: string }) => `#/magazine/${encodeURIComponent(issue.id)}`;
+
+// The issue an address names: a page id, or (an address from before the magazine moved to Confluence,
+// #/magazine/2026-12-11_재고실사) the issue of that date.
+export function findIssue(issues: Issue[], route: string): Issue | undefined {
+  let plain = route;
+  try { plain = decodeURIComponent(route); } catch (_) { /* as written */ }
+  if (/^\d+$/.test(plain)) return issues.find(i => i.id === plain);
+  const date = plain.slice(0, 10);
+  return isDate(date) ? issues.find(i => i.date === date) : undefined;
 }
 
-// The topic part of an issue's address and file name: the title before its ':' with no character a file name
-// cannot hold (/ \\ : * ? " < > | and controls), spaces as '-', '-' and '.' trimmed, at most 40 characters.
-// An index entry whose file already names its topic (`<date>_<topic>.html`) gives that topic.
-export function issueTopic(issue: { date: string; title?: string | null; file?: string | null }): string {
-  const prefix = `${issue.date}_`;
-  const file = issue.file || '';
-  if (file.startsWith(prefix) && file.endsWith('.html') && file.length > prefix.length + 5) return file.slice(prefix.length, -5);
-  const head = (issue.title || '').split(':')[0];
-  const cleaned = head.replace(/[/\\:*?"<>|\u0000-\u001f\u007f-\u009f]/g, '').trim().replace(/\s+/g, '-');
-  return Array.from(cleaned.replace(/^[-.]+|[-.]+$/g, '')).slice(0, 40).join('').replace(/[-.]+$/, '');
-}
-
-// The GUI address of an issue: #/magazine/2026-12-11_재고실사 (just the date when there is no topic). The page finds
-// the issue by the first ten characters, so an old date-only address or a changed topic still opens it.
-export function issuePath(issue: { date: string; title?: string | null; file?: string | null }): string {
-  const topic = issueTopic(issue);
-  return `#/magazine/${issue.date}${topic ? `_${encodeURIComponent(topic)}` : ''}`;
-}
-
-// The date an issue address names: its first ten characters.
-export const routeDate = (route: string) => route.slice(0, 10);
-// Two addresses that differ only in how their Korean is encoded are the same.
-export function sameAddress(a: string, b: string): boolean {
-  const plain = (v: string) => { try { return decodeURIComponent(v); } catch (_) { return v; } };
-  return plain(a) === plain(b);
-}
-
-// "검증 42항목 · 뺀 항목 3" for valid counts, '' otherwise.
-export function verifiedText(value: unknown): string {
-  const v = value as { checked?: unknown; removed?: unknown } | null;
-  const count = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0;
-  if (!v || typeof v !== 'object' || !count(v.checked) || !count(v.removed)) return '';
-  return `검증 ${v.checked}항목 · 뺀 항목 ${v.removed}`;
-}
+// "제3호 · 2026-12-12", with whichever of the two the page says.
+export const issueLabel = (issue: Issue) => [issue.no ? `제${issue.no}호` : '', issue.date || ''].filter(Boolean).join(' · ');
 
 // Inside the frame: the GUI's theme, and links that open a new tab (only web links; anything else loses its href).
 export function prepareIssue(doc: Document, theme: string) {
