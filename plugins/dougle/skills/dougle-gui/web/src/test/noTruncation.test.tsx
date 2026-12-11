@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import css from '../app.css?raw';
+import { RunBox } from '../components/RunBox';
 import { PageRuns, RUNS_COLUMNS, runsView } from '../pages/Runs';
 import { stubFetch } from './fetchStub';
 
@@ -71,5 +72,35 @@ describe('잘림 없음', () => {
     // The step log wraps instead of running past its box.
     expect(rules(/^\.steps div \{/)).toEqual(['.steps div { padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }']);
     expect(rules(/^\.card p \{/)[0]).not.toMatch(/overflow: hidden|-webkit-box/);
+  });
+
+  // A finished run's "실행하지 못한 도구" list once held a URL and a regular expression with no space in it, and the
+  // page grew 5,286px wide on a 390px phone: each such line now wraps inside its card.
+  it('wraps a long command with no space in it inside its card: a tool that could not run, an approval, a notice', async () => {
+    const COMMAND = "grep -rnE '(PurchaseOrderReceiveService|" + 'ReceivingConfirmCapacityReservation|'.repeat(20) + ")' https://wiki.example/" + 'x'.repeat(300);
+    class Source {
+      static last: Source | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      constructor() { Source.last = this; }
+      addEventListener() {}
+      close() {}
+    }
+    vi.stubGlobal('EventSource', Source);
+    stubFetch({ '/api/runs/abcdef123456': { id: 'abcdef123456', kind: 'magazine', phase: 'run', title: '매거진 2026-12-12', status: 'done', created: 1796800000 } });
+    await act(async () => { render(<RunBox runId="abcdef123456" />); });
+    await act(async () => {
+      const send = (event: object) => Source.last!.onmessage?.({ data: JSON.stringify(event) });
+      send({ kind: 'approval', id: 'a1', tool: 'Bash', detail: COMMAND, at: 1796800001 });
+      send({ kind: 'result', text: '끝', at: 1796800002, denials: [{ tool: 'Bash', detail: COMMAND }, { tool: 'WebFetch', detail: 'https://wiki.example/' + 'y'.repeat(400) }] });
+    });
+    const items = [...document.querySelectorAll('.run > .denials > .notice.warn > ul > li')];
+    expect(items.map(li => li.textContent)).toEqual([`Bash ${COMMAND}`, `WebFetch https://wiki.example/${'y'.repeat(400)}`]);
+    expect(document.querySelector('.approval pre')?.textContent).toBe(COMMAND);
+    // The whole command stays (no cut), and the CSS lets it break anywhere instead of overflowing.
+    expect(rules(/^\.run, \.notice, \.approval, \.hint \{/)).toEqual(['.run, .notice, .approval, .hint { min-width: 0; overflow-wrap: anywhere; }']);
+    expect(rules(/\.run \.denials li \{/)).toEqual(['.notice li, .notice code, .approval code, .hint code, .run .denials li { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }']);
+    expect(rules(/^\.approval pre \{/)[0]).toMatch(/white-space: pre-wrap; word-break: break-all;/);
+    // No rule turns wrapping off for these cards.
+    expect(rules(/(\.denials|\.notice|\.approval)[^{]*\{[^}]*(white-space: (nowrap|pre);|overflow-wrap: normal)/)).toEqual([]);
   });
 });
