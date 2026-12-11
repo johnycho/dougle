@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ErrorBox, ListTable, Loading, RefreshIcon, tok } from '../components/ui';
+import { ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Loading, Pager, RefreshIcon, SearchBox, tok } from '../components/ui';
 import { api, message, type Err } from '../lib/api';
 import {
   clearFrameHash, findIssue, fitFrame, frameError, frameHash, issueLabel, issuePath, issueSrc, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget,
@@ -33,19 +33,31 @@ export function NotConnected({ state }: { state: MagazineState }) {
   );
 }
 
-export function PageMagazine() {
+export function PageMagazine({ q = '' }: { q?: string }) {
   const [state, setState] = useState<MagazineState | null>(null);
   const [error, setError] = useState<Err | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = async (refresh = false) => {
+  // The search words (in the address too) and the page of the list; the server narrows, the pages are cut here.
+  const [query, setQuery] = useState(q);
+  const [page, setPage] = useState(0);
+  const asked = useRef(0);
+  const load = async (refresh = false, words = query) => {
+    const n = ++asked.current;
     setBusy(true);
+    const params = new URLSearchParams();
+    if (refresh) params.set('refresh', '1');
+    if (words) params.set('q', words);
     try {
-      setState(await api<MagazineState>(`/api/magazine${refresh ? '?refresh=1' : ''}`));
+      const data = await api<MagazineState>(`/api/magazine${params.size ? `?${params}` : ''}`);
+      // A slower answer to earlier words never replaces the answer to the last ones.
+      if (n !== asked.current) return;
+      setState(data);
       setError(null);
-    } catch (e) { setError(e as Err); }
-    setBusy(false);
+    } catch (e) { if (n === asked.current) setError(e as Err); }
+    if (n === asked.current) setBusy(false);
   };
   useEffect(() => { load().then(focusView); }, []);
+  const search = (words: string) => { setQuery(words); setPage(0); keepQuery(words); load(false, words); };
 
   // The refresh arrow sits at the right end of the title line, so the list needs no line of its own for it.
   const refresh = <button type="button" id="magazine-refresh" className={`icon-btn refresh-btn${busy ? ' busy' : ''}`} title="새로 고침" aria-label="새로 고침"
@@ -62,13 +74,20 @@ export function PageMagazine() {
         {state.stale ? `Confluence에서 새 목록을 받지 못해 마지막으로 받은 목록을 보여 줍니다. ${message(state.error)}` : message(state.error)}
       </div> : null}
       <div className="panel">
-        {state.issues.length ? (
-          <ListTable className="magazine-table"><thead><tr><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
-            <tbody>{state.issues.map(i => (
-              <tr key={i.id}><td className="nowrap">{i.date || ''}</td>
-                <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.id)}</a></td></tr>
-            ))}</tbody></ListTable>
-        ) : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : '아직 게시된 호가 없습니다.'}</p>}
+        <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색" />
+        {busy && query ? <Loading text="검색 중입니다…" /> : state.issues.length ? (() => {
+          const pages = Math.max(1, Math.ceil(state.issues.length / LIST_PAGE_SIZE));
+          const at = Math.min(page, pages - 1);
+          return <>
+            <ListTable className="magazine-table"><thead><tr><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
+              <tbody>{state.issues.slice(at * LIST_PAGE_SIZE, (at + 1) * LIST_PAGE_SIZE).map(i => (
+                <tr key={i.id}><td className="nowrap">{i.date || ''}</td>
+                  <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.id)}</a></td></tr>
+              ))}</tbody></ListTable>
+            <Pager page={at} pages={pages} onPage={n => { setPage(n); window.scrollTo(0, 0); }} />
+          </>;
+        })() : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : query ? `"${query}"에 맞는 호가 없습니다.` : '아직 게시된 호가 없습니다.'}</p>}
+        {query && state.unsearched ? <p className="hint">{`본문을 읽지 못한 호 ${state.unsearched}개는 제목으로만 찾았습니다.`}</p> : null}
       </div>
     </>
   );
@@ -81,9 +100,14 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
   const ref = useRef<HTMLIFrameElement>(null);
   const failed = useRef(onError);
   failed.current = onError;
+  // Until the issue has loaded and taken the GUI's theme, the phone style and its height, the frame stays invisible
+  // and a loading notice the height of the screen shows instead: a browser draws an issue while it still arrives,
+  // in its own theme (dark on a phone set to dark) and at its desktop text size, in a small box.
+  const [shown, setShown] = useState(false);
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
+    setShown(false);
     let observer: ResizeObserver | null = null;
     let seen = '';
     // The frame follows its content's height (an image decoded, a turned phone, a resized window).
@@ -111,6 +135,7 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       // A tap on a picture opens it alone in a new tab (its page's address follows the issue's, token included).
       linkFigures(doc, frame.src);
       fit();
+      setShown(true);
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
       // WebKit runs no listener on a node inside the frame; there the ResizeObserver below sees the new size.
       doc.querySelectorAll('img').forEach(img => img.addEventListener('load', fit));
@@ -136,7 +161,12 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       observer?.disconnect();
     };
   }, [src]);
-  return <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />;
+  return (
+    <div className={`magazine-stage${shown ? ' shown' : ''}`} aria-busy={!shown}>
+      {shown ? null : <div className="magazine-loading"><Loading text="호를 불러오는 중입니다…" /></div>}
+      <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />
+    </div>
+  );
 }
 
 // `route` is the address part after #/magazine/: a Confluence page id, or an address from before (a date and a topic),

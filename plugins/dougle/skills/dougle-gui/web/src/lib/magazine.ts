@@ -20,6 +20,9 @@ export interface MagazineState {
   configured: boolean;
   reason: string | null;
   issues: Issue[];
+  // With ?q=: the words searched and how many issues could be matched by their title only (their HTML unread).
+  q?: string;
+  unsearched?: number;
   // Confluence failed this time; with `stale` the list is the last one received.
   error: string | null;
   stale: boolean;

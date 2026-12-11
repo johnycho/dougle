@@ -39,6 +39,8 @@ MAX_CONFIG_BYTES = 20_000
 MAX_PAGES = 1000
 LIST_SECONDS = 60
 TIMEOUT = 30
+MAX_SEARCH_WORDS = 8
+MAX_QUERY = 200
 _TITLE = re.compile(r"^(\d{4}-\d{2}-\d{2})\s+(.*?)(?:\s+\((\d+)호\))?$")
 _SIGNATURE = re.compile(r"dougle 매거진\s*(\d+)\s*호")
 
@@ -188,6 +190,35 @@ FIGURE_CSS = ("html{-webkit-text-size-adjust:100%;text-size-adjust:100%}"
               "body>figure svg,body>figure img{display:block;max-width:100%;height:auto;margin:0 auto}")
 
 
+class _Words(HTMLParser):
+    """The text a reader sees in an issue: no styles, scripts or attribute values (screenshots are data: URLs)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "template"):
+            self.hidden += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "template") and self.hidden:
+            self.hidden -= 1
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def _words(body: bytes) -> str:
+    """An issue's words in lower case, spaces collapsed, for the search."""
+    parser = _Words()
+    parser.feed(body.decode("utf-8", errors="replace"))
+    parser.close()
+    return " ".join(" ".join(parser.parts).split()).lower()
+
+
 def _issue(page: dict, site: str) -> dict:
     """A child page as an issue: the date and title from its title ("2026-12-11 재고실사: …", a repeated title ending
     in " (3호)"), its version, when it was made and its Confluence address."""
@@ -219,6 +250,8 @@ class Magazine:
         self._list: dict | None = None  # {"key", "at", "issues"}
         self._numbers: dict[tuple[str, int], int | None] = {}
         self._html: dict[str, tuple[int, bytes]] = {}
+        # The words of each issue for the search, per page version (a few KB each, not the HTML of megabytes).
+        self._text: dict[str, tuple[int, str]] = {}
 
     # ---- Confluence ------------------------------------------------------------------------------------------
     def _connection(self) -> tuple[dict | None, str | None, str | None]:
@@ -307,28 +340,68 @@ class Magazine:
             raise MagazineError(state["error"] or "magazine_not_found", 502 if state["error"] else 404)
         return found
 
+    def search(self, q: str, force: bool = False) -> dict:
+        """The list narrowed to the issues whose title or text holds every word of `q` (any case). The text is the
+        words of the issue's attached HTML: the issue lives there, not in the page body. An issue whose HTML cannot be
+        read is matched by its title only and counted in `unsearched`."""
+        state = self.overview(force)
+        words = [w for w in q.lower().split() if w][:MAX_SEARCH_WORDS]
+        if not state["configured"] or not words:
+            return state | {"q": q, "unsearched": 0}
+        found, unsearched = [], 0
+        for issue in state["issues"]:
+            title = (issue["title"] or "").lower()
+            if all(w in title for w in words):
+                found.append(issue)
+                continue
+            try:
+                text = self._words(issue)
+            except MagazineError:
+                unsearched += 1
+                continue
+            if all(w in title or w in text for w in words):
+                found.append(issue)
+        return state | {"issues": found, "q": q, "unsearched": unsearched}
+
+    def _words(self, issue: dict) -> str:
+        with self._lock:
+            kept = self._text.get(issue["id"])
+            shown = self._html.get(issue["id"])
+        if kept and kept[0] == issue["version"]:
+            return kept[1]
+        # An issue already opened gives its words from the HTML at hand; another is downloaded for its words only.
+        body = shown[1] if shown and shown[0] == issue["version"] else self._download(issue)
+        text = _words(body)
+        with self._lock:
+            self._text[issue["id"]] = (issue["version"], text)
+        return text
+
+    def _download(self, found: dict) -> bytes:
+        """The issue's attached HTML: the `.html` attachment, the one named after its date first."""
+        config, token, reason = self._connection()
+        if reason:
+            raise MagazineError(reason, 503)
+        data = self._json(config, token, f"/wiki/rest/api/content/{found['id']}/child/attachment?limit=100")
+        names = [a for a in data.get("results") or [] if isinstance(a, dict)
+                 and str(a.get("title") or "").lower().endswith(".html")]
+        if not names:
+            raise MagazineError("magazine_html_missing", 404)
+        names.sort(key=lambda a: not str(a.get("title")).startswith(found["date"] or "\0"))
+        link = str((names[0].get("_links") or {}).get("download") or "")
+        if not link.startswith("/"):
+            raise MagazineError("magazine_html_missing", 404)
+        return self._call(config, token, "/wiki" + link, MAX_ISSUE_BYTES)
+
     def html(self, page_id: str) -> bytes:
-        """The issue's attached HTML (the `.html` attachment, the one named after its date first), downloaded again
-        only when the page has a new version; the last copy when Confluence fails."""
+        """The issue's attached HTML, downloaded again only when the page has a new version; the last copy when
+        Confluence fails."""
         found = self.issue(page_id)
         with self._lock:
             kept = self._html.get(page_id)
         if kept and kept[0] == found["version"]:
             return kept[1]
-        config, token, reason = self._connection()
         try:
-            if reason:
-                raise MagazineError(reason, 503)
-            data = self._json(config, token, f"/wiki/rest/api/content/{page_id}/child/attachment?limit=100")
-            names = [a for a in data.get("results") or [] if isinstance(a, dict)
-                     and str(a.get("title") or "").lower().endswith(".html")]
-            if not names:
-                raise MagazineError("magazine_html_missing", 404)
-            names.sort(key=lambda a: not str(a.get("title")).startswith(found["date"] or "\0"))
-            link = str((names[0].get("_links") or {}).get("download") or "")
-            if not link.startswith("/"):
-                raise MagazineError("magazine_html_missing", 404)
-            body = self._call(config, token, "/wiki" + link, MAX_ISSUE_BYTES)
+            body = self._download(found)
         except MagazineError:
             if kept:
                 return kept[1]

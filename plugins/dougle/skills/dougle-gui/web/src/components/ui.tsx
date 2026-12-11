@@ -143,7 +143,14 @@ export const RefreshIcon = () => (
     <path d="M21 3v6h-6" />
   </svg>
 );
-export const PencilIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg>;
+// The logo's star (✦) drawn as a shape, not a character: a font draws ✦ at its own size and baseline (6.5px and 1px
+// low in WebKit, larger in Chromium), while this one is the same size in every browser and exactly in the tile's middle.
+export const BrandMark = () => (
+  <span className="brand-mark" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z" /></svg>
+  </span>
+);
+export const PencilIcon =() => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4" /></svg>;
 export const PrevIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>;
 export const NextIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>;
 
@@ -170,4 +177,53 @@ export function CopyButton({ copy }: { copy: () => Promise<unknown> }) {
   };
   const label = COPY_LABEL[state];
   return <button type="button" className={`icon-btn copy-btn${state === 'idle' ? '' : ` ${state}`}`} aria-label={label} title={label} data-copy="" data-state={state} onClick={click}>{COPY_ICON[state]}</button>;
+}
+
+// Rows per page of a long list (작업 기록, 매거진).
+export const LIST_PAGE_SIZE = 20;
+
+// A long list's page switch: ‹, the page numbers, ›. `page` counts from 0.
+export function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <div className="row pager" role="navigation" aria-label="페이지">
+      <button type="button" className="icon-btn sm" data-page={page - 1} title="이전" aria-label="이전" disabled={page === 0} onClick={() => onPage(page - 1)}><PrevIcon /></button>
+      {Array.from({ length: pages }, (_, n) => (
+        <button key={n} type="button" className={`mini${n === page ? ' primary' : ''}`} data-page={n} aria-current={n === page ? 'page' : undefined} onClick={() => onPage(n)}>{n + 1}</button>
+      ))}
+      <button type="button" className="icon-btn sm" data-page={page + 1} title="다음" aria-label="다음" disabled={page === pages - 1} onClick={() => onPage(page + 1)}><NextIcon /></button>
+    </div>
+  );
+}
+
+export const SEARCH_DELAY_MS = 300;
+const SearchIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>;
+
+// The search field above a list (작업 기록, 매거진): `onSearch` gets the words 300ms after the typing stops, or at
+// once on Enter. The field keeps what is typed while the list changes under it.
+export function SearchBox({ value, onSearch, label, placeholder }: { value: string; onSearch: (q: string) => void; label: string; placeholder: string }) {
+  const [text, setText] = useState(value);
+  const last = useRef(value);
+  const send = useRef(onSearch);
+  send.current = onSearch;
+  useEffect(() => {
+    if (text.trim() === last.current) return;
+    // Words already sent (by Enter while the timer ran) are not sent again.
+    const timer = window.setTimeout(() => { if (text.trim() === last.current) return; last.current = text.trim(); send.current(text.trim()); }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  return (
+    <form className="list-search" role="search" onSubmit={ev => { ev.preventDefault(); last.current = text.trim(); send.current(text.trim()); }}>
+      <SearchIcon />
+      <input type="search" value={text} onChange={ev => setText(ev.target.value)} aria-label={label} placeholder={placeholder} autoComplete="off" enterKeyHint="search" />
+    </form>
+  );
+}
+
+// The words of a list's search in its address (#/runs?q=…), so going back to the list finds it as it was; replaced
+// in place, so typing adds no history entries.
+export function keepQuery(q: string) {
+  const [path] = location.hash.split('?');
+  const next = q ? `${path}?q=${encodeURIComponent(q)}` : path;
+  if (location.hash !== next) history.replaceState(history.state, '', next || '#/');
 }

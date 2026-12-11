@@ -10,6 +10,7 @@ import { PageConnect } from './pages/Connect';
 import { PageFetch } from './pages/Fetch';
 import { PageKnowledge, PageSource, PageSources, PageTopic } from './pages/Knowledge';
 import { PageIssue, PageMagazine } from './pages/Magazine';
+import { BrandMark } from './components/ui';
 import { PagePublish } from './pages/Publish';
 import { PageRemove } from './pages/Remove';
 import { PageRun, PageRuns } from './pages/Runs';
@@ -59,9 +60,9 @@ function Page({ hash }: { hash: string }) {
     case 'fetch': return <PageFetch />;
     case 'publish': return <PagePublish />;
     case 'remove': return <PageRemove />;
-    case 'magazine': return parts[1] ? <PageIssue route={parts[1]} /> : <PageMagazine />;
+    case 'magazine': return parts[1] ? <PageIssue route={parts[1]} /> : <PageMagazine key={params.get('q') || ''} q={params.get('q') || ''} />;
     case 'bot': return <PageBot />;
-    case 'runs': return <PageRuns />;
+    case 'runs': return <PageRuns key={params.get('q') || ''} q={params.get('q') || ''} />;
     case 'run': return <PageRun runId={parts[1]} />;
     default: return <p className="empty">페이지를 찾을 수 없습니다.</p>;
   }
@@ -128,13 +129,13 @@ export function App() {
         <button type="button" className="icon-btn" id="menu-open" aria-label="메뉴 열기" aria-controls="side" aria-expanded={menu} onClick={() => setMenu(true)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </button>
-        <a className="brand" href="#/"><span className="brand-mark">✦</span> dougle</a>
+        <a className="brand" href="#/"><BrandMark /> dougle</a>
         <ThemeButton theme={theme} onToggle={toggleTheme} />
       </header>
       <div className="shell">
         <nav className="side" id="side" aria-label="메뉴">
           <div className="side-head">
-            <a className="brand" href="#/" onClick={close}><span className="brand-mark">✦</span> dougle</a>
+            <a className="brand" href="#/" onClick={close}><BrandMark /> dougle</a>
             <ThemeButton theme={theme} onToggle={toggleTheme} />
             <button type="button" className="icon-btn" id="menu-close" aria-label="메뉴 닫기" onClick={close}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>

@@ -1,9 +1,11 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import css from '../app.css?raw';
+import { BrandMark } from '../components/ui';
 import { FlowGuide } from '../pages/common';
 
 afterEach(cleanup);
+const app = import.meta.glob(['../App.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 
 const block = (media: string) => {
   const start = css.indexOf(`@media (${media}) {`);
@@ -76,17 +78,29 @@ describe('버튼 크기와 자리', () => {
     expect(bot).toContain('<button type="button" className="icon-btn sm" data-dest="rename" title="이름 변경" aria-label="이름 변경" onClick={() => setRenaming(d.id)}><PencilIcon /></button>');
     // The connector notice's 재확인 stays words: its sentence names the button.
     expect(bot).toMatch(/className="mini" data-connector-recheck=""[^\n]*>재확인<\/button>/);
-    const runs = pages['../pages/Runs.tsx'];
-    expect(runs).toContain('className="icon-btn sm" data-page={t.page - 1} title="이전" aria-label="이전"');
-    expect(runs).toContain('<PrevIcon /></button>');
-    expect(runs).toContain('className="icon-btn sm" data-page={t.page + 1} title="다음" aria-label="다음"');
-    expect(runs).toContain('<NextIcon /></button>');
+    // 작업 기록 and 매거진 page with the one shared pager: ‹ and › are icon buttons named 이전 and 다음.
+    const ui = pages['../components/ui.tsx'];
+    expect(ui).toContain('className="icon-btn sm" data-page={page - 1} title="이전" aria-label="이전"');
+    expect(ui).toContain('<PrevIcon /></button>');
+    expect(ui).toContain('className="icon-btn sm" data-page={page + 1} title="다음" aria-label="다음"');
+    expect(ui).toContain('<NextIcon /></button>');
+    for (const page of ['../pages/Runs.tsx', '../pages/Magazine.tsx']) expect(pages[page]).toContain('<Pager page=');
   });
 });
 
-describe('모바일 로고', () => {
-  it('makes the star as tall as the letters in the phone top bar and leaves the wide logo as it was', () => {
-    expect(block('max-width: 860px')).toContain('.topbar .brand-mark { font-size: 20px; line-height: 1; }');
-    expect(css).toMatch(/^\.brand-mark \{ [^}]*width: 26px; height: 26px; border-radius: 8px; font-size: 14px;/m);
+describe('로고 별', () => {
+  it('draws the star as a centred shape of one size in the top bar, the menu drawer and the sidebar', () => {
+    render(<BrandMark />);
+    const mark = document.querySelector('.brand-mark') as HTMLElement;
+    expect([mark.getAttribute('aria-hidden'), mark.textContent]).toEqual(['true', '']);
+    const path = mark.querySelector('svg path')?.getAttribute('d') ?? '';
+    expect(mark.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 24 24');
+    // Its points touch the four edges of the 24 x 24 box at their middles, so the shape's box is the box's own.
+    expect(path).toBe('M12 0C12.9 7.6 16.4 11.1 24 12C16.4 12.9 12.9 16.4 12 24C11.1 16.4 7.6 12.9 0 12C7.6 11.1 11.1 7.6 12 0Z');
+    expect(css).toMatch(/^\.brand-mark \{ display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px;/m);
+    expect(css).toMatch(/^\.brand-mark svg \{ display: block; width: 14px; height: 14px; fill: currentColor; stroke: none; \}/m);
+    // No place sizes the star on its own any more (it used to be a ✦ character of 14px, 20px in the phone top bar).
+    expect(css).not.toMatch(/\.brand-mark \{[^}]*font-size/);
+    for (const text of Object.values(app)) expect(text).not.toContain('✦</span>');
   });
 });

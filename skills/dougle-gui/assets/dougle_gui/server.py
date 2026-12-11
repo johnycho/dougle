@@ -28,10 +28,10 @@ from . import __version__, account, bot
 from .account import AccountError
 from .bot import BotError, bot_status
 from .destinations import Destinations
-from .magazine import ISSUE_CSP, Magazine, MagazineError
+from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
-from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal
+from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal, search_runs
 from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
 
@@ -424,6 +424,10 @@ def make_handler(app: App):
             if path == "/api/slack/destinations":
                 return self._json(200, app.destinations.list())
             if path == "/api/magazine":
+                # ?q= narrows the list to the issues whose title or text holds every word of it.
+                q = (query.get("q") or [""])[0].strip()[:MAX_QUERY]
+                if q:
+                    return self._json(200, app.magazine.search(q, force=(query.get("refresh") or [""])[0] == "1"))
                 return self._json(200, app.magazine.overview(force=(query.get("refresh") or [""])[0] == "1"))
             if match := re.fullmatch(r"/api/magazine/(\d{1,20})", path):
                 # Only a page of the list (under the configured parent) is served.
@@ -435,7 +439,9 @@ def make_handler(app: App):
                 return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)
-                return self._json(200, [r.summary() for r in runs])
+                # ?q= keeps the jobs any run of which holds every word of it (its request, result, steps).
+                q = (query.get("q") or [""])[0].strip()[:MAX_QUERY]
+                return self._json(200, [r.summary() for r in (search_runs(runs, q) if q else runs)])
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})", path):
                 run = app.runner.runs.get(match.group(1))
                 if run is None:
