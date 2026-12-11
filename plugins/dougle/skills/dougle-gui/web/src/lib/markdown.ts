@@ -81,16 +81,18 @@ export function markdownBody(src: string | null | undefined): string {
 }
 export const markdown = (src: string | null | undefined) => `<div class="md">${markdownBody(src)}</div>`;
 
-// Table cells wrap only between words. A short word joined by - / . : (package name, commit, date) would
-// otherwise break after its hyphen or slash, so it is kept whole; a longer one (repo path) may break there,
-// and one longer than 30 characters (URL) anywhere, instead of widening the table.
-export const TOKEN_TEXT = /\S{31,}|\S[-/.:]\S/;
+// Table cells wrap only between words. A short word joined by - / . : · or opening a bracket (package name, commit,
+// date, "검수·검품", "철회(withdrawn)") would otherwise break after its hyphen or slash or before its bracket, so it is kept
+// whole; a longer one (repo path) may break there, and one longer than 30 characters (URL) anywhere, instead of
+// widening the table.
+const JOINED = /\S[-/.:·(]\S/;
+export const TOKEN_TEXT = /\S{31,}|\S[-/.:·(]\S/;
 export type TokenPart = { text: string; cls: '' | 'long' | 'nowrap' };
 export function tokenParts(text: string): TokenPart[] {
   if (!TOKEN_TEXT.test(text)) return [{ text, cls: '' }];
   return text.split(/(\s+)/).map(word => ({
     text: word,
-    cls: word.length > 30 ? 'long' : word.length <= 20 && /\S[-/.:]\S/.test(word) ? 'nowrap' : '',
+    cls: word.length > 30 ? 'long' : word.length <= 20 && JOINED.test(word) ? 'nowrap' : '',
   }));
 }
 // The same rule for the cells of tables drawn from HTML (an answer's Markdown table), done once per cell.

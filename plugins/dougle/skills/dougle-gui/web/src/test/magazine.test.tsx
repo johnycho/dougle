@@ -293,10 +293,10 @@ describe('매거진 보기', () => {
     expect(phone).toMatch(/:root body\{font-size:15px;line-height:1\.6\}/);
     expect(phone).toMatch(/:root h1\{font-size:1\.45em/);
     expect(phone).toMatch(/:root article\{padding:16px 12px 28px\}/);
-    expect(phone).toMatch(/:root table\{display:block;max-width:100%;overflow-x:auto/);
+    expect(phone).toMatch(/:root table\{display:block;width:auto;max-width:100%;overflow-x:auto/);
     expect(phone).toMatch(/:root figure svg,:root figure img\{width:100%;max-width:100%;height:auto/);
     // Light and dark stay the issue's own: the phone view sets no colour but the muted hint that follows the issue.
-    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888']);
+    expect(PHONE_CSS.match(/#[0-9a-f]{3,6}\b/gi)).toEqual(['#888', '#888']);
     expect(doc.documentElement.getAttribute('data-theme')).toBe('light');
   });
 

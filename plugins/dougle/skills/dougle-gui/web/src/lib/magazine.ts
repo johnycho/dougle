@@ -1,4 +1,6 @@
 import { local, token } from './api';
+import { keepTokens } from './markdown';
+import { fitTables, HINT_CLASS, NARROW_ATTR } from './tables';
 
 // The server's magazine shapes (GET /api/magazine).
 export interface Issue {
@@ -123,8 +125,10 @@ export function prepareIssue(doc: Document, theme: string) {
 // A phone view for every issue, put into the frame by the GUI (the issue file stays as written). The media query is
 // read against the frame's own width, so a wide screen keeps the issue's design. The phone browser does not enlarge
 // the text on its own; the body is 15px with a 1.6 line height and the headings shrink with it; the margins get
-// narrower; a table scrolls sideways inside its own box; a diagram or screenshot takes the full width, and a tap
-// shows it larger in a box that scrolls sideways (see `toggleZoom`). `:root` puts these rules above the issue's own.
+// narrower; a table's columns keep a minimum width (label column 6em, others 7em, a column of short values as
+// narrow as its text, see lib/tables.ts) and the table scrolls sideways inside its own box under a line saying so;
+// a diagram or screenshot takes the full width, and a tap shows it larger in a box that scrolls sideways (see
+// `toggleZoom`). `:root` puts these rules above the issue's own.
 export const PHONE_STYLE_ID = 'dougle-phone';
 export const ZOOM_ATTR = 'data-dougle-zoom';
 export const PHONE_CSS = `
@@ -136,8 +140,12 @@ export const PHONE_CSS = `
 :root h2{font-size:1.2em;margin:1.6em 0 .5em}
 :root h3{font-size:1.05em;margin:1.2em 0 .35em}
 :root .lead{font-size:1.05em;margin:0 0 1.2em}
-:root table{display:block;max-width:100%;overflow-x:auto;font-size:.85em}
-:root th,:root td{padding:4px 7px}
+:root table{display:block;width:auto;max-width:100%;overflow-x:auto;font-size:.85em}
+:root th,:root td{padding:4px 7px;min-width:7em;word-break:keep-all;overflow-wrap:break-word}
+:root tr>:first-child{min-width:6em}
+:root th[${NARROW_ATTR}],:root td[${NARROW_ATTR}]{min-width:0;white-space:nowrap}
+:root td .nowrap,:root th .nowrap{white-space:nowrap}
+:root td .long,:root th .long{overflow-wrap:anywhere}
 :root pre{font-size:.85em;overflow-x:auto}
 :root aside{padding:10px 12px}
 :root figure{margin:1.2em 0;max-width:100%}
@@ -147,13 +155,18 @@ export const PHONE_CSS = `
 }
 :root figure[${ZOOM_ATTR}]{overflow-x:auto;overscroll-behavior-x:contain}
 :root figure[${ZOOM_ATTR}] svg,:root figure[${ZOOM_ATTR}] img{max-width:none;cursor:zoom-out}
+:root .${HINT_CLASS}{margin:1em 0 -.6em;font-size:.8em;color:var(--muted,#888)}
 `;
 export function fitIssueToPhone(doc: Document) {
-  if (doc.getElementById(PHONE_STYLE_ID)) return;
-  const style = doc.createElement('style');
-  style.id = PHONE_STYLE_ID;
-  style.textContent = PHONE_CSS;
-  (doc.head || doc.documentElement).appendChild(style);
+  if (!doc.getElementById(PHONE_STYLE_ID)) {
+    const style = doc.createElement('style');
+    style.id = PHONE_STYLE_ID;
+    style.textContent = PHONE_CSS;
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+  // Table cells keep a short token whole and let a word over 30 characters break, as the GUI's own tables do.
+  if (doc.body) keepTokens(doc.body);
+  fitTables(doc);
 }
 
 // The width a picture was drawn for: a screenshot's pixels, a diagram's width (or its viewBox).
