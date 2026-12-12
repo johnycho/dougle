@@ -63,8 +63,8 @@ export function PagePublish() {
         {local.length ? <>
           <HintList summary="내 PC에서 직접 연결한 토픽입니다." points={['고르면 그 토픽만 올리고, 고르지 않으면 패키지 이름에 해당하는 지식을 올립니다.', '이미 공유한 토픽도 여기 보일 수 있으며, 다시 공유하면 바뀐 부분만 올라갑니다.']} />
           <div className="picks">{local.map((t, i) => (
-            <label className="pick" key={i}><input type="checkbox" name="topic" value={t.title} checked={picked.includes(t.title)}
-              onChange={ev => setPicked(ev.target.checked ? [...picked, t.title] : picked.filter(x => x !== t.title))} />{` ${t.title} `}<span className="chip">{`claim ${t.claims}`}</span></label>
+            <label className="pick pick-row" key={i}><input type="checkbox" name="topic" value={t.title} checked={picked.includes(t.title)}
+              onChange={ev => setPicked(ev.target.checked ? [...picked, t.title] : picked.filter(x => x !== t.title))} /><span className="pick-title">{t.title}</span>{' '}<span className="chip">{`claim ${t.claims}`}</span></label>
           ))}</div>
         </> : <p className="hint" style={{ marginTop: 0 }}>내 PC에서 직접 연결한 토픽이 없습니다. 지금 있는 지식은 모두 팀 저장소에서 가져온 것입니다. <a href="#/connect">연결하기</a>로 자료를 연결하면 여기 표시됩니다.</p>}
         <div className="actions"><button className="primary">게시 준비</button></div></form>
