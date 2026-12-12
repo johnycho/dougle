@@ -92,25 +92,69 @@ describe('보류 항목 고치기 흐름', () => {
     expect(document.querySelector('.plan')).toBeNull();
   });
 
-  it('cancelling a proposal sends nothing to the server', async () => {
+  it('opens the proposals the preparation made at once, applies an approved one, and picks the item once it compares clean', async () => {
     FakeSource.all = [];
     vi.stubGlobal('EventSource', FakeSource);
+    const state = { apply: 'running' };
+    const own = { action: 'edit', path: 'knowledge/x.md', original: '보고 홍길동', proposed: '보고 담당자', summary: '이름을 역할로', reason: '직원 이름 포함' };
+    const plan: Plan = { ...PLAN, add: [PLAN.add[0], { ...PLAN.add[1], proposal: own as Plan['add'][0]['proposal'] },
+      { id: 'x/C03', kind: 'claim', change: 'new', statement: '형식이 틀린 수정안', hold: '보안 세부', proposal_invalid: true }] };
     const calls = stubFetch({
-      '/api/runs': [run(PREP, 'prepare', 'done'), run(FIX, 'fix', 'done', PREP)],
+      '/api/runs': [run(PREP, 'prepare', 'done')],
       [`/api/runs/${PREP}`]: run(PREP, 'prepare', 'done'),
-      [`/api/runs/${PREP}/plan`]: PLAN,
-      [`/api/runs/${FIX}`]: run(FIX, 'fix', 'done', PREP),
-      [`/api/runs/${FIX}/fix`]: { run: FIX, parent: PREP, items: [
-        { id: 'x/C02', action: 'edit', original: '보고 홍길동', proposed: '보고 담당자' }] },
+      [`/api/runs/${PREP}/plan`]: plan,
+      [`/api/runs/${PREP}/fix/apply`]: run(APPLY, 'prepare', 'running', PREP),
+      [`/api/runs/${APPLY}`]: () => run(APPLY, 'prepare', state.apply, PREP),
+      // Compared again after the approved wording went in: the item is no longer held.
+      [`/api/runs/${APPLY}/plan`]: { ...PLAN, add: [PLAN.add[0], { ...PLAN.add[1], hold: '' }] },
     });
     await act(async () => { render(<Chain rootId={PREP} />); });
     await settle();
-    await act(async () => { FakeSource.end(PREP); FakeSource.end(FIX); });
+    await act(async () => { FakeSource.end(PREP); });
     await settle();
-    const before = calls.length;
-    await act(async () => { fireEvent.click(document.querySelector('[data-fix-cancel]') as HTMLButtonElement); });
-    expect(document.querySelector('tr.fix-row')).toBeNull();
-    expect(calls.slice(before).filter(c => c.method === 'POST')).toEqual([]);
-    expect((document.querySelector('tr[data-id="x/C02"] input') as HTMLInputElement).checked).toBe(false);
+    const box = (id: string) => document.querySelector(`tr[data-id="${id}"] input`) as HTMLInputElement;
+    // No 고치기 needed and no extra run: the proposal is under its row from the start, the item still unpicked.
+    const proposal = document.querySelector('tr.fix-row [data-fix="x/C02"]') as HTMLElement;
+    expect(proposal).not.toBeNull();
+    expect(proposal.querySelector('[data-side="before"] del')?.textContent).toBe('홍길동');
+    expect(document.querySelector('[data-fix-item="x/C02"]')).toBeNull();
+    expect(box('x/C02').checked).toBe(false);
+    expect(calls.filter(c => c.method === 'POST')).toEqual([]);
+    // A proposal the server could not use falls back to 고치기.
+    expect(document.querySelector('[data-fix-item="x/C03"]')).not.toBeNull();
+    expect(document.querySelector('tr.fix-row [data-fix="x/C03"]')).toBeNull();
+
+    // Approving the only open proposal applies it at once, naming the preparation as its source.
+    await act(async () => { fireEvent.click(proposal.querySelector('[data-fix-approve]') as HTMLButtonElement); });
+    await settle();
+    const apply = calls.find(c => c.url === `/api/runs/${PREP}/fix/apply`);
+    expect(apply?.body).toEqual({ picks: [{ run: PREP, id: 'x/C02' }] });
+    expect(document.querySelector('.plan')).toBeNull();
+
+    state.apply = 'done';
+    await act(async () => { FakeSource.end(APPLY); });
+    await settle();
+    expect(box('x/C02').checked).toBe(true);
+    expect(document.querySelector('tr[data-id="x/C02"] [data-state="ok"]')).not.toBeNull();
+  });
+
+  it('a later fix run’s proposal (다시 제안) replaces the preparation’s own', async () => {
+    FakeSource.all = [];
+    vi.stubGlobal('EventSource', FakeSource);
+    const own = { action: 'edit', original: '보고 홍길동', proposed: '보고 담당자' } as Plan['add'][0]['proposal'];
+    stubFetch({
+      '/api/runs': [run(PREP, 'prepare', 'done'), run(FIX, 'fix', 'done', PREP)],
+      [`/api/runs/${PREP}`]: run(PREP, 'prepare', 'done'),
+      [`/api/runs/${PREP}/plan`]: { ...PLAN, add: [PLAN.add[0], { ...PLAN.add[1], proposal: own }] },
+      [`/api/runs/${FIX}`]: run(FIX, 'fix', 'done', PREP),
+      [`/api/runs/${FIX}/fix`]: { run: FIX, parent: PREP, items: [
+        { id: 'x/C02', action: 'edit', original: '보고 홍길동', proposed: '보고 입고 운영 담당' }] },
+    });
+    await act(async () => { render(<Chain rootId={PREP} />); });
+    await settle();
+    // Either order of finishing ends with the fix run's proposal.
+    await act(async () => { FakeSource.end(FIX); FakeSource.end(PREP); });
+    await settle();
+    expect(document.querySelector('tr.fix-row [data-side="after"]')?.textContent).toBe('보고 입고 운영 담당');
   });
 });

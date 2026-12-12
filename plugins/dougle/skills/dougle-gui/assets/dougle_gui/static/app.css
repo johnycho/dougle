@@ -552,18 +552,26 @@ table.list td.num { margin: 0; font-size: inherit; }
 .plan-table tr.held > td { background: color-mix(in srgb, var(--warn-soft) 45%, transparent); }
 .chip.hold-badge { white-space: normal; border-radius: 8px; line-height: 1.45; }
 .hold-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
-/* A proposal under its row: the original and the proposal side by side (stacked on a phone), removed words struck
-   in the original and added words marked in the proposal, then the decision buttons. */
-.plan-table tr.fix-row > td { background: var(--panel-2); padding: 12px 14px; }
+/* A proposal under its item, part of it: no line between the item's row and the proposal's, the held tint carried
+   on, the line only after both. The box starts under the id column (past the check box) with 12px above and below,
+   its own border inside the row. One heading line ('수정 제안', what changed, the hold reason it removes), the
+   original and the new wording side by side (stacked on a phone) with removed words struck and added words marked,
+   then the note's path and small buttons at the right, 승인 first. */
+.plan-table tr.has-fix > td { border-bottom: none; }
+.plan-table tr.fix-row > td { padding: 3px 10px 12px 50px; }
 .plan-table tr.fix-row:hover { background: none; }
-.fix-review .fix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.fix-review .hint { margin: 4px 0 0; }
+.fix-review { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.fix-review .fix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; line-height: 1.5; }
+.fix-review .fix-summary { font-size: 13px; }
+.fix-review .fix-reason { color: var(--muted); font-size: 12px; }
 .fix-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
 .fix-label { color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
-.fix-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.fix-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
 .fix-text del { background: var(--bad-soft); color: var(--bad); text-decoration: line-through; }
 .fix-text ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; }
-.fix-review .actions { margin-top: 10px; }
+.fix-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; }
+.fix-foot .fix-path { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.fix-foot .actions { margin: 0 0 0 auto; gap: 6px; }
 .fix-apply { margin-top: 8px; }
 /* A package's manifest table in the fetch list: narrow labels, compact lists. */
 table.pkg-info { margin-top: 10px; font-size: 13px; }
@@ -694,12 +702,14 @@ table.pkg-info details ul { margin-top: 4px; }
   .plan-scroll > table.list > thead:has(th[data-card="check"]) { position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line); }
   .plan-table .plan-msg { order: -3; flex: 1 0 100%; min-width: 0; }
   .plan-table tr.held > td { background: none; }
-  .table-scroll > table.list.plan-table > tbody > tr.fix-row { display: block; padding: 0 0 12px 30px; }
-  .table-scroll > table.list.plan-table > tbody > tr.fix-row > td { display: block; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+  /* The proposal stays inside its item's card: the item's line moves below the proposal. */
+  .table-scroll > table.list.plan-table > tbody > tr.has-fix { border-bottom: none; padding-bottom: 0; }
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row { display: block; padding: 12px 0 12px 30px; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row:last-child { border-bottom: none; }
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row > td { display: block; padding: 0; }
+  /* The card's column-name label would take an empty line above the box. */
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row > td::before { content: none; }
   .fix-diff { grid-template-columns: minmax(0, 1fr); }
-  /* The four decisions two by two, approval last (bottom right). */
-  .fix-review .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .fix-review .actions > .chip { justify-self: start; align-self: center; }
   .filter-chip { min-height: 38px; padding: 4px 14px; }
   /* A placeholder longer than its field ends in an ellipsis. */
   input[type=text] { text-overflow: ellipsis; }

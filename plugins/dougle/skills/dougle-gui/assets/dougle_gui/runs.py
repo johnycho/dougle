@@ -160,14 +160,30 @@ FIX_PROPOSE_BLOCKED = (
     "MultiEdit(~/.dougle/**)",
     "NotebookEdit",
 )
-FIX_PROPOSE_TEXT = (
-    "사용자가 Dougle GUI의 원격 비교 결과에서 아래 보류 항목의 수정안을 요청했습니다. 이번 실행은 수정안만 만듭니다. "
-    "로컬 지식(~/.dougle)과 원격 저장소에는 쓰지 마세요. 항목마다 로컬 지식에서 그 claim(또는 source 기록)을 다시 읽고, "
+# How a proposal is made, shared by the preparation (which proposes for every item it holds) and a fix run.
+FIX_RULE = (
+    "항목마다 로컬 지식에서 그 claim(또는 source 기록)을 다시 읽고, "
     "보류 이유를 없애는 가장 작은 표현 수정을 제안하세요. 직원·고객 이름, 등록되지 않은 채널 ID·메시지 번호 같은 식별자는 "
     "지우거나 일반화하고(예: \"Slack 문의, 비공개 처리\"), 보안 세부는 동작 방식 대신 목적 수준으로 줄이거나 뺍니다. "
     "claim ID, 사실의 의미, 조건·예외·의존관계, 근거 출처·위치·리비전, 관측 시각은 바꾸지 않습니다. 의미나 근거를 지키며 "
     "고칠 수 없으면 수정하지 말고 이번 공유에서 빼자고 제안하세요(action=exclude). 수정안도 공유 규칙의 의미 검토 기준을 "
     "통과해야 합니다. 답변 본문에는 민감한 값을 다시 쓰지 말고, 항목별로 무엇을 어떻게 바꾸자고 했는지만 짧게 알려 주세요."
+)
+FIX_PROPOSE_TEXT = (
+    "사용자가 Dougle GUI의 원격 비교 결과에서 아래 보류 항목의 수정안을 요청했습니다. 이번 실행은 수정안만 만듭니다. "
+    "로컬 지식(~/.dougle)과 원격 저장소에는 쓰지 마세요. " + FIX_RULE
+)
+# The preparation proposes a fix for each item it holds in the same run and the same file, so the comparison opens
+# with the proposals already beside the held rows; asking for one later is the fallback.
+PLAN_PROPOSAL_NOTE = (
+    "보류(hold)한 add 항목마다 같은 실행에서 수정안도 만들어 그 항목의 \"proposal\" 필드에 적으세요. 사용자가 따로 요청하지 "
+    "않아도 비교 결과에서 바로 원문과 비교해 승인할 수 있게 하려는 것입니다. 수정안은 이 비교 파일에만 쓰고 노트는 바꾸지 "
+    "마세요. 반영은 사용자가 항목마다 승인한 뒤에만 합니다. "
+    "형식: \"proposal\":{\"action\":\"edit 또는 exclude\",\"path\":\"<~/.dougle 아래 노트의 상대 경로>\","
+    "\"original\":\"<노트에 지금 저장된, 바뀌는 줄 전체의 원문 그대로>\",\"proposed\":\"<그 줄들을 바꿀 글(action=edit일 때만)>\","
+    "\"summary\":\"<무엇을 어떻게 바꿨는지 한 줄>\",\"reason\":\"<없앤 보류 이유, 또는 고칠 수 없는 이유>\"}. "
+    "original 은 반영할 때 노트에서 그대로 찾아 바꿀 수 있도록 줄 단위로 정확히 옮기고, 글마다 4000자를 넘기지 마세요. "
+    "이번 실행에서 수정안을 만들 수 없는 항목은 proposal 을 빼세요. " + FIX_RULE
 )
 FIX_AGAIN_NOTE = "\n\n앞서 낸 수정안은 사용자가 받아들이지 않았습니다. 같은 수정안을 되풀이하지 말고 다른 방식으로 다시 제안하세요."
 FIX_FILE_NOTE = (
@@ -186,6 +202,28 @@ FIX_APPLY_TEXT = (
     "claim의 이력에 '공유를 위해 표현 수정(사용자 승인)'과 날짜를 남깁니다. 목록 밖의 항목은 건드리지 마세요. 반영이 끝나면 "
     "같은 범위로 게시 준비를 다시 하세요."
 )
+
+
+def _proposal(item) -> dict | None:
+    """A fix proposal (from a fix run's file or a plan item's `proposal`) reduced to its fields, or None if malformed.
+
+    The original is matched against the note when applied, so a cut text is refused rather than shortened."""
+    if not isinstance(item, dict) or item.get("action") not in FIX_ACTIONS:
+        return None
+    texts = {name: item.get(name) if isinstance(item.get(name), str) else "" for name in ("original", "proposed")}
+    if any(len(t) > MAX_FIX_TEXT for t in texts.values()):
+        return None
+    if item["action"] == "edit" and (not texts["original"].strip() or not texts["proposed"].strip()
+                                     or texts["proposed"] == texts["original"]):
+        return None
+    return {
+        "action": item["action"],
+        "path": " ".join(str(item.get("path") or "").split())[:300],
+        "original": texts["original"],
+        "proposed": texts["proposed"] if item["action"] == "edit" else "",
+        "summary": " ".join(str(item.get("summary") or "").split())[:300],
+        "reason": " ".join(str(item.get("reason") or "").split())[:300],
+    }
 
 # A `claude -p` run has no one to answer AskUserQuestion, so it is blocked and the model is told how to ask instead.
 NO_PROMPT_TOOLS = ("AskUserQuestion",)
@@ -673,14 +711,23 @@ class Runner:
                 if match := HOLD_PREFIX.match(statement):
                     hold = hold or " ".join((match.group(1) or "").split()) or "보류"
                     statement = statement[match.end():]
-                plan[group].append({
+                entry = {
                     "id": item_id,
                     "kind": "source" if item.get("kind") == "source" else "claim",
                     "change": str(item.get("change") or "")[:20],
                     "statement": statement[:500],
                     "reason": " ".join(str(item.get("reason") or "").split())[:300],
                     "hold": hold[:MAX_HOLD],
-                })
+                }
+                # The proposal the preparation made for a held item. A malformed one is left out (and marked) rather
+                # than refusing the comparison: the row then offers 고치기 to ask for one again.
+                if group == "add" and entry["hold"] and item.get("proposal") is not None:
+                    proposal = _proposal(item["proposal"])
+                    if proposal is None:
+                        entry["proposal_invalid"] = True
+                    else:
+                        entry["proposal"] = proposal
+                plan[group].append(entry)
         remote_new = data.get("remote_new")
         plan["remote_new"] = remote_new if isinstance(remote_new, int) and remote_new >= 0 else 0
         return plan
@@ -777,43 +824,40 @@ class Runner:
             raise RunError("fix_invalid", 422)
         out, seen = [], set()
         for item in items:
-            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item.get("action") not in FIX_ACTIONS:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                 raise RunError("fix_invalid", 422)
-            texts = {name: item.get(name) if isinstance(item.get(name), str) else "" for name in ("original", "proposed")}
+            proposal = _proposal(item)
             item_id = item["id"].strip()[:200]
-            # The original is matched against the note when applied, so a cut text is refused rather than shortened.
-            if (not item_id or item_id in seen or any(len(t) > MAX_FIX_TEXT for t in texts.values())
-                    or (item["action"] == "edit" and (not texts["proposed"].strip() or texts["proposed"] == texts["original"]
-                                                      or not texts["original"].strip()))):
+            if proposal is None or not item_id or item_id in seen:
                 raise RunError("fix_invalid", 422)
             seen.add(item_id)
-            out.append({
-                "id": item_id,
-                "action": item["action"],
-                "path": " ".join(str(item.get("path") or "").split())[:300],
-                "original": texts["original"],
-                "proposed": texts["proposed"] if item["action"] == "edit" else "",
-                "summary": " ".join(str(item.get("summary") or "").split())[:300],
-                "reason": " ".join(str(item.get("reason") or "").split())[:300],
-            })
+            out.append({"id": item_id, **proposal})
         return {"run": run.id, "parent": run.parent, "items": out}
 
     def apply_fix(self, run_id: str, picks: list) -> Run:
         """Apply the proposals the user approved, then prepare again in the same session (remote writes blocked).
 
-        Each pick names a finished fix run of this preparation and an item it proposed to edit; the texts come from
-        that run's file, never from the request."""
+        Each pick names an item proposed for editing and where the proposal came from: the preparation itself (the
+        proposal in its comparison) or a finished fix run of it. The texts come from that file, never from the
+        request."""
         parent = self._open_preparation(run_id)
         if not isinstance(picks, list) or not picks:
             raise RunError("fix_empty")
         if len(picks) > MAX_FIX_ITEMS:
             raise RunError("fix_selection_invalid")
         chosen: dict[str, dict] = {}
+        planned = None
         for pick in picks:
-            fix_run = self.runs.get(str(pick.get("run", ""))) if isinstance(pick, dict) else None
-            if (fix_run is None or fix_run.phase != "fix" or fix_run.parent != parent.id or fix_run.status != "done"):
-                raise RunError("fix_selection_invalid")
-            item = next((i for i in self.fix(fix_run.id)["items"] if i["id"] == pick.get("id")), None)
+            source = str(pick.get("run", "")) if isinstance(pick, dict) else ""
+            if source == parent.id:
+                if planned is None:
+                    planned = [{"id": i["id"], **i["proposal"]} for i in self.plan(parent.id)["add"] if i.get("proposal")]
+                item = next((i for i in planned if i["id"] == pick.get("id")), None)
+            else:
+                fix_run = self.runs.get(source)
+                if fix_run is None or fix_run.phase != "fix" or fix_run.parent != parent.id or fix_run.status != "done":
+                    raise RunError("fix_selection_invalid")
+                item = next((i for i in self.fix(fix_run.id)["items"] if i["id"] == pick.get("id")), None)
             if item is None or item["action"] != "edit" or item["id"] in chosen:
                 raise RunError("fix_selection_invalid")
             chosen[item["id"]] = item
@@ -872,8 +916,8 @@ class Runner:
                     os.chmod(self.plan_dir, 0o700)
                 except OSError as exc:
                     raise RunError("plan_dir_unavailable", 503) from exc
-                note = PUBLISH_PLAN_NOTE if plan else FIX_FILE_NOTE
-                prompt = f"{prompt}\n\n{note.format(path=path)}"
+                note = PUBLISH_PLAN_NOTE.format(path=path) + f"\n{PLAN_PROPOSAL_NOTE}" if plan else FIX_FILE_NOTE.format(path=path)
+                prompt = f"{prompt}\n\n{note}"
                 # A rule path starting with // is absolute; only this run's plan or proposal file may be written there.
                 allow = (*allow, f"Write(/{path})")
             run = Run(

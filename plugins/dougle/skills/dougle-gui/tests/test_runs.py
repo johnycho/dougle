@@ -358,6 +358,38 @@ def test_held_items_carry_their_reason_apart_from_the_statement(fake_claude, tmp
         ("보안 세부", "토큰 검증 방식"), ("보류", "출처")]
 
 
+def test_the_preparation_proposes_fixes_for_its_held_items_and_they_can_be_applied(fake_claude, tmp_path):
+    import json
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    prompt = calls()[0][calls()[0].index("-p") + 1]
+    # The same run is asked for the proposals, into the comparison file only; no extra run is started.
+    assert '"proposal"' in prompt and "노트는 바꾸지 마세요" in prompt and "가장 작은 표현 수정" in prompt
+    edit = {k: v for k, v in EDIT_C02.items() if k != "id"}
+    plan = _held_plan()
+    plan["add"][1]["proposal"] = edit
+    plan["add"][2]["proposal"] = {**edit, "proposed": edit["original"]}  # malformed: offered 고치기 instead
+    plan["add"][0]["proposal"] = edit  # not held: ignored
+    plan["add"][3]["proposal"] = {"action": "exclude", "reason": "C11에만 쓰이는 출처"}
+    (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(plan), encoding="utf-8")
+    add = {i["id"]: i for i in runner.plan(prepare.id)["add"]}
+    assert add["S001/C02"]["proposal"]["proposed"] == EDIT_C02["proposed"] and "proposal_invalid" not in add["S001/C02"]
+    assert "proposal" not in add["S001/C03"] and add["S001/C03"]["proposal_invalid"] is True
+    assert "proposal" not in add["S001/C01"] and add["S002"]["proposal"]["action"] == "exclude"
+    # An approval names the preparation itself as the proposal's source; an exclude or a missing one is refused.
+    for picks in ([{"run": prepare.id, "id": "S002"}], [{"run": prepare.id, "id": "S001/C03"}],
+                  [{"run": prepare.id, "id": "S001/C01"}]):
+        with pytest.raises(RunError) as err:
+            runner.apply_fix(prepare.id, picks)
+        assert err.value.code == "fix_selection_invalid"
+    assert len(calls()) == 1
+    apply = wait(runner.apply_fix(prepare.id, [{"run": prepare.id, "id": "S001/C02"}]))
+    text = calls()[-1][calls()[-1].index("-p") + 1]
+    assert apply.phase == "prepare" and apply.parent == prepare.id and apply.title == "수정안 반영: S001/C02"
+    assert "홍길동 님이 보고한" in text and "담당자가 보고한" in text and '"proposal"' in text
+
+
 def test_a_fix_proposal_reads_only_and_writes_its_own_file(fake_claude, tmp_path):
     import json
     binary, calls = fake_claude

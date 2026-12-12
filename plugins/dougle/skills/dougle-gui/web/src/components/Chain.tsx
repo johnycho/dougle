@@ -86,7 +86,7 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
     ids: [] as string[],
     reports: new Map<string, RunReport>(),
     confirm: null as null | { id: string; plan: Plan | null },
-    // Proposals of the fix runs after the shown comparison, by item (a later run's proposal replaces an earlier one).
+    // Proposals by item: the shown comparison's own, then its fix runs' (a later run's proposal replaces an earlier one).
     proposals: {} as Record<string, Proposal>,
     fixErrors: [] as Err[],
     follow: null as Run | null,
@@ -111,8 +111,12 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
     let plan: Plan | null = null;
     try { plan = await api<Plan>(`/api/runs/${done.id}/plan`); } catch (_) { /* no comparison file: confirm the whole report */ }
     if (s.ids[mainIndex()] !== done.id) return;
-    // The plan goes right under the preparation; fix runs and the follow-up box come after it.
+    // The plan goes right under the preparation; fix runs and the follow-up box come after it. The proposals the
+    // preparation made for its held items open at once; one from a later fix run (다시 제안) replaces them.
     s.confirm = { id: done.id, plan };
+    plan?.add.forEach(item => {
+      if (item.proposal && !s.proposals[item.id]) s.proposals = { ...s.proposals, [item.id]: { ...item.proposal, id: item.id, run: done.id } };
+    });
     redraw();
   };
   const loadProposals = async (id: string) => {

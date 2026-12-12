@@ -8,16 +8,23 @@ import { ErrorBox, ListTable } from './ui';
 // counted, never offered for deletion. Publishing asks once more with the exact picked list.
 //
 // An item the review or the sensitive-data scan held back shows its reason and starts unpicked; picking it asks once.
-// 고치기 asks the preparation's session for replacement wording (a run that changes nothing); the proposal opens under
-// its row, the original and the proposal side by side. Only approved proposals are applied, by another preparation
-// that then compares again; 제외 leaves the item out of this publish.
+// The preparation proposes replacement wording for each held item in the same run, so the proposal is open under its
+// row from the start, the original and the new wording side by side. Only approved proposals are applied, by another
+// preparation that then compares again; 다시 제안 asks the session for another one (a run that changes nothing) and 제외
+// leaves the item out of this publish. 고치기 is only the fallback for an item that came without a usable proposal.
 const PLAN_CHANGE: Record<string, string> = { new: '새 항목', changed: '바뀜', conflict: '충돌(양쪽 모두 올림)' };
-export interface PlanItem { id: string; kind?: string; change?: string; statement: string; reason?: string; hold?: string }
+type ProposalText = Omit<Proposal, 'id' | 'run'>;
+export interface PlanItem {
+  id: string; kind?: string; change?: string; statement: string; reason?: string; hold?: string;
+  // The preparation's own proposal for a held item; `proposal_invalid` when it wrote one the server could not use.
+  proposal?: ProposalText; proposal_invalid?: boolean;
+}
 export interface Plan {
   repository?: string; branch?: string; package?: string; remote_commit?: string;
   add: PlanItem[]; remove: PlanItem[]; kept: PlanItem[]; remote_new?: number;
 }
-// A proposal from a fix run (`run`): replacement wording, or leaving the item out when it cannot be fixed.
+// A proposal from the preparation or a fix run (`run`): replacement wording, or leaving the item out when it cannot
+// be fixed.
 export interface Proposal { id: string; run: string; action: 'edit' | 'exclude'; path?: string; original: string; proposed: string; summary?: string; reason?: string }
 export interface FixPick { run: string; id: string }
 type Group = 'add' | 'remove';
@@ -48,26 +55,31 @@ const idParts = (id: string) => id.split('/').map((part, i, all) => <Fragment ke
 
 const pieces = (list: Piece[]) => list.map((p, i) => p.kind === 'del' ? <del key={i}>{p.text}</del> : p.kind === 'ins' ? <ins key={i}>{p.text}</ins> : <Fragment key={i}>{p.text}</Fragment>);
 
-function FixReview({ p, approved, busy, onApprove, onUndo, onAgain, onExclude, onCancel }: {
+// One heading ('수정 제안') with what changed and the hold reason it removes on the same line; then the two texts,
+// '원문' and '바꿀 내용', and small buttons at the right: 승인 first. No 취소: the proposal is there from the start, and
+// an item is set aside with 제외 (undone from its row).
+function FixReview({ p, approved, busy, onApprove, onUndo, onAgain, onExclude }: {
   p: Proposal; approved: boolean; busy: boolean;
-  onApprove: () => void; onUndo: () => void; onAgain: () => void; onExclude: () => void; onCancel: () => void;
+  onApprove: () => void; onUndo: () => void; onAgain: () => void; onExclude: () => void;
 }) {
   const diff = p.action === 'edit' ? diffWords(p.original, p.proposed) : null;
   return (
     <div className="fix-review" data-fix={p.id}>
-      <div className="fix-head"><strong>{diff ? '수정안' : '이번 공유에서 빼기 제안'}</strong>{p.summary ? <span>{p.summary}</span> : null}</div>
-      {p.reason ? <p className="hint">{diff ? `없앤 보류 이유: ${p.reason}` : `고칠 수 없는 이유: ${p.reason}`}</p> : null}
+      <div className="fix-head"><strong>{diff ? '수정 제안' : '이번 공유에서 빼기 제안'}</strong>
+        {p.summary ? <span className="fix-summary">{p.summary}</span> : null}
+        {p.reason ? <span className="fix-reason">{diff ? `해소한 보류 이유: ${p.reason}` : `고칠 수 없는 이유: ${p.reason}`}</span> : null}</div>
       {diff ? <div className="fix-diff">
         <div className="fix-side"><div className="fix-label">원문</div><div className="fix-text" data-side="before">{pieces(diff.before)}</div></div>
-        <div className="fix-side"><div className="fix-label">수정안</div><div className="fix-text" data-side="after">{pieces(diff.after)}</div></div>
+        <div className="fix-side"><div className="fix-label">바꿀 내용</div><div className="fix-text" data-side="after">{pieces(diff.after)}</div></div>
       </div> : null}
-      {p.path ? <p className="hint fix-path">노트 <code>{p.path}</code></p> : null}
-      <div className="actions">{approved
-        ? <><span className="chip ok">승인함</span><button type="button" data-fix-undo="" onClick={onUndo}>승인 취소</button></>
-        : <><button type="button" data-fix-cancel="" onClick={onCancel}>취소</button>
-          <button type="button" data-fix-exclude="" onClick={onExclude}>제외</button>
-          <button type="button" data-fix-again="" disabled={busy} onClick={onAgain}>다시 제안</button>
-          {diff ? <button type="button" className="primary" data-fix-approve="" onClick={onApprove}>승인</button> : null}</>}</div>
+      <div className="fix-foot">
+        {p.path ? <span className="hint fix-path">노트 <code>{p.path}</code></span> : null}
+        <div className="actions">{approved
+          ? <><span className="chip ok">승인함</span><button type="button" className="mini" data-fix-undo="" onClick={onUndo}>승인 취소</button></>
+          : <>{diff ? <button type="button" className="mini primary" data-fix-approve="" onClick={onApprove}>승인</button> : null}
+            <button type="button" className="mini" data-fix-again="" disabled={busy} onClick={onAgain}>다시 제안</button>
+            <button type="button" className={diff ? 'mini' : 'mini primary'} data-fix-exclude="" onClick={onExclude}>제외</button></>}</div>
+      </div>
     </div>
   );
 }
@@ -134,16 +146,22 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
     if (picked.add.has(id)) { const set = new Set(picked.add); set.delete(id); change({ ...picked, add: set }); }
     if (open.length === 1 && open[0].id === id && approvedPicks.length) apply(approvedPicks);
   };
-  const cancel = (p: Proposal) => setDismissed(prev => ({ ...prev, [p.id]: p.run }));
+  // 다시 제안 puts the shown proposal aside while the next one is made.
+  const again = (p: Proposal) => { setDismissed(prev => ({ ...prev, [p.id]: p.run })); ask([p.id], true); };
+  const unexclude = (id: string) => setExcluded(prev => { const next = new Set(prev); next.delete(id); return next; });
 
   const stateCell = (group: Group, item: PlanItem): ReactNode => {
-    if (excluded.has(item.id)) return <span className="chip" data-state="excluded">이번 공유에서 제외</span>;
+    if (excluded.has(item.id)) return <>
+      <span className="chip" data-state="excluded">이번 공유에서 제외</span>
+      {item.hold ? <button type="button" className="mini" data-unexclude={item.id} disabled={applying} onClick={() => unexclude(item.id)}>되돌리기</button> : null}
+    </>;
     if (!item.hold) return <span className="chip ok" data-state="ok">문제 없음</span>;
     const working = fix.busy && asked.has(item.id);
     return <>
       <span className="chip warn hold-badge" data-state="held" title={item.hold}>{`보류 · ${item.hold}`}</span>
       {isApproved(item.id) ? <span className="chip ok">수정안 승인함</span> : null}
       {group === 'add' && !shown(item.id) ? <button type="button" className="mini" data-fix-item={item.id} disabled={fix.busy || applying}
+        title={item.proposal_invalid && !asked.has(item.id) ? '준비 단계의 수정안 형식이 맞지 않아 보여 드리지 못했습니다. 다시 받아 주세요.' : undefined}
         onClick={() => ask([item.id])}>{working ? '수정안 만드는 중…' : '고치기'}</button> : null}
     </>;
   };
@@ -160,7 +178,10 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
         <h3>{`${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${items.length}`}</span>{held ? <>{' '}<span className="chip warn" data-held={group}>{`보류 ${held}`}</span></> : null}</h3>
         <p className="hint" style={{ marginTop: 0 }}>{hint}</p>
         {group === 'add' && heldAdd.length ? <div className="notice warn hold-bar">
-          <span>{`보류 항목 ${heldAdd.length}건은 처음에 선택을 빼 두었습니다. 고치기를 누르면 수정안을 만들고, 승인한 것만 내 PC 지식에 반영한 뒤 다시 비교합니다.`}</span>
+          <span>{`보류 항목 ${heldAdd.length}건은 처음에 선택을 빼 두었습니다. `}{heldAdd.length > fixable.length
+            ? '항목 아래 수정 제안을 원문과 비교해 승인하면, 승인한 것만 내 PC 지식에 반영한 뒤 다시 비교합니다.'
+            : '고치기를 누르면 수정안을 만들고, 승인한 것만 내 PC 지식에 반영한 뒤 다시 비교합니다.'}
+            {heldAdd.length > fixable.length && fixable.length ? ` 수정안이 없는 ${fixable.length}건은 고치기로 받을 수 있습니다.` : ''}</span>
           {fixable.length > 1 ? <button type="button" className="mini" data-fix-all="" disabled={fix.busy || applying} onClick={() => ask(fixable)}>{`보류 ${fixable.length}건 모두 수정안 받기`}</button> : null}
         </div> : null}
         <ListTable className="plan-table" box="plan-scroll"><colgroup><col className="c-check" /><col className="c-id" /><col /><col className="c-change" /><col className="c-state" /></colgroup>
@@ -169,18 +190,20 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
             <th data-card="main">지식 ID</th><th data-label="">내용</th><th data-card="type">변경</th><th data-card="state">상태</th></tr></thead>
           <tbody>{items.map(item => {
             const p = group === 'add' ? shown(item.id) : null;
+            // A proposal belongs to its item: no line between the two, the row's tint carried on, a line only after both.
+            const cls = [item.hold ? 'held' : '', p ? 'has-fix' : ''].filter(Boolean).join(' ') || undefined;
             return (
               <Fragment key={item.id}>
-                <tr className={item.hold ? 'held' : undefined} data-id={item.id}>
+                <tr className={cls} data-id={item.id}>
                   <td><label className="box-hit"><input type="checkbox" name={group} value={item.id} aria-label={`${item.id} 선택`} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item, ev.target.checked)} /></label></td>
                   <td className="plan-id"><code>{idParts(item.id)}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null}</td>
                   <td className="msg plan-msg">{item.statement}{group === 'remove' && item.reason ? <span className="hint">{` · ${item.reason}`}</span> : null}</td>
                   <td className="plan-change">{group === 'add' ? PLAN_CHANGE[item.change || ''] || item.change || '-' : '삭제'}</td>
                   <td className="plan-state"><div className="state-box">{stateCell(group, item)}</div></td>
                 </tr>
-                {p ? <tr className="fix-row"><td colSpan={5}><FixReview p={p} approved={isApproved(item.id)} busy={fix.busy || applying}
+                {p ? <tr className={item.hold ? 'fix-row held' : 'fix-row'} data-fix-for={item.id}><td colSpan={5}><FixReview p={p} approved={isApproved(item.id)} busy={fix.busy || applying}
                   onApprove={() => approve(p)} onUndo={() => setApproved(prev => { const next = { ...prev }; delete next[p.id]; return next; })}
-                  onAgain={() => { cancel(p); ask([p.id], true); }} onExclude={() => exclude(p.id)} onCancel={() => cancel(p)} /></td></tr> : null}
+                  onAgain={() => again(p)} onExclude={() => exclude(p.id)} /></td></tr> : null}
               </Fragment>
             );
           })}</tbody>

@@ -112,15 +112,23 @@ describe('원격과 비교한 결과 표', () => {
     const fix = hooks({ proposals: { [EDIT.id]: EDIT } });
     render(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={fix} />);
     const panel = row(EDIT.id).nextElementSibling as HTMLTableRowElement;
-    expect(panel.className).toBe('fix-row');
+    expect(panel.className).toBe('fix-row held');
+    expect(row(EDIT.id).className).toBe('held has-fix');
     expect(panel.cells[0].colSpan).toBe(5);
+    // One heading, with what changed and the hold reason it removes; the two texts are 원문 and 바꿀 내용.
+    expect(panel.querySelector('.fix-head')?.textContent).toBe('수정 제안직원 이름을 역할로 바꿈해소한 보류 이유: 직원 이름 포함');
+    expect([...panel.querySelectorAll('.fix-label')].map(el => el.textContent)).toEqual(['원문', '바꿀 내용']);
     const marked = (side: string, tag: string) => [...panel.querySelectorAll(`[data-side="${side}"] ${tag}`)].map(el => el.textContent).join('|');
     expect(marked('before', 'del')).toContain('홍길동');
     expect(marked('before', 'del')).toContain('김철수');
     expect(marked('after', 'ins')).toContain('입고');
     expect(panel.querySelector('[data-side="before"]')?.textContent).toBe(EDIT.original);
     expect(panel.querySelector('[data-side="after"]')?.textContent).toBe(EDIT.proposed);
-    expect([...panel.querySelectorAll('.actions button')].map(b => b.textContent)).toEqual(['취소', '제외', '다시 제안', '승인']);
+    // Small buttons, 승인 first; no 취소, since the proposal is there from the start.
+    const buttons = [...panel.querySelectorAll('.actions button')] as HTMLButtonElement[];
+    expect(buttons.map(b => b.textContent)).toEqual(['승인', '다시 제안', '제외']);
+    expect(buttons.every(b => b.classList.contains('mini'))).toBe(true);
+    expect(buttons[0].classList.contains('primary')).toBe(true);
     // While the proposal is open the row has no 고치기 of its own.
     expect(row(EDIT.id).querySelector('[data-fix-item]')).toBeNull();
     fireEvent.click(panel.querySelector('[data-fix-approve]') as HTMLButtonElement);
@@ -156,19 +164,34 @@ describe('원격과 비교한 결과 표', () => {
     expect(fix.apply).toHaveBeenCalledWith([{ run: EDIT.run, id: EDIT.id }], expect.any(Function));
   });
 
-  it('cancel puts a proposal aside and changes nothing; 다시 제안 asks for a different one', () => {
+  it('제외 sets a proposal aside and changes nothing, 되돌리기 brings it back; 다시 제안 asks for a different one', () => {
     const fix = hooks({ proposals: { [EDIT.id]: EDIT } });
     render(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={fix} />);
-    fireEvent.click(row(EDIT.id).nextElementSibling?.querySelector('[data-fix-cancel]') as HTMLButtonElement);
-    expect(row(EDIT.id).nextElementSibling?.className).not.toBe('fix-row');
+    fireEvent.click(row(EDIT.id).nextElementSibling?.querySelector('[data-fix-exclude]') as HTMLButtonElement);
+    expect(row(EDIT.id).nextElementSibling?.className).not.toContain('fix-row');
     expect(fix.apply).not.toHaveBeenCalled();
     expect(box(EDIT.id).checked).toBe(false);
-    expect(row(EDIT.id).querySelector('[data-state="held"]')).not.toBeNull();
-    cleanup();
-    const again = hooks({ proposals: { [EDIT.id]: EDIT } });
-    render(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={again} />);
+    expect(row(EDIT.id).querySelector('[data-state="excluded"]')).not.toBeNull();
+    fireEvent.click(row(EDIT.id).querySelector('[data-unexclude]') as HTMLButtonElement);
+    expect(row(EDIT.id).nextElementSibling?.className).toBe('fix-row held');
+    expect(box(EDIT.id).checked).toBe(false);
     fireEvent.click(row(EDIT.id).nextElementSibling?.querySelector('[data-fix-again]') as HTMLButtonElement);
-    expect(again.request).toHaveBeenCalledWith([EDIT.id], true, expect.any(Function));
+    expect(fix.request).toHaveBeenCalledWith([EDIT.id], true, expect.any(Function));
+    // The rejected proposal is put aside while the next one is made.
+    expect(row(EDIT.id).nextElementSibling?.className).not.toContain('fix-row');
+  });
+
+  it('keeps the proposal inside its item: no line between them, 12px around the box, small buttons at the right', () => {
+    expect(rule(css, '.plan-table tr.has-fix > td')).toBe('.plan-table tr.has-fix > td { border-bottom: none; }');
+    expect(rule(css, '.plan-table tr.fix-row > td')).toContain('padding: 3px 10px 12px 50px;');
+    expect(rule(css, '.fix-review')).toContain('padding: 12px; border: 1px solid var(--line);');
+    expect(rule(css, '.fix-foot .actions')).toContain('margin: 0 0 0 auto;');
+    const phone = block('max-width: 640px');
+    expect(rule(phone, '.table-scroll > table.list.plan-table > tbody > tr.has-fix')).toBe(
+      '.table-scroll > table.list.plan-table > tbody > tr.has-fix { border-bottom: none; padding-bottom: 0; }');
+    expect(rule(phone, '.table-scroll > table.list.plan-table > tbody > tr.fix-row')).toContain('padding: 12px 0 12px 30px; border-bottom: 1px solid var(--line);');
+    // The buttons are not stretched into a grid on a phone.
+    expect(phone).not.toContain('.fix-review .actions');
   });
 
   it('confirms only the picked items, a held one picked on purpose included', () => {
