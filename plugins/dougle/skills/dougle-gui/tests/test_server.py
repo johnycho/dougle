@@ -196,6 +196,37 @@ def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
     assert status == 201 and confirm["phase"] == "confirm"
 
 
+def test_held_item_fix_proposal_and_apply_over_http(server, tmp_path):
+    import json
+    app, _ = server
+    app.runner.plan_dir = tmp_path / "plans"
+
+    def finish(run_id):
+        deadline = time.time() + 10
+        while app.runner.runs[run_id].status == "running" and time.time() < deadline:
+            time.sleep(0.05)
+
+    _, run, _ = request(app, "POST", "/api/runs", body={"kind": "publish", "input": "https://github.com/org/k"})
+    finish(run["id"])
+    (tmp_path / "plans" / f"{run['id']}.json").write_text(json.dumps({
+        "format": "dougle-publish-plan/v1", "add": [{"id": "S001/C01", "statement": "[보류: 직원 이름] 이력"}],
+        "remove": [], "kept": []}), encoding="utf-8")
+    status, plan, _ = request(app, "GET", f"/api/runs/{run['id']}/plan")
+    assert status == 200 and plan["add"][0]["hold"] == "직원 이름" and plan["add"][0]["statement"] == "이력"
+    status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/fix", body={"items": ["nope"]})
+    assert status == 400 and data["error"] == "fix_selection_invalid"
+    status, fix, _ = request(app, "POST", f"/api/runs/{run['id']}/fix", body={"items": ["S001/C01"]})
+    assert status == 201 and fix["phase"] == "fix" and fix["root"] == run["id"]
+    finish(fix["id"])
+    assert request(app, "GET", f"/api/runs/{fix['id']}/fix")[0] == 404
+    (tmp_path / "plans" / f"{fix['id']}.fix.json").write_text(json.dumps({"format": "dougle-publish-fix/v1", "items": [
+        {"id": "S001/C01", "action": "edit", "original": "김 담당 보고", "proposed": "담당자 보고"}]}), encoding="utf-8")
+    status, proposals, _ = request(app, "GET", f"/api/runs/{fix['id']}/fix")
+    assert status == 200 and proposals["items"][0]["proposed"] == "담당자 보고" and proposals["parent"] == run["id"]
+    status, apply, _ = request(app, "POST", f"/api/runs/{run['id']}/fix/apply", body={"picks": [{"run": fix["id"], "id": "S001/C01"}]})
+    assert status == 201 and apply["phase"] == "prepare" and apply["parent"] == run["id"]
+
+
 
 def test_tailscale_serve_names_are_accepted_only_when_given(server):
     app, _ = server

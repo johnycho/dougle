@@ -326,6 +326,134 @@ def test_a_malformed_comparison_is_refused(fake_claude, tmp_path):
     assert "dougle-publish-plan" not in wait(plain.start("publish", "x")).argv[2]
 
 
+def _held_plan():
+    return _plan(add=[
+        {"id": "S001/C01", "kind": "claim", "change": "new", "statement": "입고는 검수 후 확정됩니다."},
+        {"id": "S001/C02", "kind": "claim", "change": "new", "statement": "[보류: 직원 이름 포함, 수정 필요] 반품 화면 변경 이력"},
+        {"id": "S001/C03", "kind": "claim", "change": "changed", "statement": "토큰 검증 방식", "hold": "보안 세부"},
+        {"id": "S002", "kind": "source", "change": "new", "statement": "[보류] 출처"},
+    ])
+
+
+def _fix(*items):
+    return {"format": "dougle-publish-fix/v1", "items": list(items)}
+
+
+EDIT_C02 = {"id": "S001/C02", "action": "edit", "path": "knowledge/return.md",
+            "original": "Statement: 홍길동 님이 보고한 반품 화면 변경 이력", "proposed": "Statement: 담당자가 보고한 반품 화면 변경 이력",
+            "summary": "직원 이름을 '담당자'로 바꿈", "reason": "직원 이름 포함"}
+EXCLUDE_C03 = {"id": "S001/C03", "action": "exclude", "path": "knowledge/auth.md", "original": "토큰 검증 세부",
+               "summary": "", "reason": "보안 세부를 빼면 내용이 남지 않음"}
+
+
+def test_held_items_carry_their_reason_apart_from_the_statement(fake_claude, tmp_path):
+    import json
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(_held_plan()), encoding="utf-8")
+    add = runner.plan(prepare.id)["add"]
+    assert [(i["hold"], i["statement"]) for i in add] == [
+        ("", "입고는 검수 후 확정됩니다."), ("직원 이름 포함, 수정 필요", "반품 화면 변경 이력"),
+        ("보안 세부", "토큰 검증 방식"), ("보류", "출처")]
+
+
+def test_a_fix_proposal_reads_only_and_writes_its_own_file(fake_claude, tmp_path):
+    import json
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(_held_plan()), encoding="utf-8")
+    # Only held items of the comparison can be sent for a fix.
+    for ids, code in (([], "fix_empty"), (["S001/C01"], "fix_selection_invalid"), (["S999"], "fix_selection_invalid"),
+                      ("S001/C02", "fix_empty")):
+        with pytest.raises(RunError) as err:
+            runner.propose_fix(prepare.id, ids)
+        assert err.value.code == code
+    fix = wait(runner.propose_fix(prepare.id, ["S001/C02", "S001/C03", "S001/C02"], again=True))
+    assert fix.phase == "fix" and fix.parent == prepare.id and fix.summary()["root"] == prepare.id
+    assert fix.title == "보류 항목 S001/C02, S001/C03"
+    argv = calls()[1]
+    assert argv[argv.index("--resume") + 1] == prepare.session
+    prompt = argv[argv.index("-p") + 1]
+    path = tmp_path / "plans" / f"{fix.id}.fix.json"
+    assert "수정안만 만듭니다" in prompt and 'S001/C02: 보류 이유 "직원 이름 포함, 수정 필요"' in prompt
+    assert "다른 방식으로 다시 제안" in prompt and str(path) in prompt and "dougle-publish-fix/v1" in prompt
+    allowed = argv[argv.index("--allowedTools") + 1].split(",")
+    blocked = argv[argv.index("--disallowedTools") + 1].split(",")
+    # The store cannot be written by this run; only its proposal file can, and remote writes stay blocked.
+    assert f"Write(/{path})" in allowed and not any(t in allowed for t in ("Write(~/.dougle/**)", "Edit(~/.dougle/**)"))
+    assert {"Write(~/.dougle/**)", "Edit(~/.dougle/**)", "Bash(git push:*)"} <= set(blocked)
+    # The preparation can still be confirmed after a proposal: a fix run does not supersede it.
+    with pytest.raises(RunError) as err:
+        runner.fix(fix.id)
+    assert err.value.code == "fix_not_found"
+    path.write_text(json.dumps(_fix(EDIT_C02, EXCLUDE_C03)), encoding="utf-8")
+    items = runner.fix(fix.id)["items"]
+    assert [(i["id"], i["action"]) for i in items] == [("S001/C02", "edit"), ("S001/C03", "exclude")]
+    assert items[0]["proposed"].startswith("Statement: 담당자가") and items[1]["proposed"] == ""
+    for body in ("not json", json.dumps({"format": "other", "items": []}),
+                 json.dumps(_fix({**EDIT_C02, "action": "rewrite"})),
+                 json.dumps(_fix({**EDIT_C02, "proposed": EDIT_C02["original"]})),
+                 json.dumps(_fix({**EDIT_C02, "original": "x" * 4001})),
+                 json.dumps(_fix(EDIT_C02, EDIT_C02))):
+        path.write_text(body, encoding="utf-8")
+        with pytest.raises(RunError) as err:
+            runner.fix(fix.id)
+        assert err.value.code == "fix_invalid"
+    assert wait(runner.confirm_publish(prepare.id, {"add": ["S001/C01"]})).phase == "confirm"
+
+
+def test_approved_proposals_are_applied_by_another_preparation(fake_claude, tmp_path):
+    import json
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(_held_plan()), encoding="utf-8")
+    fix = wait(runner.propose_fix(prepare.id, ["S001/C02", "S001/C03"]))
+    (tmp_path / "plans" / f"{fix.id}.fix.json").write_text(json.dumps(_fix(EDIT_C02, EXCLUDE_C03)), encoding="utf-8")
+    other = wait(runner.start("publish", "https://github.com/org/other"))
+    # Only an edit proposal of this preparation's own finished fix run can be applied, each item once.
+    for picks, code in (([], "fix_empty"), ([{"run": fix.id, "id": "S001/C03"}], "fix_selection_invalid"),
+                        ([{"run": fix.id, "id": "S001/C01"}], "fix_selection_invalid"),
+                        ([{"run": other.id, "id": "S001/C02"}], "fix_selection_invalid"),
+                        ([{"run": fix.id, "id": "S001/C02"}] * 2, "fix_selection_invalid")):
+        with pytest.raises(RunError) as err:
+            runner.apply_fix(prepare.id, picks)
+        assert err.value.code == code
+    apply = wait(runner.apply_fix(prepare.id, [{"run": fix.id, "id": "S001/C02"}]))
+    assert apply.phase == "prepare" and apply.parent == prepare.id and apply.summary()["root"] == prepare.id
+    assert apply.title == "수정안 반영: S001/C02"
+    argv = calls()[-1]
+    prompt = argv[argv.index("-p") + 1]
+    assert argv[argv.index("--resume") + 1] == prepare.session
+    # The texts come from the proposal file; the run backs the note up, prepares again and writes a new comparison.
+    assert "승인한 항목만 로컬 지식에 반영하세요" in prompt and "백업" in prompt and "### S001/C02" in prompt
+    assert "홍길동 님이 보고한" in prompt and "담당자가 보고한" in prompt and "S001/C03" not in prompt
+    assert PUBLISH_PREPARE_NOTE in prompt and str(tmp_path / "plans" / f"{apply.id}.json") in prompt
+    assert "Bash(git push:*)" in argv[argv.index("--disallowedTools") + 1].split(",")
+    # The old comparison is superseded: neither confirmed nor fixed again.
+    for call in (lambda: runner.confirm_publish(prepare.id), lambda: runner.apply_fix(prepare.id, [{"run": fix.id, "id": "S001/C02"}]),
+                 lambda: runner.propose_fix(prepare.id, ["S001/C02"])):
+        with pytest.raises(RunError) as err:
+            call()
+        assert err.value.code == "already_confirmed"
+
+
+def test_a_follow_up_after_a_fix_proposal_continues_the_preparation(fake_claude, tmp_path):
+    import json
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
+    (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(_held_plan()), encoding="utf-8")
+    wait(runner.propose_fix(prepare.id, ["S001/C02"]))
+    redo = wait(runner.start("publish", "C02 를 빼고 다시 준비해 주세요", session=prepare.session))
+    assert redo.parent == prepare.id and redo.phase == "prepare"
+    with pytest.raises(RunError) as err:
+        runner.confirm_publish(prepare.id)
+    assert err.value.code == "already_confirmed"
+
+
 def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_claude, tmp_path):
     binary, _ = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)

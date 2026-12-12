@@ -1,91 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Fragment, useEffect, useReducer, useRef, useState } from 'react';
 import { api, type Err } from '../lib/api';
 import { onRuns, refreshActive, startRun } from '../lib/runs';
 import { rootOf, type Run } from '../lib/types';
 import { sendOnEnter } from '../lib/view';
+import { PlanPicker, type Confirm, type FixHooks, type Plan, type Proposal } from './PlanPicker';
 import { RunBox, type RunReport } from './RunBox';
 import { ErrorBox, JobState, RunState } from './ui';
 
-// The comparison a publish preparation made with the remote package: what goes up or changes and what leaves it,
-// each item picked one by one or a whole group at once. Remote knowledge not fetched yet is only counted, never
-// offered for deletion. Publishing asks once more with the exact picked list.
-const PLAN_CHANGE: Record<string, string> = { new: '새 항목', changed: '바뀜', conflict: '충돌(양쪽 모두 올림)' };
-export interface PlanItem { id: string; kind?: string; change?: string; statement: string; reason?: string }
-export interface Plan {
-  repository?: string; branch?: string; package?: string; remote_commit?: string;
-  add: PlanItem[]; remove: PlanItem[]; kept: PlanItem[]; remote_new?: number;
-}
-type Group = 'add' | 'remove';
-type Confirm = (body: object, onError: (e: Err) => void) => Promise<void>;
-const GROUPS: [Group, string, string][] = [
-  ['add', '올리거나 바꿀 지식', '내 PC에만 있거나 원격과 달라진 지식입니다.'],
-  ['remove', '원격에서 지울 지식', '정리하기로 지운 소스와 그 지식 중 팀 저장소에 남아 있는 것입니다.'],
-];
-
-// A group's header box selects all of it and shows a partial selection as indeterminate.
-function AllBox({ on, total, onChange, group }: { on: number; total: number; onChange: (checked: boolean) => void; group: string }) {
-  const ref = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = on > 0 && on < total; });
-  return <input type="checkbox" ref={ref} data-all={group} checked={on > 0 && on === total} onChange={ev => onChange(ev.target.checked)} />;
-}
-
-export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) {
-  const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => ({
-    add: new Set(plan.add.map(i => i.id)), remove: new Set(plan.remove.map(i => i.id)),
-  }));
-  // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
-  const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
-  const [errors, setErrors] = useState<Err[]>([]);
-  const [going, setGoing] = useState(false);
-  const change = (next: Record<Group, Set<string>>) => { setPicked(next); setReview(null); setErrors([]); setGoing(false); };
-  const toggle = (group: Group, id: string, on: boolean) => {
-    const set = new Set(picked[group]);
-    if (on) set.add(id); else set.delete(id);
-    change({ ...picked, [group]: set });
-  };
-  const order = (group: Group) => plan[group].filter(i => picked[group].has(i.id)).map(i => i.id);
-  const up = picked.add.size;
-  const down = picked.remove.size;
-
-  const target = [plan.repository, plan.branch, plan.package].filter(Boolean).join(' · ');
-  const section = ([group, title, hint]: [Group, string, string]) => plan[group].length ? (
-    <Fragment key={group}>
-      <h3><label className="pick"><AllBox group={group} on={picked[group].size} total={plan[group].length}
-        onChange={on => change({ ...picked, [group]: on ? new Set(plan[group].map(i => i.id)) : new Set<string>() })} />{` ${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${plan[group].length}`}</span></label></h3>
-      <p className="hint" style={{ marginTop: 0 }}>{hint}</p>
-      <div className="picks plan-list">{plan[group].map(item => {
-        const note = group === 'add' ? PLAN_CHANGE[item.change || ''] || '' : item.reason || '';
-        return (
-          <label key={item.id} className="pick pick-row plan-item"><input type="checkbox" name={group} value={item.id} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item.id, ev.target.checked)} />
-            <span className="plan-text"><span className="plan-id"><code>{item.id}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null}</span>{' '}<span className="msg">{note ? <span className="plan-note-inline">{note}</span> : null}{item.statement}</span></span>
-            {note ? <span className="hint plan-note">{note}</span> : null}</label>
-        );
-      })}</div>
-    </Fragment>
-  ) : null;
-  const list = (group: Group, verb: string, ids: string[]) => {
-    const items = plan[group].filter(item => ids.includes(item.id));
-    return items.length ? <><h3>{`${verb} ${items.length}개`}</h3><ul>{items.map(item => <li key={item.id}><code>{item.id}</code>{` ${item.statement}`}</li>)}</ul></> : null;
-  };
-
-  return (
-    <div className="panel confirm plan"><h2 style={{ marginTop: 0 }}>원격과 비교한 결과</h2>
-      {target ? <p className="hint" style={{ marginTop: 0 }}>{target}{plan.remote_commit ? <>{' · 원격 '}<code>{plan.remote_commit.slice(0, 12)}</code></> : null}</p> : null}
-      {plan.add.length || plan.remove.length ? GROUPS.map(section) : <p className="empty">원격과 다른 점이 없습니다. 올릴 것이 없습니다.</p>}
-      {plan.kept.length ? <details><summary>{`지울 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{item.id}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
-      {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
-      <div className="actions"><span className="hint" data-picked="">{`올림 ${up}개 · 삭제 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down)}
-        onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
-      <div data-review-box="">{review ? <>
-        <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
-        {list('add', '올림', review.add)}{list('remove', '삭제', review.remove)}
-        <div className="actions"><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
-          onClick={() => { setGoing(true); confirm({ selection: { add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>이대로 반영</button></div>
-        {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
-      </> : null}</div>
-    </div>
-  );
-}
+export { PlanPicker, type Plan, type PlanItem } from './PlanPicker';
 
 function SimpleConfirm({ confirm }: { confirm: Confirm }) {
   const [errors, setErrors] = useState<Err[]>([]);
@@ -111,6 +33,7 @@ export function followUps(run: Pick<Run, 'status' | 'kind' | 'phase'>): FollowUp
   if (run.kind === 'fetch') return ended
     ? [['중단된 지점부터 이어서 가져오기', '중단된 지점부터 이어서 가져와 주세요.'], explain]
     : [['충돌 항목 설명', '이번에 가져오면서 생긴 충돌과 미해결 항목을 설명해 주세요.']];
+  if (run.kind === 'publish' && run.phase === 'fix') return ended ? [explain] : [];
   if (run.kind === 'publish' && run.phase === 'prepare') return ended
     ? [['다시 준비', '같은 범위로 게시 준비를 다시 해 주세요.'], explain]
     : [['이 항목을 빼고 다시 준비', '다음 항목을 빼고 게시 준비를 다시 해 주세요: ', true], ['민감정보 검사 결과 설명', '민감정보 검사 결과와 제외한 자료를 자세히 설명해 주세요.']];
@@ -163,15 +86,21 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
     ids: [] as string[],
     reports: new Map<string, RunReport>(),
     confirm: null as null | { id: string; plan: Plan | null },
+    // Proposals of the fix runs after the shown comparison, by item (a later run's proposal replaces an earlier one).
+    proposals: {} as Record<string, Proposal>,
+    fixErrors: [] as Err[],
     follow: null as Run | null,
     loaded: false,
   }).current;
   const hooks = useRef({ onDone, onReady });
   hooks.current = { onDone, onReady };
 
+  // A fix proposal is a side step: the comparison above it stays, and so does its confirm box.
+  const isFix = (id: string) => s.reports.get(id)?.phase === 'fix';
+  const mainIndex = () => { for (let i = s.ids.length - 1; i >= 0; i--) if (!isFix(s.ids[i])) return i; return -1; };
   const add = (run: Run) => {
     if (s.ids.includes(run.id)) return;
-    s.confirm = null;
+    if (run.phase !== 'fix') { s.confirm = null; s.proposals = {}; s.fixErrors = []; }
     s.follow = null;
     s.ids.push(run.id);
     s.reports.set(run.id, { status: run.status, pending: run.pending_approvals || 0, asking: run.pending_questions || 0, phase: run.phase });
@@ -181,16 +110,29 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
     if (done.phase !== 'prepare' || done.status !== 'done') return;
     let plan: Plan | null = null;
     try { plan = await api<Plan>(`/api/runs/${done.id}/plan`); } catch (_) { /* no comparison file: confirm the whole report */ }
-    if (s.ids[s.ids.length - 1] !== done.id) return;
-    // The plan arrives after the follow-up box is drawn; it goes right under the preparation, above that box.
+    if (s.ids[mainIndex()] !== done.id) return;
+    // The plan goes right under the preparation; fix runs and the follow-up box come after it.
     s.confirm = { id: done.id, plan };
+    redraw();
+  };
+  const loadProposals = async (id: string) => {
+    try {
+      const data = await api<{ items: Omit<Proposal, 'run'>[] }>(`/api/runs/${id}/fix`);
+      const at = s.ids.indexOf(id);
+      if (at < mainIndex()) return;
+      data.items.forEach(item => {
+        const earlier = s.proposals[item.id];
+        if (!earlier || s.ids.indexOf(earlier.run) < at) s.proposals = { ...s.proposals, [item.id]: { ...item, run: id } };
+      });
+    } catch (e) { s.fixErrors = [...s.fixErrors, e as Err]; }
     redraw();
   };
   const finished = (id: string) => (done: Run) => {
     hooks.current.onDone?.(done);
-    if (s.ids[s.ids.length - 1] !== id) return;
-    confirmBox(done);
-    if (done.session && done.status !== 'running') { s.follow = done; redraw(); }
+    const at = s.ids.indexOf(id);
+    if (done.phase === 'fix') { if (at > mainIndex() && done.status === 'done') loadProposals(id); }
+    else if (at === mainIndex()) confirmBox(done);
+    if (at === s.ids.length - 1 && done.session && done.status !== 'running') { s.follow = done; redraw(); }
   };
 
   useEffect(() => {
@@ -218,21 +160,37 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
     try { const next = await api<Run>(`/api/runs/${id}/confirm`, { body }); refreshActive(); add(next); }
     catch (e) { onError(e as Err); }
   };
+  const start = async (path: string, body: object, onError: (e: Err) => void) => {
+    try { const next = await api<Run>(path, { body }); refreshActive(); add(next); }
+    catch (e) { onError(e as Err); }
+  };
+  const fixHooks = (id: string): FixHooks => ({
+    proposals: s.proposals,
+    errors: s.fixErrors,
+    busy: s.ids.slice(mainIndex() + 1).some(x => isFix(x) && s.reports.get(x)?.status === 'running'),
+    request: (items, again, onError) => start(`/api/runs/${id}/fix`, { items, again }, onError),
+    apply: (picks, onError) => start(`/api/runs/${id}/fix/apply`, { picks }, onError),
+  });
   // The top state speaks for the whole job (its last run, as in the run list); a block that a later step
   // continued (a publish preparation) shows '이 단계 완료' rather than '완료'.
   const lastId = s.ids[s.ids.length - 1];
   const last = s.reports.get(lastId);
+  const c = s.confirm;
   return (
     <div className="chain">
       {s.ids.map((id, i) => {
         const r = s.reports.get(id) as RunReport;
         const stateNode = i === 0 && last
           ? <JobState last={last} />
-          : <RunState status={r.status} pending={r.pending} step={id !== lastId && r.phase === 'prepare'} asking={r.asking} />;
-        return <RunBox key={id} runId={id} stateNode={stateNode} onFinish={finished(id)}
-          onReport={rep => { s.reports.set(id, { ...rep, phase: rep.phase ?? r.phase }); redraw(); }} />;
+          : <RunState status={r.status} pending={r.pending} step={id !== lastId && (r.phase === 'prepare' || r.phase === 'fix')} asking={r.asking} />;
+        return (
+          <Fragment key={id}>
+            <RunBox runId={id} stateNode={stateNode} onFinish={finished(id)}
+              onReport={rep => { s.reports.set(id, { ...rep, phase: rep.phase ?? r.phase }); redraw(); }} />
+            {c && c.id === id ? (c.plan ? <PlanPicker key={c.id} plan={c.plan} confirm={confirm(c.id)} fix={fixHooks(c.id)} /> : <SimpleConfirm confirm={confirm(c.id)} />) : null}
+          </Fragment>
+        );
       })}
-      {s.confirm ? (s.confirm.plan ? <PlanPicker plan={s.confirm.plan} confirm={confirm(s.confirm.id)} /> : <SimpleConfirm confirm={confirm(s.confirm.id)} />) : null}
       {s.follow ? <FollowBox key={s.follow.id} done={s.follow} onStart={next => { refreshActive(); add(next); }} /> : null}
     </div>
   );

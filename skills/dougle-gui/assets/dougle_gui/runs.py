@@ -140,6 +140,52 @@ PLAN_FORMAT = "dougle-publish-plan/v1"
 PLAN_GROUPS = ("add", "remove", "kept")
 MAX_PLAN_ITEMS = 2000
 MAX_PLAN_BYTES = 2_000_000
+# An item the semantic review or the sensitive-data scan held back carries its reason in `hold`. Plans written before
+# that field put it in front of the statement as "[보류: <reason>]"; both read the same.
+HOLD_PREFIX = re.compile(r"^\[\s*보류\s*(?:[:：]\s*([^\]]*))?\]\s*")
+MAX_HOLD = 200
+
+# Fixing a held item: a run in the preparation's session proposes replacement wording (or leaving the item out) and
+# writes it to a file the GUI shows side by side; it reads local knowledge but cannot change it or the remote. Only
+# the proposals the user approves are applied, by another preparation run that then compares again.
+FIX_FORMAT = "dougle-publish-fix/v1"
+FIX_ACTIONS = ("edit", "exclude")
+MAX_FIX_ITEMS = 50
+MAX_FIX_TEXT = 4000
+MAX_FIX_BYTES = 1_000_000
+FIX_PROPOSE_BLOCKED = (
+    *PUBLISH_PREPARE_BLOCKED,
+    "Write(~/.dougle/**)",
+    "Edit(~/.dougle/**)",
+    "MultiEdit(~/.dougle/**)",
+    "NotebookEdit",
+)
+FIX_PROPOSE_TEXT = (
+    "사용자가 Dougle GUI의 원격 비교 결과에서 아래 보류 항목의 수정안을 요청했습니다. 이번 실행은 수정안만 만듭니다. "
+    "로컬 지식(~/.dougle)과 원격 저장소에는 쓰지 마세요. 항목마다 로컬 지식에서 그 claim(또는 source 기록)을 다시 읽고, "
+    "보류 이유를 없애는 가장 작은 표현 수정을 제안하세요. 직원·고객 이름, 등록되지 않은 채널 ID·메시지 번호 같은 식별자는 "
+    "지우거나 일반화하고(예: \"Slack 문의, 비공개 처리\"), 보안 세부는 동작 방식 대신 목적 수준으로 줄이거나 뺍니다. "
+    "claim ID, 사실의 의미, 조건·예외·의존관계, 근거 출처·위치·리비전, 관측 시각은 바꾸지 않습니다. 의미나 근거를 지키며 "
+    "고칠 수 없으면 수정하지 말고 이번 공유에서 빼자고 제안하세요(action=exclude). 수정안도 공유 규칙의 의미 검토 기준을 "
+    "통과해야 합니다. 답변 본문에는 민감한 값을 다시 쓰지 말고, 항목별로 무엇을 어떻게 바꾸자고 했는지만 짧게 알려 주세요."
+)
+FIX_AGAIN_NOTE = "\n\n앞서 낸 수정안은 사용자가 받아들이지 않았습니다. 같은 수정안을 되풀이하지 말고 다른 방식으로 다시 제안하세요."
+FIX_FILE_NOTE = (
+    "수정안을 다음 파일에 JSON 한 개로 쓰세요: {path}\n"
+    "형식: {{\"format\":\"dougle-publish-fix/v1\",\"items\":[{{\"id\":\"<비교 결과의 항목 ID>\",\"action\":\"edit 또는 exclude\","
+    "\"path\":\"<~/.dougle 아래 노트의 상대 경로>\",\"original\":\"<노트에 지금 저장된, 바뀌는 줄 전체의 원문 그대로>\","
+    "\"proposed\":\"<그 줄들을 바꿀 글(action=edit일 때만)>\",\"summary\":\"<무엇을 어떻게 바꿨는지 한 줄>\","
+    "\"reason\":\"<없앤 보류 이유, 또는 고칠 수 없는 이유>\"}}]}}\n"
+    "original 은 반영할 때 노트에서 그대로 찾아 바꿀 수 있도록 줄 단위로 정확히 옮기고, 항목마다 4000자를 넘기지 마세요."
+)
+FIX_APPLY_TEXT = (
+    "사용자가 Dougle GUI에서 아래 수정안을 항목마다 원문과 비교해 보고 승인했습니다. 승인한 항목만 로컬 지식에 반영하세요. "
+    "바꿀 노트를 먼저 ~/.dougle 안의 백업 폴더에 복사하고, 노트를 다시 읽어 '원문'이 그대로 있을 때만 그 부분을 '수정안'으로 "
+    "바꿉니다. 원문이 달라졌으면 그 항목은 바꾸지 말고 알려 주세요. 공유를 위한 표현 수정이므로 claim ID, 출처 종류, 근거 "
+    "출처·위치·리비전, 관측 시각, 조건·예외·의존관계는 그대로 두고, 새 claim을 만들거나 기존 claim을 superseded로 바꾸지 않습니다. "
+    "claim의 이력에 '공유를 위해 표현 수정(사용자 승인)'과 날짜를 남깁니다. 목록 밖의 항목은 건드리지 마세요. 반영이 끝나면 "
+    "같은 범위로 게시 준비를 다시 하세요."
+)
 
 # A `claude -p` run has no one to answer AskUserQuestion, so it is blocked and the model is told how to ask instead.
 NO_PROMPT_TOOLS = ("AskUserQuestion",)
@@ -560,6 +606,9 @@ class Runner:
             with self.lock:
                 earlier = [run for run in self.runs.values() if run.kind == kind and run.session == session]
             parent = max(earlier, key=lambda run: run.created, default=None)
+            # A fix proposal is a side step of its preparation: what follows it continues (and supersedes) that one.
+            if parent is not None and parent.phase == "fix" and parent.parent in self.runs:
+                parent = self.runs[parent.parent]
             # An ask session may come from outside the GUI (an automation); other kinds continue only a GUI run.
             if kind != "ask" and parent is None:
                 raise RunError("resume_not_allowed")
@@ -618,12 +667,19 @@ class Runner:
                 if group != "kept" and item_id in seen:
                     raise RunError("plan_invalid", 422)
                 seen.add(item_id)
+                statement = " ".join(str(item.get("statement") or "").split())
+                raw = item.get("hold")
+                hold = " ".join(raw.split()) if isinstance(raw, str) else ("보류" if raw is True else "")
+                if match := HOLD_PREFIX.match(statement):
+                    hold = hold or " ".join((match.group(1) or "").split()) or "보류"
+                    statement = statement[match.end():]
                 plan[group].append({
                     "id": item_id,
                     "kind": "source" if item.get("kind") == "source" else "claim",
                     "change": str(item.get("change") or "")[:20],
-                    "statement": " ".join(str(item.get("statement") or "").split())[:500],
+                    "statement": statement[:500],
                     "reason": " ".join(str(item.get("reason") or "").split())[:300],
+                    "hold": hold[:MAX_HOLD],
                 })
         remote_new = data.get("remote_new")
         plan["remote_new"] = remote_new if isinstance(remote_new, int) and remote_new >= 0 else 0
@@ -666,7 +722,8 @@ class Runner:
         return self._launch("ask", "Slack 전송", "send", prompt, session=parent.session, blocked=others,
                             parent=parent, allow=(SLACK_SEND_TOOL,))
 
-    def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:
+    def _open_preparation(self, run_id: str) -> Run:
+        """A finished preparation that was neither confirmed nor prepared again; its fix proposals do not count."""
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
@@ -674,8 +731,101 @@ class Runner:
             raise RunError("not_a_publish_preparation")
         if parent.status != "done" or not parent.session:
             raise RunError("preparation_not_finished", 409)
-        if any(run.parent == parent.id for run in self.runs.values()):
+        if any(run.parent == parent.id and run.phase != "fix" for run in self.runs.values()):
             raise RunError("already_confirmed", 409)
+        return parent
+
+    def fix_path(self, run_id: str) -> Path | None:
+        if self.plan_dir is None or not re.fullmatch(r"[0-9a-f]{12}", run_id):
+            return None
+        return self.plan_dir / f"{run_id}.fix.json"
+
+    def propose_fix(self, run_id: str, ids: list, again: bool = False) -> Run:
+        """Ask the preparation's session for replacement wording of held items; nothing is changed by this run."""
+        parent = self._open_preparation(run_id)
+        if self.plan_dir is None:
+            raise RunError("plan_not_found", 404)
+        held = {item["id"]: item for item in self.plan(run_id)["add"] if item["hold"]}
+        if not isinstance(ids, list) or not ids:
+            raise RunError("fix_empty")
+        if len(ids) > MAX_FIX_ITEMS or not all(isinstance(i, str) and i in held for i in ids):
+            raise RunError("fix_selection_invalid")
+        ids = list(dict.fromkeys(ids))
+        lines = "\n".join(f"- {i}: 보류 이유 \"{held[i]['hold']}\", 요약 \"{held[i]['statement']}\"" for i in ids)
+        prompt = f"{FIX_PROPOSE_TEXT}\n\n{lines}{FIX_AGAIN_NOTE if again else ''}"
+        # Reads stay as for any run; writes go only to this run's proposal file.
+        base = tuple(tool for tool in self.allowed_tools if not tool.startswith(("Write(", "Edit(")))
+        return self._launch("publish", f"보류 항목 {', '.join(ids)}", "fix", prompt, session=parent.session,
+                            blocked=FIX_PROPOSE_BLOCKED, ask=PUBLISH_PREPARE_ASK, parent=parent, fix=True, base=base)
+
+    def fix(self, run_id: str) -> dict:
+        """The proposals a finished fix run wrote. The file comes from the model, so anything malformed is refused."""
+        run = self.runs.get(run_id)
+        if run is None:
+            raise RunError("run_not_found", 404)
+        path = self.fix_path(run_id)
+        if run.kind != "publish" or run.phase != "fix" or path is None or not path.is_file():
+            raise RunError("fix_not_found", 404)
+        try:
+            if path.stat().st_size > MAX_FIX_BYTES:
+                raise RunError("fix_invalid", 422)
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RunError("fix_invalid", 422) from exc
+        items = data.get("items") if isinstance(data, dict) and data.get("format") == FIX_FORMAT else None
+        if not isinstance(items, list) or len(items) > MAX_FIX_ITEMS:
+            raise RunError("fix_invalid", 422)
+        out, seen = [], set()
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item.get("action") not in FIX_ACTIONS:
+                raise RunError("fix_invalid", 422)
+            texts = {name: item.get(name) if isinstance(item.get(name), str) else "" for name in ("original", "proposed")}
+            item_id = item["id"].strip()[:200]
+            # The original is matched against the note when applied, so a cut text is refused rather than shortened.
+            if (not item_id or item_id in seen or any(len(t) > MAX_FIX_TEXT for t in texts.values())
+                    or (item["action"] == "edit" and (not texts["proposed"].strip() or texts["proposed"] == texts["original"]
+                                                      or not texts["original"].strip()))):
+                raise RunError("fix_invalid", 422)
+            seen.add(item_id)
+            out.append({
+                "id": item_id,
+                "action": item["action"],
+                "path": " ".join(str(item.get("path") or "").split())[:300],
+                "original": texts["original"],
+                "proposed": texts["proposed"] if item["action"] == "edit" else "",
+                "summary": " ".join(str(item.get("summary") or "").split())[:300],
+                "reason": " ".join(str(item.get("reason") or "").split())[:300],
+            })
+        return {"run": run.id, "parent": run.parent, "items": out}
+
+    def apply_fix(self, run_id: str, picks: list) -> Run:
+        """Apply the proposals the user approved, then prepare again in the same session (remote writes blocked).
+
+        Each pick names a finished fix run of this preparation and an item it proposed to edit; the texts come from
+        that run's file, never from the request."""
+        parent = self._open_preparation(run_id)
+        if not isinstance(picks, list) or not picks:
+            raise RunError("fix_empty")
+        if len(picks) > MAX_FIX_ITEMS:
+            raise RunError("fix_selection_invalid")
+        chosen: dict[str, dict] = {}
+        for pick in picks:
+            fix_run = self.runs.get(str(pick.get("run", ""))) if isinstance(pick, dict) else None
+            if (fix_run is None or fix_run.phase != "fix" or fix_run.parent != parent.id or fix_run.status != "done"):
+                raise RunError("fix_selection_invalid")
+            item = next((i for i in self.fix(fix_run.id)["items"] if i["id"] == pick.get("id")), None)
+            if item is None or item["action"] != "edit" or item["id"] in chosen:
+                raise RunError("fix_selection_invalid")
+            chosen[item["id"]] = item
+        blocks = [f"### {item['id']}\n노트: {item['path'] or '기록 없음'}\n--- 원문 시작 ---\n{item['original']}\n"
+                  f"--- 원문 끝 ---\n--- 수정안 시작 ---\n{item['proposed']}\n--- 수정안 끝 ---" for item in chosen.values()]
+        prompt = f"{FIX_APPLY_TEXT}\n\n" + "\n\n".join(blocks) + f"\n\n{PUBLISH_PREPARE_NOTE}"
+        return self._launch("publish", f"수정안 반영: {', '.join(chosen)}", "prepare", prompt,
+                            session=parent.session, blocked=PUBLISH_PREPARE_BLOCKED, ask=PUBLISH_PREPARE_ASK,
+                            parent=parent, plan=self.plan_dir is not None)
+
+    def confirm_publish(self, run_id: str, selection: dict | None = None) -> Run:
+        parent = self._open_preparation(run_id)
         # A connect, fetch or cleanup that finished after the preparation changed what it compared; prepare again.
         if any(run.kind in ("connect", "fetch", "remove") and run.status == "done" and (run.finished or 0) > (parent.finished or 0)
                for run in self.runs.values()):
@@ -709,21 +859,22 @@ class Runner:
 
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
-                base: tuple[str, ...] | None = None) -> Run:
+                base: tuple[str, ...] | None = None, fix: bool = False) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
-            if plan:
-                path = self.plan_path(run_id)
+            if plan or fix:
+                path = self.plan_path(run_id) if plan else self.fix_path(run_id)
                 try:
                     self.plan_dir.mkdir(parents=True, exist_ok=True)
                     os.chmod(self.plan_dir, 0o700)
                 except OSError as exc:
                     raise RunError("plan_dir_unavailable", 503) from exc
-                prompt = f"{prompt}\n\n{PUBLISH_PLAN_NOTE.format(path=path)}"
-                # A rule path starting with // is absolute; only this run's plan file may be written there.
+                note = PUBLISH_PLAN_NOTE if plan else FIX_FILE_NOTE
+                prompt = f"{prompt}\n\n{note.format(path=path)}"
+                # A rule path starting with // is absolute; only this run's plan or proposal file may be written there.
                 allow = (*allow, f"Write(/{path})")
             run = Run(
                 id=run_id,

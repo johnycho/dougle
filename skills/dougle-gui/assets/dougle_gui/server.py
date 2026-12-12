@@ -449,6 +449,8 @@ def make_handler(app: App):
                 return self._json(200, run.summary() | {"log": run.events})
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/plan", path):
                 return self._json(200, app.runner.plan(match.group(1)))
+            if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/fix", path):
+                return self._json(200, app.runner.fix(match.group(1)))
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/events", path):
                 return self._events(match.group(1), int((query.get("after") or ["0"])[0] or 0))
             raise RunError("not_found", 404)
@@ -547,6 +549,12 @@ def make_handler(app: App):
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
                     selection = data.get("selection")
                     return self._json(201, app.runner.confirm_publish(match.group(1), selection).summary())
+                # Held items of a preparation: a proposal run (changes nothing), then applying the approved ones.
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/fix", url.path):
+                    run = app.runner.propose_fix(match.group(1), data.get("items"), data.get("again") is True)
+                    return self._json(201, run.summary())
+                if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/fix/apply", url.path):
+                    return self._json(201, app.runner.apply_fix(match.group(1), data.get("picks")).summary())
                 if match := re.fullmatch(r"/api/bot/(start|stop|doctor|setup|channel|reply-mode)", url.path):
                     return self._json(200, app.bot_action(match.group(1), data))
                 if url.path == "/api/slack/destinations":

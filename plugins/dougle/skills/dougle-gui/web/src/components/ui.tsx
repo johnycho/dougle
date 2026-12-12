@@ -34,21 +34,23 @@ export function tok(text: string | number | null | undefined): ReactNode {
 // On a phone a table with a header row is drawn as cards instead (app.css): the header row is hidden, so every
 // cell carries its column's name, and the column marked `data-card="main"` becomes the card's first line. The meta
 // line under it goes time, type, state (`data-card="time"`, `"type"`, `"state"`), then the other columns in table order.
-export function ListTable({ className = '', children }: { className?: string; children: ReactNode }) {
+// `box` adds classes to that box (a height limit with the header row kept in view, for one).
+export function ListTable({ className = '', box = '', children }: { className?: string; box?: string; children: ReactNode }) {
   const ref = useRef<HTMLTableElement>(null);
   useLayoutEffect(() => { if (ref.current) labelCells(ref.current); });
-  return <div className="table-scroll"><table ref={ref} className={`list${className ? ' ' + className : ''}`}>{children}</table></div>;
+  return <div className={`table-scroll${box ? ' ' + box : ''}`}><table ref={ref} className={`list${className ? ' ' + className : ''}`}>{children}</table></div>;
 }
 
 // A header cell's `data-label` replaces its text as the name (empty for a select-all box or a time shown bare);
 // `data-card` (main, check, time, type, state) goes to the cells of its column. A cell with nothing to say (no text
-// or a lone '-', and no control) is marked `data-empty`, and a card leaves it out.
+// or a lone '-', and no control) is marked `data-empty`, and a card leaves it out. A cell spanning several columns
+// (a row of details under a row) belongs to no column.
 export function labelCells(table: HTMLTableElement) {
   const heads = Array.from(table.tHead?.rows[0]?.cells || []);
   if (!heads.length) return;
   Array.from(table.tBodies).forEach(body => Array.from(body.rows).forEach(row => Array.from(row.cells).forEach((cell, i) => {
     const head = heads[i];
-    if (!head) return;
+    if (!head || cell.colSpan > 1) return;
     cell.dataset.label = head.dataset.label ?? (head.textContent || '').trim();
     if (head.dataset.card) cell.dataset.card = head.dataset.card;
     else delete cell.dataset.card;
@@ -113,8 +115,11 @@ export function RunState({ status, pending, step, asking }: { status?: string; p
   return <>{statusText(step && status === 'done' ? 'step' : status)}</>;
 }
 // The state of a whole job from its last run: a finished publish preparation still waits for the confirmation.
+// A fix proposal for held items is a side step: the preparation before it still waits for the confirmation.
+export const waitsForConfirm = (last: { status?: string; phase?: string }) =>
+  (last.phase === 'prepare' && last.status === 'done') || (last.phase === 'fix' && !!last.status && last.status !== 'running');
 export function JobState({ last }: { last: { status?: string; pending?: number; asking?: number; phase?: string } }) {
-  if (last.phase === 'prepare' && last.status === 'done') return <><UnpublishedChip /> 준비 완료</>;
+  if (waitsForConfirm(last)) return <><UnpublishedChip /> 준비 완료</>;
   return <RunState status={last.status} pending={last.pending} asking={last.asking} />;
 }
 
