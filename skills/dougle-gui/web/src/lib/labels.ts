@@ -37,7 +37,7 @@ export const STATUS_LABEL: Record<string, string> = { running: '실행 중', wai
 export const STATUS_ICON: Record<string, string> = { running: '⏳', waiting: '✋', asking: '💬', done: '✅', failed: '❌', cancelled: '⏹️',
   interrupted: '⚠️', unpublished: '📝', step: '☑️' };
 export const statusText = (key: string) => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL[key]}` : STATUS_LABEL[key] || key;
-export const PHASE_LABEL: Record<string, string> = { prepare: ' 준비', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 전송' };
+export const PHASE_LABEL: Record<string, string> = { prepare: ' 준비', fix: ' 수정안', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 전송' };
 
 // ---- Slack bot ------------------------------------------------------------
 export const CHECK_LABEL: Record<string, string> = {

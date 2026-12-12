@@ -237,7 +237,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
   } else {
     const took = m.finished ? `, ${duration(m.finished - m.created)} 걸림` : '';
     // A preparation is never the end of a publish; the job's state is in the head of its first box.
-    const isStep = run?.phase === 'prepare' && m.status === 'done';
+    const isStep = (run?.phase === 'prepare' || run?.phase === 'fix') && m.status === 'done';
     const label = isStep ? STATUS_LABEL.step : ({ done: '완료했습니다', failed: '실패했습니다', cancelled: '취소했습니다',
       interrupted: 'GUI 가 재시작되면서 중단됐습니다' } as Record<string, string>)[m.status] || m.status;
     const icon = STATUS_ICON[isStep ? 'step' : m.status];
@@ -250,7 +250,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
   if (run && showPrompt) {
     const label = <strong>{`${KIND_LABEL[run.kind] || run.kind}${PHASE_LABEL[run.phase] || ''}`}</strong>;
     title = run.phase === 'confirm' ? label
-      : <>{label}{run.parent && run.kind !== 'ask' ? <>{' '}<span className="chip">이어서 지시</span></> : null}<SourceChip run={run} />{`: ${run.title}`}</>;
+      : <>{label}{run.parent && run.kind !== 'ask' && run.phase !== 'fix' ? <>{' '}<span className="chip">이어서 지시</span></> : null}<SourceChip run={run} />{`: ${run.title}`}</>;
   }
 
   const many = m.turns.length + (m.live ? 1 : 0) > 1;

@@ -526,21 +526,45 @@ table.list td.num { margin: 0; font-size: inherit; }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
 .dest-list td { vertical-align: middle; }
-.plan .picks { max-height: 320px; }
 .plan h3 { margin: 16px 0 4px; }
-/* A row of a pick list (공유하기's topics, the comparison's items): the box on the first line, the words wrapping in
-   the middle, a count or the change (새 항목, 바뀜) at the right end. Nothing goes past the list. */
+/* A row of a pick list (공유하기's topics): the box on the first line, the words wrapping in the middle, a count at
+   the right end. Nothing goes past the list. */
 .pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 10px; padding: 3px 0; line-height: 24px; }
 .pick-row > input[type=checkbox] { width: 16px; height: 16px; margin: 4px 0 0; }
 .pick-row > .chip { line-height: 20px; }
-/* The comparison's middle: the id then its sentence (wrapping under the sentence). */
-.plan-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
-.plan-id { min-width: 0; }
-.plan-id code { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.plan-item .msg { flex: 1 1 240px; min-width: 0; }
-.plan-item .plan-note { line-height: 24px; white-space: nowrap; }
-/* The change written before the sentence, shown instead of the right-hand one on a phone. */
-.plan-note-inline { display: none; margin-right: 6px; color: var(--muted); font-size: 12px; }
+/* The comparison's table: a box of its own height that scrolls inside, the header row staying at its top. The id
+   and the sentence wrap; the change and the state keep their column. A held row is tinted, its reason a badge that
+   wraps. */
+.plan-scroll { max-height: min(62vh, 560px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.plan-scroll > table.list > thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); border-bottom: none; }
+.plan-scroll > table.list { table-layout: fixed; }
+.plan-table col.c-check { width: 40px; }
+.plan-table col.c-id { width: 16em; }
+.plan-table col.c-change { width: 6em; }
+.plan-table col.c-state { width: 13em; }
+.plan-table td, .plan-table th { overflow-wrap: anywhere; }
+.plan-table td.plan-id { overflow-wrap: break-word; word-break: normal; }
+/* One box around an id even when it wraps (a wrapped inline code lost its background in WebKit). */
+.plan-table .plan-id code { display: inline-block; max-width: 100%; vertical-align: top; line-height: 1.55; }
+.plan-table td:first-child, .plan-table th:first-child { padding-right: 0; }
+.plan-table input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; }
+.plan-table .state-box { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; vertical-align: top; }
+.plan-table tr.held > td { background: color-mix(in srgb, var(--warn-soft) 45%, transparent); }
+.chip.hold-badge { white-space: normal; border-radius: 8px; line-height: 1.45; }
+.hold-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+/* A proposal under its row: the original and the proposal side by side (stacked on a phone), removed words struck
+   in the original and added words marked in the proposal, then the decision buttons. */
+.plan-table tr.fix-row > td { background: var(--panel-2); padding: 12px 14px; }
+.plan-table tr.fix-row:hover { background: none; }
+.fix-review .fix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.fix-review .hint { margin: 4px 0 0; }
+.fix-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.fix-label { color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.fix-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.fix-text del { background: var(--bad-soft); color: var(--bad); text-decoration: line-through; }
+.fix-text ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; }
+.fix-review .actions { margin-top: 10px; }
+.fix-apply { margin-top: 8px; }
 /* A package's manifest table in the fetch list: narrow labels, compact lists. */
 table.pkg-info { margin-top: 10px; font-size: 13px; }
 table.pkg-info th { width: 6.5em; white-space: nowrap; }
@@ -661,14 +685,21 @@ table.pkg-info details ul { margin-top: 4px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]) { min-height: 38px; }
   label > input[type=checkbox]:not(.switch), label > input[type=radio] { width: 18px; height: 18px; flex: none; }
-  /* A pick list row: the 18px box centred on the first line. A comparison row has the id on the first line, the
-     change (새 항목, 바뀜) then the sentence below the id, so the id has the whole line. */
+  /* A pick list row: the 18px box centred on the first line. */
   .pick-row > input[type=checkbox] { margin-top: 3px; }
-  .plan-item { grid-template-columns: auto minmax(0, 1fr); }
-  .plan-text { display: block; }
-  .plan-id { display: block; }
-  .plan-item > .plan-note { display: none; }
-  .plan-note-inline { display: inline; }
+  /* The comparison's cards: the id on the first line, the sentence under it, then the change and the state (with
+     고치기) on one wrapping line; a proposal takes a card of its own under its item, original above the proposal. */
+  .plan-scroll { max-height: 70vh; padding: 0 12px; }
+  .plan-scroll > table.list > thead th { position: static; box-shadow: none; background: none; }
+  .plan-scroll > table.list > thead:has(th[data-card="check"]) { position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .plan-table .plan-msg { order: -3; flex: 1 0 100%; min-width: 0; }
+  .plan-table tr.held > td { background: none; }
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row { display: block; padding: 0 0 12px 30px; }
+  .table-scroll > table.list.plan-table > tbody > tr.fix-row > td { display: block; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+  .fix-diff { grid-template-columns: minmax(0, 1fr); }
+  /* The four decisions two by two, approval last (bottom right). */
+  .fix-review .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .fix-review .actions > .chip { justify-self: start; align-self: center; }
   .filter-chip { min-height: 38px; padding: 4px 14px; }
   /* A placeholder longer than its field ends in an ellipsis. */
   input[type=text] { text-overflow: ellipsis; }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Chain } from '../components/Chain';
-import { AskingChip, ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Pager, SearchBox, SourceChip, UnpublishedChip, WaitingChip, tok, Loading } from '../components/ui';
+import { AskingChip, ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Pager, SearchBox, SourceChip, UnpublishedChip, WaitingChip, tok, Loading, waitsForConfirm } from '../components/ui';
 import { api, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, statusText } from '../lib/labels';
@@ -89,7 +89,7 @@ export function PageRuns({ q = '' }: { q?: string }) {
         {t.roots.length ? <>
           <ListTable className="runs-table">{runsColumns(t.noted)}<thead><tr><th className="num">#</th><th data-card="time" data-label="">시각</th><th data-card="type">타입</th><th data-card="main">내용</th>{t.noted ? <th>비고</th> : null}<th data-card="state">상태</th></tr></thead><tbody>{t.rows.map(({ no, run: r, last, denied }) => {
             const kind = (KIND_LABEL[r.kind] || r.kind) + (r.kind === 'publish' && last.phase === 'confirm' ? '' : PHASE_LABEL[r.phase] || '');
-            const state = last.phase === 'prepare' && last.status === 'done'
+            const state = waitsForConfirm(last)
               ? <UnpublishedChip />
               : <>{statusText(last.status)}{last.pending_approvals ? <WaitingChip /> : null}{last.pending_questions ? <AskingChip /> : null}</>;
             return (
