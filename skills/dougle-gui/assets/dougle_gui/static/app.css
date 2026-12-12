@@ -477,6 +477,9 @@ details summary:hover { color: var(--accent); }
 .flow .edge.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .flow .arrow .narrow { display: none; }
 .picks { display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--panel-2); }
+/* The box scrolls; its rows keep their height. Shrunk to fit it, a wrapped row was one line high and its words ran over the next rows. */
+.picks > * { flex: none; }
+.picks > .pick { overflow-wrap: anywhere; }
 .pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
 .pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
 .pick.seg:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -525,8 +528,19 @@ table.list td.num { margin: 0; font-size: inherit; }
 .dest-list td { vertical-align: middle; }
 .plan .picks { max-height: 320px; }
 .plan h3 { margin: 16px 0 4px; }
-.plan-item { align-items: baseline; flex-wrap: wrap; }
-.plan-item .msg { flex: 1 1 240px; }
+/* A row of a pick list (공유하기's topics, the comparison's items): the box on the first line, the words wrapping in
+   the middle, a count or the change (새 항목, 바뀜) at the right end. Nothing goes past the list. */
+.pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 0 10px; padding: 3px 0; line-height: 24px; }
+.pick-row > input[type=checkbox] { width: 16px; height: 16px; margin: 4px 0 0; }
+.pick-row > .chip { line-height: 20px; }
+/* The comparison's middle: the id then its sentence (wrapping under the sentence). */
+.plan-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+.plan-id { min-width: 0; }
+.plan-id code { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.plan-item .msg { flex: 1 1 240px; min-width: 0; }
+.plan-item .plan-note { line-height: 24px; white-space: nowrap; }
+/* The change written before the sentence, shown instead of the right-hand one on a phone. */
+.plan-note-inline { display: none; margin-right: 6px; color: var(--muted); font-size: 12px; }
 /* A package's manifest table in the fetch list: narrow labels, compact lists. */
 table.pkg-info { margin-top: 10px; font-size: 13px; }
 table.pkg-info th { width: 6.5em; white-space: nowrap; }
@@ -647,6 +661,14 @@ table.pkg-info details ul { margin-top: 4px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]) { min-height: 38px; }
   label > input[type=checkbox]:not(.switch), label > input[type=radio] { width: 18px; height: 18px; flex: none; }
+  /* A pick list row: the 18px box centred on the first line. A comparison row has the id on the first line, the
+     change (새 항목, 바뀜) then the sentence below the id, so the id has the whole line. */
+  .pick-row > input[type=checkbox] { margin-top: 3px; }
+  .plan-item { grid-template-columns: auto minmax(0, 1fr); }
+  .plan-text { display: block; }
+  .plan-id { display: block; }
+  .plan-item > .plan-note { display: none; }
+  .plan-note-inline { display: inline; }
   .filter-chip { min-height: 38px; padding: 4px 14px; }
   /* A placeholder longer than its field ends in an ellipsis. */
   input[type=text] { text-overflow: ellipsis; }

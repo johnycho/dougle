@@ -53,11 +53,14 @@ export function PlanPicker({ plan, confirm }: { plan: Plan; confirm: Confirm }) 
       <h3><label className="pick"><AllBox group={group} on={picked[group].size} total={plan[group].length}
         onChange={on => change({ ...picked, [group]: on ? new Set(plan[group].map(i => i.id)) : new Set<string>() })} />{` ${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${plan[group].length}`}</span></label></h3>
       <p className="hint" style={{ marginTop: 0 }}>{hint}</p>
-      <div className="picks">{plan[group].map(item => (
-        <label key={item.id} className="pick plan-item"><input type="checkbox" name={group} value={item.id} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item.id, ev.target.checked)} />
-          <code>{item.id}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null} <span className="msg">{item.statement}</span>
-          {group === 'add' || item.reason ? <span className="hint">{group === 'add' ? PLAN_CHANGE[item.change || ''] || '' : item.reason}</span> : null}</label>
-      ))}</div>
+      <div className="picks plan-list">{plan[group].map(item => {
+        const note = group === 'add' ? PLAN_CHANGE[item.change || ''] || '' : item.reason || '';
+        return (
+          <label key={item.id} className="pick pick-row plan-item"><input type="checkbox" name={group} value={item.id} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item.id, ev.target.checked)} />
+            <span className="plan-text"><span className="plan-id"><code>{item.id}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null}</span>{' '}<span className="msg">{note ? <span className="plan-note-inline">{note}</span> : null}{item.statement}</span></span>
+            {note ? <span className="hint plan-note">{note}</span> : null}</label>
+        );
+      })}</div>
     </Fragment>
   ) : null;
   const list = (group: Group, verb: string, ids: string[]) => {
