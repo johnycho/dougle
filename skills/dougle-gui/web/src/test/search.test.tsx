@@ -102,14 +102,14 @@ describe('매거진 검색과 페이지', () => {
     // A new search starts again on page 1.
     expect([...document.querySelectorAll('.magazine-table tbody a')].map(a => a.textContent)).toEqual(['호 5']);
     // The count of all the issues found, with those matched by their title only because their text was unread.
-    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 호는 본문 확인 못 함');
+    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 매거진은 본문 확인 못 함');
   });
 
   it('says when no issue matches, and refreshes the search with the arrow', async () => {
     const calls = stubFetch({ '/api/magazine': STATE([], { q: '없는 말' }) });
     render(<PageMagazine q="없는 말" />);
     await flush();
-    expect(screen.getByText('"없는 말"에 맞는 호가 없습니다.')).toBeTruthy();
+    expect(screen.getByText('"없는 말"에 맞는 매거진이 없습니다.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '새로 고침' }));
     await flush();
     expect(calls.map(c => c.url)).toEqual(['/api/magazine?q=%EC%97%86%EB%8A%94+%EB%A7%90', '/api/magazine?refresh=1&q=%EC%97%86%EB%8A%94+%EB%A7%90']);

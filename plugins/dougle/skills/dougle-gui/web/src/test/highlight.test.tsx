@@ -185,7 +185,7 @@ describe('매거진 목록 하이라이트', () => {
     expect(rows[1].querySelector('[data-snippet]')?.textContent).toBe('…장부와 실제의 차이 수량을 다시…');
     expect(marks(rows[1])).toEqual(['차이', '수량']);
     expect(rows[1].querySelector('a')?.getAttribute('href')).toBe('#/magazine/7002?q=%EC%B0%A8%EC%9D%B4%20%EC%88%98%EB%9F%89');
-    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 2건 · 2개 호는 본문 확인 못 함');
+    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 2건 · 2개 매거진은 본문 확인 못 함');
   });
 
   it('an emptied field shows the whole list at once, first page, without marks', async () => {
@@ -283,7 +283,7 @@ describe('상세 검색창', () => {
     stubFetch({ '/api/magazine': STATE([ISSUE(1, '재고실사')]) });
     render(<PageIssue route="7001" q="차이" />);
     await flush();
-    const input = screen.getByRole('searchbox', { name: '이 호에서 찾기' }) as HTMLInputElement;
+    const input = screen.getByRole('searchbox', { name: '이 매거진에서 찾기' }) as HTMLInputElement;
     expect(input.value).toBe('차이');
     expect(location.hash).toBe('#/magazine/7001?q=%EC%B0%A8%EC%9D%B4');
     fireEvent.change(input, { target: { value: 'PDA' } });

@@ -189,6 +189,25 @@ def test_lists_the_child_pages_newest_first_with_number_date_and_address(tmp_pat
     assert f"{SITE}/wiki/rest/api/content/102?expand=body.storage" not in confluence.urls()
 
 
+def test_a_header_without_a_number_lists_the_issue_by_date_and_title(tmp_path, confluence):
+    # The magazine header is now "✦ dougle 매거진 · <date>" (no number): the issue is listed as before, "no" is None,
+    # and the page is not asked again while its version stays.
+    numberless = {"body": {"storage": {"value": "<ac:structured-macro><p><strong>✦ dougle 매거진</strong> · 2026-12-11</p>"}}}
+    confluence.answers[f"{SITE}/wiki/rest/api/content/101?expand=body.storage"] = numberless
+    mag = magazine(tmp_path, confluence)
+    issues = mag.overview()["issues"]
+    assert [(i["id"], i["no"], i["date"], i["title"]) for i in issues] == [
+        ("102", 3, "2026-12-12", "입고 CAPA 예약: 미리 확보"),
+        ("101", None, "2026-12-11", "재고실사: 장부 수량과 실제 수량"),
+        ("103", None, None, "회의록")]
+    asked = confluence.urls().count(f"{SITE}/wiki/rest/api/content/101?expand=body.storage")
+    mag.overview(force=True)
+    assert confluence.urls().count(f"{SITE}/wiki/rest/api/content/101?expand=body.storage") == asked == 1
+    # The issue still opens and is found by its words.
+    assert b"<article>" in mag.html("101")
+    assert [i["id"] for i in mag.search("재고실사")["issues"]] == ["101"]
+
+
 def test_the_list_is_kept_for_a_minute_and_a_number_while_the_version_stays(tmp_path, confluence):
     clock = Clock()
     mag = magazine(tmp_path, confluence, clock=clock)
