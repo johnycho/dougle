@@ -28,10 +28,10 @@ const PLAN: Plan = {
 const EDIT: Proposal = {
   id: 'customer-return/C-PARTY-HIST2', run: 'f1f1f1f1f1f1', action: 'edit', path: 'knowledge/customer-return.md',
   original: 'Evidence: IBS-1234 (보고 홍길동, 담당 김철수)', proposed: 'Evidence: IBS-1234 (보고·담당: 입고 담당자)',
-  summary: '직원 이름을 역할로 바꿈', reason: '직원 이름 포함',
+  summary: "직원 이름을 '입고 운영 담당자'로 변경했습니다.", reason: '직원 이름 포함, 수정 필요',
 };
 const EXCLUDE: Proposal = {
-  id: 'ims/C05', run: 'f1f1f1f1f1f1', action: 'exclude', original: '인증 검사 범위 세부', proposed: '', reason: '보안 세부를 빼면 남는 내용이 없음',
+  id: 'ims/C05', run: 'f1f1f1f1f1f1', action: 'exclude', original: '인증 검사 범위 세부', proposed: '', reason: '보안 세부를 지우면 남는 내용이 없어 고칠 수 없습니다.',
 };
 
 function hooks(over: Partial<FixHooks> = {}): FixHooks {
@@ -42,19 +42,52 @@ const box = (id: string) => row(id).querySelector('input[type=checkbox]') as HTM
 const count = () => document.querySelector('[data-count="add"]')?.textContent;
 
 describe('원격과 비교한 결과 표', () => {
-  it('shows each item as a row: box, id, sentence, change, state; a held reason is a badge, not part of the sentence', () => {
+  it('shows each item as a row: box, id, sentence, type, state; a held reason is a line under 변경 필요, not part of the sentence', () => {
     render(<PlanPicker plan={PLAN} confirm={vi.fn()} />);
     const heads = [...document.querySelectorAll('.plan-table thead th')].map(th => th.textContent);
-    expect(heads.slice(1)).toEqual(['지식 ID', '내용', '변경', '상태']);
+    expect(heads.slice(1)).toEqual(['지식 ID', '내용', '타입', '상태']);
     expect(document.querySelectorAll('.plan-table tbody tr[data-id]')).toHaveLength(4);
     const held = row('customer-return/C-PARTY-HIST2');
     expect(held.className).toBe('held');
     expect([...held.cells].map(td => td.textContent)).toEqual([
-      '', 'customer-return/C-PARTY-HIST2', '변경 전 반품 화면은 IMS 판매구분 API 를 따로 불러 표시했다', '새 항목', '보류 · 직원 이름 포함, 수정 필요고치기']);
-    expect(row('ims/C05').cells[3].textContent).toBe('바뀜');
+      '', 'customer-return/C-PARTY-HIST2', '변경 전 반품 화면은 IMS 판매구분 API 를 따로 불러 표시했다', '추가', '변경 필요변경안 받기직원 이름 포함, 수정 필요']);
+    // A plan written before the plain-wording rule keeps its reason as written.
+    expect(held.querySelector('[data-state="held"]')?.className).toBe('chip warn');
+    expect(held.querySelector('[data-reason]')?.textContent).toBe('직원 이름 포함, 수정 필요');
+    expect(row('ims/C05').cells[3].textContent).toBe('변경');
     expect(row('S038').querySelector('.plan-id .chip')?.textContent).toBe('소스');
-    expect(row('S038').querySelector('[data-state="ok"]')?.textContent).toBe('문제 없음');
-    expect(document.querySelector('[data-held="add"]')?.textContent).toBe('보류 2');
+    expect(row('S038').querySelector('[data-state="ok"]')?.textContent).toBe('공유 가능');
+    expect(row('S038').querySelector('[data-state="ok"]')?.className).toBe('chip ok');
+    expect(document.querySelector('[data-held="add"]')?.textContent).toBe('변경 필요 2');
+    expect(document.body.textContent).not.toMatch(/보류|빼|바꿈|바꿨|고치/);
+  });
+
+  it('names every type and state in plain words: 추가, 변경, 삭제; 공유 가능, 변경 필요, 확인 필요, 제외됨', () => {
+    const plan: Plan = {
+      add: [
+        { id: 'a/new', change: 'new', statement: '새 지식', hold: '' },
+        { id: 'a/both', change: 'conflict', statement: '양쪽에서 바뀐 지식', hold: '' },
+        { id: 'a/held', change: 'changed', statement: '이유 없이 걸린 지식', hold: '보류' },
+      ],
+      remove: [
+        { id: 'r/gone', statement: '지운 소스의 지식', reason: '소스를 정리했습니다.', hold: '' },
+        { id: 'r/held', statement: '지우기 전에 볼 지식', hold: '다른 근거가 있어 지우기 전에 확인해야 합니다.' },
+      ],
+      kept: [],
+    };
+    render(<PlanPicker plan={plan} confirm={vi.fn()} />);
+    const type = (id: string) => row(id).cells[3].textContent;
+    expect([type('a/new'), type('a/both'), type('a/held'), type('r/gone')]).toEqual(['추가', '변경원격도 변경되어 둘 다 남김', '변경', '삭제']);
+    const state = (id: string) => row(id).querySelector('[data-state]')?.textContent;
+    expect(state('a/new')).toBe('공유 가능');
+    expect(state('r/gone')).toBe('공유 가능');
+    expect(state('a/held')).toBe('변경 필요');
+    // A hold with no reason says so in words rather than showing '보류'.
+    expect(row('a/held').querySelector('[data-reason]')?.textContent).toBe('검토에서 걸렸지만 이유가 적혀 있지 않습니다.');
+    // A held removal has nothing to fix.
+    expect(state('r/held')).toBe('확인 필요');
+    expect(row('r/held').querySelector('[data-fix-item]')).toBeNull();
+    expect(document.querySelector('[data-held="remove"]')?.textContent).toBe('확인 필요 1');
   });
 
   it('keeps the header row in view while the table scrolls in its own box', () => {
@@ -72,7 +105,7 @@ describe('원격과 비교한 결과 표', () => {
     expect(count()).toBe('2/4');
     fireEvent.click(box('ims/C05'));
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask.mock.calls[0][0]).toContain('보안 세부(인증 검사 범위)');
+    expect(ask.mock.calls[0][0]).toBe('변경이 필요한 항목입니다.\n보안 세부(인증 검사 범위)\n\n변경하지 않고 그대로 이번 공유에 넣을까요?');
     expect(box('ims/C05').checked).toBe(false);
     fireEvent.click(box('ims/C05'));
     expect(box('ims/C05').checked).toBe(true);
@@ -94,7 +127,8 @@ describe('원격과 비교한 결과 표', () => {
     expect(fix.request).toHaveBeenCalledWith(['ims/C05'], false, expect.any(Function));
     fireEvent.click(document.querySelector('[data-fix-all]') as HTMLButtonElement);
     expect(fix.request).toHaveBeenLastCalledWith(['customer-return/C-PARTY-HIST2', 'ims/C05'], false, expect.any(Function));
-    expect(document.querySelector('[data-fix-all]')?.textContent).toBe('보류 2건 모두 수정안 받기');
+    expect(document.querySelector('[data-fix-all]')?.textContent).toBe('2건 모두 변경안 받기');
+    expect(document.querySelector('.hold-bar')?.textContent).toContain('변경이 필요한 항목 2건은 처음에 선택하지 않았습니다.');
   });
 
   it('while a fix run works, shows it on the asked rows and keeps the buttons from starting another', () => {
@@ -103,7 +137,7 @@ describe('원격과 비교한 결과 표', () => {
     fireEvent.click(row('ims/C05').querySelector('[data-fix-item]') as HTMLButtonElement);
     rerender(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={{ ...fix, busy: true }} />);
     const button = row('ims/C05').querySelector('[data-fix-item]') as HTMLButtonElement;
-    expect(button.textContent).toBe('수정안 만드는 중…');
+    expect(button.textContent).toBe('변경안 만드는 중…');
     expect(button.disabled).toBe(true);
     expect((document.querySelector('[data-fix-all]') as HTMLButtonElement | null)?.disabled ?? true).toBe(true);
   });
@@ -115,9 +149,10 @@ describe('원격과 비교한 결과 표', () => {
     expect(panel.className).toBe('fix-row held');
     expect(row(EDIT.id).className).toBe('held has-fix');
     expect(panel.cells[0].colSpan).toBe(5);
-    // One heading, with what changed and the hold reason it removes; the two texts are 원문 and 바꿀 내용.
-    expect(panel.querySelector('.fix-head')?.textContent).toBe('수정 제안직원 이름을 역할로 바꿈해소한 보류 이유: 직원 이름 포함');
-    expect([...panel.querySelectorAll('.fix-label')].map(el => el.textContent)).toEqual(['원문', '바꿀 내용']);
+    // One heading with what was fixed; the problem is the row's own reason, so it is not repeated. The two texts are
+    // 변경 전 and 변경 후.
+    expect(panel.querySelector('.fix-head')?.textContent).toBe("변경 제안직원 이름을 '입고 운영 담당자'로 변경했습니다.");
+    expect([...panel.querySelectorAll('.fix-label')].map(el => el.textContent)).toEqual(['변경 전', '변경 후']);
     const marked = (side: string, tag: string) => [...panel.querySelectorAll(`[data-side="${side}"] ${tag}`)].map(el => el.textContent).join('|');
     expect(marked('before', 'del')).toContain('홍길동');
     expect(marked('before', 'del')).toContain('김철수');
@@ -129,10 +164,28 @@ describe('원격과 비교한 결과 표', () => {
     expect(buttons.map(b => b.textContent)).toEqual(['승인', '다시 제안', '제외']);
     expect(buttons.every(b => b.classList.contains('mini'))).toBe(true);
     expect(buttons[0].classList.contains('primary')).toBe(true);
+    // The note's path: '노트' and the path side by side, the path breaking only after a slash, never inside a name.
+    const path = panel.querySelector('.fix-path') as HTMLElement;
+    expect([...path.children].map(el => el.tagName)).toEqual(['SPAN', 'CODE']);
+    expect(path.textContent).toBe(`노트${EDIT.path}`);
+    expect(path.querySelector('code')?.innerHTML).toBe('knowledge/<wbr>customer-return.md');
+    expect(rule(css, '.fix-foot .fix-path')).toContain('display: inline-flex;');
+    expect(rule(css, '.fix-foot .fix-path code')).toContain('overflow-wrap: break-word; word-break: normal;');
     // While the proposal is open the row has no 고치기 of its own.
     expect(row(EDIT.id).querySelector('[data-fix-item]')).toBeNull();
     fireEvent.click(panel.querySelector('[data-fix-approve]') as HTMLButtonElement);
     expect(fix.apply).toHaveBeenCalledWith([{ run: EDIT.run, id: EDIT.id }], expect.any(Function));
+    // Sent to be applied and compared again.
+    expect(row(EDIT.id).querySelector('[data-state]')?.textContent).toBe('다시 확인 중');
+  });
+
+  it('says why a proposal changes the item (변경한 이유) only when the row and the summary do not already say it', () => {
+    const other = { ...EDIT, reason: '담당자 이름이 근거 줄에 남아 있었습니다.' };
+    render(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={hooks({ proposals: { [EDIT.id]: other } })} />);
+    expect(document.querySelector('.fix-reason')?.textContent).toBe('변경한 이유: 담당자 이름이 근거 줄에 남아 있었습니다.');
+    cleanup();
+    render(<PlanPicker plan={PLAN} confirm={vi.fn()} fix={hooks({ proposals: { [EDIT.id]: { ...EDIT, summary: '', reason: '직원 이름 포함, 수정 필요.' } } })} />);
+    expect(document.querySelector('.fix-reason')).toBeNull();
   });
 
   it('with several proposals applies the approved ones once the others are decided, or at once on request', () => {
@@ -141,15 +194,17 @@ describe('원격과 비교한 결과 표', () => {
     // An exclude proposal offers no approval.
     const second = row(EXCLUDE.id).nextElementSibling as HTMLTableRowElement;
     expect(second.querySelector('[data-fix-approve]')).toBeNull();
-    expect(second.textContent).toContain('고칠 수 없는 이유: 보안 세부를 빼면 남는 내용이 없음');
+    expect(second.querySelector('.fix-head strong')?.textContent).toBe('제외 제안');
+    expect(second.textContent).toContain('제외하는 이유: 보안 세부를 지우면 남는 내용이 없어 고칠 수 없습니다.');
     fireEvent.click(row(EDIT.id).nextElementSibling?.querySelector('[data-fix-approve]') as HTMLButtonElement);
     expect(fix.apply).not.toHaveBeenCalled();
-    expect(row(EDIT.id).textContent).toContain('수정안 승인함');
-    expect(document.querySelector('.fix-apply')?.textContent).toContain('승인한 수정안 1건 · 정하지 않은 수정안 1건');
+    expect(row(EDIT.id).querySelector('[data-state]')?.textContent).toBe('변경 승인함');
+    expect(document.querySelector('.fix-apply')?.textContent).toContain('변경안 1건을 승인했고 1건은 아직 정하지 않았습니다.');
     // Leaving the other item out decides the last one: the approved proposal is applied.
     fireEvent.click(second.querySelector('[data-fix-exclude]') as HTMLButtonElement);
     expect(fix.apply).toHaveBeenCalledWith([{ run: EDIT.run, id: EDIT.id }], expect.any(Function));
-    expect(row(EXCLUDE.id).querySelector('[data-state="excluded"]')?.textContent).toBe('이번 공유에서 제외');
+    expect(row(EXCLUDE.id).querySelector('[data-state="excluded"]')?.textContent).toBe('제외됨');
+    expect(row(EXCLUDE.id).querySelector('[data-state="excluded"]')?.className).toBe('chip');
     expect(box(EXCLUDE.id).checked).toBe(false);
   });
 
@@ -200,7 +255,8 @@ describe('원격과 비교한 결과 표', () => {
     render(<PlanPicker plan={PLAN} confirm={confirm} />);
     fireEvent.click(box('ims/C05'));
     fireEvent.click(document.querySelector('[data-review]') as HTMLButtonElement);
-    expect(document.querySelector('[data-review-box]')?.textContent).toContain('보류 · 보안 세부(인증 검사 범위)');
+    expect(document.querySelector('[data-review-box]')?.textContent).toContain('변경 없이 올림 보안 세부(인증 검사 범위)');
+    expect(document.querySelector('[data-review-box] h3')?.textContent).toBe('올릴 지식 3개');
     fireEvent.click(document.querySelector('[data-go]') as HTMLButtonElement);
     expect(confirm).toHaveBeenCalledWith({ selection: { add: ['customer-return/C-PARTY-PRESCAN', 'ims/C05', 'S038'], remove: [] } }, expect.any(Function));
   });
@@ -210,6 +266,10 @@ describe('원격과 비교한 결과 표', () => {
     expect(rule(phone, '.plan-table .plan-msg')).toBe('.plan-table .plan-msg { order: -3; flex: 1 0 100%; min-width: 0; }');
     expect(rule(phone, '.fix-diff')).toBe('.fix-diff { grid-template-columns: minmax(0, 1fr); }');
     expect(rule(phone, '.table-scroll > table.list.plan-table > tbody > tr.fix-row')).toContain('display: block;');
+    // A held item's state takes the card's width: the badge beside its label, the reason on the line under it.
+    expect(rule(phone, '.table-scroll > table.list.plan-table > tbody > tr > td.plan-state:has([data-reason])')).toContain('flex: 1 0 100%;');
+    expect(rule(phone, '.plan-table .state-box > .state-reason')).toContain('display: block;');
+    expect(rule(css, '.plan-table .state-reason')).toContain('flex: 1 0 100%;');
     // The shared card rules turn the header row into the select-all line and the id column into the card title.
     render(<PlanPicker plan={PLAN} confirm={vi.fn()} />);
     const cells = row('ims/C05').cells;

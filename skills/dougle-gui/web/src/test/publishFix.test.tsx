@@ -39,7 +39,7 @@ const PLAN: Plan = {
 };
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
 
-describe('보류 항목 고치기 흐름', () => {
+describe('변경이 필요한 항목의 변경안 흐름', () => {
   it('keeps the table while a fix run works, opens its proposal in the table, and prepares again on approval', async () => {
     FakeSource.all = [];
     vi.stubGlobal('EventSource', FakeSource);

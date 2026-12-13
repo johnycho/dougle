@@ -166,12 +166,23 @@ FIX_RULE = (
     "보류 이유를 없애는 가장 작은 표현 수정을 제안하세요. 직원·고객 이름, 등록되지 않은 채널 ID·메시지 번호 같은 식별자는 "
     "지우거나 일반화하고(예: \"Slack 문의, 비공개 처리\"), 보안 세부는 동작 방식 대신 목적 수준으로 줄이거나 뺍니다. "
     "claim ID, 사실의 의미, 조건·예외·의존관계, 근거 출처·위치·리비전, 관측 시각은 바꾸지 않습니다. 의미나 근거를 지키며 "
-    "고칠 수 없으면 수정하지 말고 이번 공유에서 빼자고 제안하세요(action=exclude). 수정안도 공유 규칙의 의미 검토 기준을 "
-    "통과해야 합니다. 답변 본문에는 민감한 값을 다시 쓰지 말고, 항목별로 무엇을 어떻게 바꾸자고 했는지만 짧게 알려 주세요."
+    "고칠 수 없으면 수정하지 말고 이번 공유에서 제외하자고 제안하세요(action=exclude). 수정안도 공유 규칙의 의미 검토 기준을 "
+    "통과해야 합니다. 답변 본문에는 민감한 값을 다시 쓰지 말고, 항목별로 무엇을 어떻게 수정하자고 했는지만 짧게 알려 주세요."
+)
+# The hold reason and the proposal's summary and reason are shown to the user as written, so they are plain sentences.
+READER_RULE = (
+    "hold, summary, reason 은 GUI 화면에 그대로 보입니다. 개발자가 아닌 사람도 읽을 수 있게 존댓말 평서문 한 문장으로 쓰세요. "
+    "hold 와 고칠 수 없는 이유(reason)는 무엇이 문제인지와 왜 그대로 공유할 수 없는지를, summary 는 무엇을 어떻게 "
+    "변경했는지를 '변경했습니다'로 끝맺어 씁니다(화면의 용어가 '변경 제안', '변경 전/변경 후'입니다). edit 수정안의 reason 은 "
+    "변경한 이유(없앤 문제)이며 보류 이유와 같으면 같은 문장을 씁니다. 내부 정책 이름, 괄호 안 나열, 명사형 나열은 쓰지 말고 "
+    "의심되는 값 자체도 쓰지 마세요. "
+    "나쁜 예: \"보안 세부(인증 검사 범위), 패키지 제외 정책 위반\", \"직원 이름 포함\", \"직원 이름을 역할로 바꿈\". "
+    "좋은 예: hold \"직원 이름이 들어 있어 그대로 공유할 수 없습니다.\", summary \"직원 이름을 '입고 운영 담당자'로 변경했습니다.\", "
+    "hold 또는 고칠 수 없는 이유 \"인증 검사 범위 같은 보안 세부가 들어 있어 공유 대상에서 제외해야 합니다.\""
 )
 FIX_PROPOSE_TEXT = (
     "사용자가 Dougle GUI의 원격 비교 결과에서 아래 보류 항목의 수정안을 요청했습니다. 이번 실행은 수정안만 만듭니다. "
-    "로컬 지식(~/.dougle)과 원격 저장소에는 쓰지 마세요. " + FIX_RULE
+    "로컬 지식(~/.dougle)과 원격 저장소에는 쓰지 마세요. " + FIX_RULE + " " + READER_RULE
 )
 # The preparation proposes a fix for each item it holds in the same run and the same file, so the comparison opens
 # with the proposals already beside the held rows; asking for one later is the fallback.
@@ -181,17 +192,17 @@ PLAN_PROPOSAL_NOTE = (
     "마세요. 반영은 사용자가 항목마다 승인한 뒤에만 합니다. "
     "형식: \"proposal\":{\"action\":\"edit 또는 exclude\",\"path\":\"<~/.dougle 아래 노트의 상대 경로>\","
     "\"original\":\"<노트에 지금 저장된, 바뀌는 줄 전체의 원문 그대로>\",\"proposed\":\"<그 줄들을 바꿀 글(action=edit일 때만)>\","
-    "\"summary\":\"<무엇을 어떻게 바꿨는지 한 줄>\",\"reason\":\"<없앤 보류 이유, 또는 고칠 수 없는 이유>\"}. "
+    "\"summary\":\"<무엇을 어떻게 수정했는지 한 문장>\",\"reason\":\"<고친 문제, 또는 고칠 수 없는 이유를 한 문장>\"}. "
     "original 은 반영할 때 노트에서 그대로 찾아 바꿀 수 있도록 줄 단위로 정확히 옮기고, 글마다 4000자를 넘기지 마세요. "
-    "이번 실행에서 수정안을 만들 수 없는 항목은 proposal 을 빼세요. " + FIX_RULE
+    "이번 실행에서 수정안을 만들 수 없는 항목에는 proposal 을 넣지 마세요. " + FIX_RULE + " " + READER_RULE
 )
 FIX_AGAIN_NOTE = "\n\n앞서 낸 수정안은 사용자가 받아들이지 않았습니다. 같은 수정안을 되풀이하지 말고 다른 방식으로 다시 제안하세요."
 FIX_FILE_NOTE = (
     "수정안을 다음 파일에 JSON 한 개로 쓰세요: {path}\n"
     "형식: {{\"format\":\"dougle-publish-fix/v1\",\"items\":[{{\"id\":\"<비교 결과의 항목 ID>\",\"action\":\"edit 또는 exclude\","
     "\"path\":\"<~/.dougle 아래 노트의 상대 경로>\",\"original\":\"<노트에 지금 저장된, 바뀌는 줄 전체의 원문 그대로>\","
-    "\"proposed\":\"<그 줄들을 바꿀 글(action=edit일 때만)>\",\"summary\":\"<무엇을 어떻게 바꿨는지 한 줄>\","
-    "\"reason\":\"<없앤 보류 이유, 또는 고칠 수 없는 이유>\"}}]}}\n"
+    "\"proposed\":\"<그 줄들을 바꿀 글(action=edit일 때만)>\",\"summary\":\"<무엇을 어떻게 수정했는지 한 문장>\","
+    "\"reason\":\"<고친 문제, 또는 고칠 수 없는 이유를 한 문장>\"}}]}}\n"
     "original 은 반영할 때 노트에서 그대로 찾아 바꿀 수 있도록 줄 단위로 정확히 옮기고, 항목마다 4000자를 넘기지 마세요."
 )
 FIX_APPLY_TEXT = (
@@ -802,7 +813,7 @@ class Runner:
         prompt = f"{FIX_PROPOSE_TEXT}\n\n{lines}{FIX_AGAIN_NOTE if again else ''}"
         # Reads stay as for any run; writes go only to this run's proposal file.
         base = tuple(tool for tool in self.allowed_tools if not tool.startswith(("Write(", "Edit(")))
-        return self._launch("publish", f"보류 항목 {', '.join(ids)}", "fix", prompt, session=parent.session,
+        return self._launch("publish", f"변경안 요청: {', '.join(ids)}", "fix", prompt, session=parent.session,
                             blocked=FIX_PROPOSE_BLOCKED, ask=PUBLISH_PREPARE_ASK, parent=parent, fix=True, base=base)
 
     def fix(self, run_id: str) -> dict:
@@ -864,7 +875,7 @@ class Runner:
         blocks = [f"### {item['id']}\n노트: {item['path'] or '기록 없음'}\n--- 원문 시작 ---\n{item['original']}\n"
                   f"--- 원문 끝 ---\n--- 수정안 시작 ---\n{item['proposed']}\n--- 수정안 끝 ---" for item in chosen.values()]
         prompt = f"{FIX_APPLY_TEXT}\n\n" + "\n\n".join(blocks) + f"\n\n{PUBLISH_PREPARE_NOTE}"
-        return self._launch("publish", f"수정안 반영: {', '.join(chosen)}", "prepare", prompt,
+        return self._launch("publish", f"변경안 반영: {', '.join(chosen)}", "prepare", prompt,
                             session=parent.session, blocked=PUBLISH_PREPARE_BLOCKED, ask=PUBLISH_PREPARE_ASK,
                             parent=parent, plan=self.plan_dir is not None)
 

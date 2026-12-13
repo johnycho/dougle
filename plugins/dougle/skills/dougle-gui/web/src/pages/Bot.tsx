@@ -66,7 +66,7 @@ function BotPanel({ initial }: { initial: Any }) {
       const stopped = r.stopped ? ' 적용하려고 봇을 중지했습니다. 준비되면 "시작"을 눌러 주세요.' : '';
       return name === 'channel'
         ? <Notice cls="ok">채널을 추가했습니다.{stopped} 그 채널에서 <code>/invite @dougle</code> 을 실행한 뒤 "온라인" 점검으로 읽기 권한을 확인해 주세요. 기존 키체인 토큰을 그대로 씁니다.</Notice>
-        : <Notice cls="ok">답변 방식을 바꿨습니다. 다음 시작부터 적용됩니다.{stopped}</Notice>;
+        : <Notice cls="ok">답변 방식을 변경했습니다. 다음 시작부터 적용됩니다.{stopped}</Notice>;
     };
     if (!running) return botAction(name, body, ok);
     if (!confirm(`봇이 실행 중입니다. ${what}은 봇이 멈춰 있을 때만 할 수 있습니다.\n지금 중지하고 진행할까요? 진행 중인 문의 처리는 마무리하며 종료하고, 재시작은 직접 눌러야 합니다.`)) return;

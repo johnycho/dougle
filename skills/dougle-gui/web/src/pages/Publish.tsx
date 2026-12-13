@@ -47,7 +47,7 @@ export function PagePublish() {
 
   return (
     <>
-      <h1>공유하기</h1><p className="sub">내 지식을 팀 저장소의 지식 패키지와 비교해 반영합니다. 준비 단계에서 올리거나 바꿀 지식과 원격에서 지울 지식을 보여 주고, 고른 항목만 한 번 더 확인한 뒤 반영합니다.</p>
+      <h1>공유하기</h1><p className="sub">내 지식을 팀 저장소의 지식 패키지와 비교해 반영합니다. 준비 단계에서 추가하거나 변경할 지식과 원격에서 지울 지식을 보여 주고, 고른 항목만 한 번 더 확인한 뒤 반영합니다.</p>
       <FlowGuide active="publish" />
       <form className="panel" id="publish" onSubmit={ev => { ev.preventDefault(); submit(); }}>
         <label htmlFor="publish-repo" style={{ marginTop: 0 }}>대상 저장소</label>
