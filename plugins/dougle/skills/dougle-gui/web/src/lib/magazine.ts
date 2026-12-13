@@ -90,10 +90,14 @@ export function prepareIssue(doc: Document, theme: string) {
 // narrow as its text, see lib/tables.ts) and a table wider than the screen scrolls sideways inside its own box, its
 // cut-off right edge showing there is more; a diagram or screenshot takes the full width, and a tap on it opens it
 // alone in a new tab (see `linkFigures`). `:root` puts these rules above the issue's own.
+// At every width the issue's own page never scrolls inside the frame (`overflow:hidden` on its root): the frame is
+// as tall as the issue (see `fitFrame`), and a frame left with even a pixel to scroll takes a wheel turn or a swipe
+// that starts over it, moves that pixel and drops the rest, so the GUI page stops (each time the direction changes).
+// A wide table or code block still scrolls sideways in its own box.
 export const PHONE_STYLE_ID = 'dougle-phone';
 export const FIGURE_LINK_CLASS = 'dougle-figure';
 export const PHONE_CSS = `
-:root{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+:root{-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow:hidden}
 @media (max-width:640px){
 :root body{font-size:15px;line-height:1.6}
 :root article{padding:16px 12px 28px}
@@ -158,15 +162,28 @@ export function linkFigures(doc: Document, pageUrl: string) {
 
 // The frame takes the height of its content, again whenever it changes (an image decoded, the width changed, a
 // picture shown larger or back). The document's own box is measured, which also shrinks: the frame's scrollHeight
-// never falls below the frame's present height.
+// never falls below the frame's present height. The GUI sizes boxes with their border (`box-sizing: border-box`),
+// so the frame's border and padding are added: without them the issue had 2px less than its height and scrolled
+// those 2px inside the frame (see PHONE_CSS). Returns the frame's height, 0 when there is nothing to measure.
 export function fitFrame(frame: HTMLIFrameElement): number {
   const doc = frame.contentDocument;
   if (!doc || !doc.documentElement) return 0;
   const box = doc.documentElement.getBoundingClientRect().height;
-  const height = Math.ceil(box > 0 ? Math.max(box, doc.body ? doc.body.getBoundingClientRect().bottom : 0)
-    : Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0));
-  if (height) frame.style.height = `${height}px`;
+  const content = box > 0 ? Math.max(box, doc.body ? doc.body.getBoundingClientRect().bottom : 0)
+    : Math.max(doc.documentElement.scrollHeight, doc.body ? doc.body.scrollHeight : 0);
+  if (!content) return 0;
+  const height = Math.ceil(content + frameEdges(frame));
+  const next = `${height}px`;
+  if (frame.style.height !== next) frame.style.height = next;
   return height;
+}
+
+// The frame's top and bottom border and padding when its height includes them (border-box), else 0.
+export function frameEdges(frame: HTMLElement): number {
+  const style = frame.ownerDocument.defaultView?.getComputedStyle(frame);
+  if (!style || style.boxSizing !== 'border-box') return 0;
+  return [style.borderTopWidth, style.borderBottomWidth, style.paddingTop, style.paddingBottom]
+    .reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
 }
 
 // The fragment the frame moved to ("#s3"), '' when none or unreadable.

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { figureUrl, findIssue, FIGURE_LINK_CLASS, fitFrame, fitIssueToPhone, frameError, linkFigures, PHONE_CSS, PHONE_STYLE_ID, isDate, issuePath, issueSrc, prepareIssue, type Issue, type MagazineState } from '../lib/magazine';
+import { figureUrl, findIssue, FIGURE_LINK_CLASS, fitFrame, frameEdges, fitIssueToPhone, frameError, linkFigures, PHONE_CSS, PHONE_STYLE_ID, isDate, issuePath, issueSrc, prepareIssue, type Issue, type MagazineState } from '../lib/magazine';
 import { KIND_LABEL } from '../lib/labels';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
@@ -271,6 +271,22 @@ describe('매거진 보기 (Confluence)', () => {
     expect(fitFrame(document.createElement('iframe'))).toBe(0);
   });
 
+  it('measures the issue again on its timer when a size change reaches no listener, and not before it has loaded', async () => {
+    render(<IssueFrame src="./api/magazine/6200" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const doc = fill(frame, '<article><p>본문</p></article>');
+    let height = 900;
+    Object.defineProperty(doc.documentElement, 'scrollHeight', { configurable: true, get: () => height });
+    // The blank page before the issue arrives is not measured.
+    await new Promise(r => setTimeout(r, 300));
+    expect(frame.style.height).toBe('');
+    fireEvent.load(frame);
+    expect(frame.style.height).toBe('900px');
+    // WebKit runs no listener inside the frame: the size changes silently and the timer catches it.
+    height = 1450;
+    await waitFor(() => expect(frame.style.height).toBe('1450px'), { timeout: 1000 });
+  });
+
   // On a 390px phone the issue's 16px text (enlarged further by the phone browser) and 1.75 line height read too big,
   // while 680px diagrams shrank to half. The GUI puts a phone view into every issue; the issue file stays as written.
   it('puts a phone view into the issue: smaller text and margins, tables scroll in their box, pictures full width', () => {
@@ -353,5 +369,36 @@ describe('매거진 보기 (Confluence)', () => {
     expect(fitFrame(frame)).toBe(1701);
     expect(frame.style.height).toBe('1701px');
     frame.remove();
+  });
+
+  it('adds the frame border to its height, so the issue never has a pixel to scroll inside the frame', () => {
+    // The GUI sizes every box with its border (box-sizing: border-box) and the frame has a 1px border: before, the
+    // frame was the issue's height, the issue got 2px less and those 2px took the first wheel turn or swipe.
+    const style = document.createElement('style');
+    style.textContent = '.edged{box-sizing:border-box;border:1px solid;padding:0}';
+    document.head.appendChild(style);
+    const frame = document.createElement('iframe');
+    frame.className = 'edged';
+    document.body.appendChild(frame);
+    const doc = fill(frame, '<p>본문</p>');
+    doc.documentElement.getBoundingClientRect = () => ({ height: 2400.2 }) as DOMRect;
+    doc.body.getBoundingClientRect = () => ({ bottom: 2380 }) as DOMRect;
+    expect(frameEdges(frame)).toBe(2);
+    expect(fitFrame(frame)).toBe(2403);
+    expect(frame.style.height).toBe('2403px');
+    // A frame sized without its border (content-box) adds nothing.
+    frame.style.boxSizing = 'content-box';
+    expect(frameEdges(frame)).toBe(0);
+    expect(fitFrame(frame)).toBe(2401);
+    frame.remove();
+    style.remove();
+  });
+
+  it('keeps the issue page itself from scrolling inside the frame, at every width', () => {
+    const root = PHONE_CSS.split('@media')[0];
+    expect(root).toMatch(/:root\{[^}]*overflow:hidden/);
+    // Wide tables and code still scroll sideways in their own box on a phone.
+    expect(PHONE_CSS).toContain(':root table{display:block;width:auto;max-width:100%;overflow-x:auto');
+    expect(PHONE_CSS).toContain(':root pre{font-size:.85em;overflow-x:auto}');
   });
 });
