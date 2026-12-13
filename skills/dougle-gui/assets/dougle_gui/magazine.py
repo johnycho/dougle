@@ -24,6 +24,8 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
+from .snippet import missing, search_words, snippet
+
 # An issue page is shown in a sandboxed frame at its own address (so its "#s3" links move within it): no script, no
 # request anywhere, inline styles and data: images only, framed only by the GUI. It keeps the GUI's origin, as the
 # frame's own sandbox does, only so the GUI can size the frame, match its theme and follow its in-page links; with
@@ -212,11 +214,11 @@ class _Words(HTMLParser):
 
 
 def _words(body: bytes) -> str:
-    """An issue's words in lower case, spaces collapsed, for the search."""
+    """An issue's words as written, spaces collapsed, for the search and its excerpts."""
     parser = _Words()
     parser.feed(body.decode("utf-8", errors="replace"))
     parser.close()
-    return " ".join(" ".join(parser.parts).split()).lower()
+    return " ".join(" ".join(parser.parts).split())
 
 
 def _issue(page: dict, site: str) -> dict:
@@ -251,7 +253,7 @@ class Magazine:
         self._numbers: dict[tuple[str, int], int | None] = {}
         self._html: dict[str, tuple[int, bytes]] = {}
         # The words of each issue for the search, per page version (a few KB each, not the HTML of megabytes).
-        self._text: dict[str, tuple[int, str]] = {}
+        self._text: dict[str, tuple[int, str, str]] = {}
 
     # ---- Confluence ------------------------------------------------------------------------------------------
     def _connection(self) -> tuple[dict | None, str | None, str | None]:
@@ -343,38 +345,42 @@ class Magazine:
     def search(self, q: str, force: bool = False) -> dict:
         """The list narrowed to the issues whose title or text holds every word of `q` (any case). The text is the
         words of the issue's attached HTML: the issue lives there, not in the page body. An issue whose HTML cannot be
-        read is matched by its title only and counted in `unsearched`."""
+        read is matched by its title only and counted in `unsearched`. An issue found by words its title does not
+        hold carries `snippet`: a line of its text around the first of those words, so the list shows where it
+        matched."""
         state = self.overview(force)
-        words = [w for w in q.lower().split() if w][:MAX_SEARCH_WORDS]
+        words = search_words(q, MAX_SEARCH_WORDS)
         if not state["configured"] or not words:
             return state | {"q": q, "unsearched": 0}
         found, unsearched = [], 0
         for issue in state["issues"]:
-            title = (issue["title"] or "").lower()
-            if all(w in title for w in words):
+            rest = missing(words, issue["title"] or "")
+            if not rest:
                 found.append(issue)
                 continue
             try:
-                text = self._words(issue)
+                text, low = self._words(issue)
             except MagazineError:
                 unsearched += 1
                 continue
-            if all(w in title or w in text for w in words):
-                found.append(issue)
+            if all(w in low for w in rest):
+                found.append(issue | {"snippet": snippet(text, rest)})
         return state | {"issues": found, "q": q, "unsearched": unsearched}
 
-    def _words(self, issue: dict) -> str:
+    def _words(self, issue: dict) -> tuple[str, str]:
+        """The issue's words as written and in lower case."""
         with self._lock:
             kept = self._text.get(issue["id"])
             shown = self._html.get(issue["id"])
         if kept and kept[0] == issue["version"]:
-            return kept[1]
+            return kept[1], kept[2]
         # An issue already opened gives its words from the HTML at hand; another is downloaded for its words only.
         body = shown[1] if shown and shown[0] == issue["version"] else self._download(issue)
         text = _words(body)
+        low = text.lower()
         with self._lock:
-            self._text[issue["id"]] = (issue["version"], text)
-        return text
+            self._text[issue["id"]] = (issue["version"], text, low)
+        return text, low
 
     def _download(self, found: dict) -> bytes:
         """The issue's attached HTML: the `.html` attachment, the one named after its date first."""

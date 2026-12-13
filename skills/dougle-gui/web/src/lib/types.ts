@@ -27,6 +27,8 @@ export interface Run {
   pending_questions?: number;
   denials?: { tool: string; detail: string }[];
   sends?: SendRecord[];
+  // With ?q=, for a run found by words its title lacks: a line of its result or a step around them.
+  snippet?: string;
 }
 export interface Binding {
   id: string;

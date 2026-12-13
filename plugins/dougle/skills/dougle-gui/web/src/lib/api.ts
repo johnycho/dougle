@@ -147,8 +147,10 @@ export const errorCode = (err: Err): string => (typeof err === 'string' ? err : 
 // Serve forwards the phone's address to it.
 export const local = (path: string) => `.${path}`;
 
-export async function api<T = any>(path: string, options: { body?: unknown; method?: string } = {}): Promise<T> {
+// `signal` cancels a request nobody waits for any more (a search replaced by newer words).
+export async function api<T = any>(path: string, options: { body?: unknown; method?: string; signal?: AbortSignal } = {}): Promise<T> {
   const init: RequestInit & { headers: Record<string, string> } = { headers: {} };
+  if (options.signal) init.signal = options.signal;
   if (token()) init.headers['X-Dougle-Token'] = token();
   if (options.body !== undefined) {
     init.method = 'POST';

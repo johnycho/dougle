@@ -14,6 +14,8 @@ export interface Issue {
   updated: string;
   // The page on Confluence.
   url: string;
+  // With ?q=, for an issue found by words its title lacks: a line of its text around them.
+  snippet?: string;
 }
 export interface MagazineState {
   // false until the settings file and the Keychain token are there; `reason` says which is missing.
@@ -52,7 +54,8 @@ export function frameError(doc: Document): string | null {
 }
 
 // The GUI address of an issue: #/magazine/<page id>.
-export const issuePath = (issue: { id: string }) => `#/magazine/${encodeURIComponent(issue.id)}`;
+// With search words, the issue page opens with them in its search bar (`?q=`).
+export const issuePath = (issue: { id: string }, q = '') => `#/magazine/${encodeURIComponent(issue.id)}${q ? `?q=${encodeURIComponent(q)}` : ''}`;
 
 // The issue an address names: a page id, or (an address from before the magazine moved to Confluence,
 // #/magazine/2026-12-11_재고실사) the issue of that date.

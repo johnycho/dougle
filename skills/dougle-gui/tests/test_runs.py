@@ -12,6 +12,7 @@ from dougle_gui.runs import (
     Runner,
     build_prompt,
     build_removal,
+    run_snippet,
     search_runs,
     translate,
 )
@@ -582,6 +583,15 @@ def test_the_history_search_keeps_whole_jobs_any_run_of_which_holds_every_word()
     # Every word, any case; a continuation without its first run is a job of its own.
     assert ids("재고 실사") == ["d"] and ids("재고 메일") == []
     assert ids("  ") == ["b", "a", "c", "d", "f"]
+    # Found by words its title lacks, a run says where: the step or result holding them, as one line.
+    assert run_snippet(ask, "회송 09:00") == "승인 다음 날 09:00"
+    assert run_snippet(ask, "mailjob") == "/work/rts/MailJob.java"
+    assert run_snippet(confirm, "ABC1234") == "커밋 abc1234 로 반영했습니다"
+    assert run_snippet(denied, "s3") == 'Bash {"command": "aws s3 ls"}'
+    # The title holds every word, or the run does not hold them all: nothing.
+    assert run_snippet(ask, "회송 메일") == "" and run_snippet(prep, "ABC1234") == ""
+    long = run("g" * 12, "긴 답", result="앞" * 80 + " 결론은 차이 수량입니다 " + "뒤" * 80)
+    assert run_snippet(long, "차이") == "…" + "앞" * 35 + " 결론은 차이 수량입니다 " + "뒤" * 33 + "…"
 
 
 def test_the_runs_route_searches_with_q(server):
@@ -593,5 +603,8 @@ def test_the_runs_route_searches_with_q(server):
     wait(two)
     status, data, _ = request(app, "GET", "/api/runs?q=" + "%ED%9A%8C%EC%86%A1")  # 회송
     assert status == 200 and [r["id"] for r in data] == [one.id]
+    # A run found by its title has no excerpt; without q there is no snippet field.
+    assert data[0]["snippet"] == ""
+    assert "snippet" not in request(app, "GET", "/api/runs")[1][0]
     assert {r["id"] for r in request(app, "GET", "/api/runs")[1]} == {one.id, two.id}
     assert request(app, "GET", "/api/runs?q=" + "x" * 5000)[1] == []

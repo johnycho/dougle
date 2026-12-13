@@ -101,7 +101,8 @@ describe('매거진 검색과 페이지', () => {
     expect(location.hash).toBe('#/magazine?q=%EC%8B%A4%EC%82%AC');
     // A new search starts again on page 1.
     expect([...document.querySelectorAll('.magazine-table tbody a')].map(a => a.textContent)).toEqual(['호 5']);
-    expect(screen.getByText('본문을 읽지 못한 호 1개는 제목으로만 찾았습니다.')).toBeTruthy();
+    // The count of all the issues found, with those matched by their title only because their text was unread.
+    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 호는 본문 확인 못 함');
   });
 
   it('says when no issue matches, and refreshes the search with the arrow', async () => {
