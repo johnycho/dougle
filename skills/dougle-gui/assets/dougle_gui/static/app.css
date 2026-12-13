@@ -533,15 +533,14 @@ table.list td.num { margin: 0; font-size: inherit; }
 .pick-row > input[type=checkbox] { width: 16px; height: 16px; margin: 4px 0 0; }
 .pick-row > .chip { line-height: 20px; }
 /* The comparison's table: a box of its own height that scrolls inside, the header row staying at its top. The id
-   and the sentence wrap; the change and the state keep their column. A held row is tinted, its reason a badge that
-   wraps. */
+   and the sentence wrap; the type (추가, 변경, 삭제) and the state keep their column. A held row is tinted. */
 .plan-scroll { max-height: min(62vh, 560px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .plan-scroll > table.list > thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); border-bottom: none; }
 .plan-scroll > table.list { table-layout: fixed; }
 .plan-table col.c-check { width: 40px; }
 .plan-table col.c-id { width: 16em; }
-.plan-table col.c-change { width: 6em; }
-.plan-table col.c-state { width: 13em; }
+.plan-table col.c-change { width: 8em; }
+.plan-table col.c-state { width: 15em; }
 .plan-table td, .plan-table th { overflow-wrap: anywhere; }
 .plan-table td.plan-id { overflow-wrap: break-word; word-break: normal; }
 /* One box around an id even when it wraps (a wrapped inline code lost its background in WebKit). */
@@ -550,11 +549,13 @@ table.list td.num { margin: 0; font-size: inherit; }
 .plan-table input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; }
 .plan-table .state-box { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; vertical-align: top; }
 .plan-table tr.held > td { background: color-mix(in srgb, var(--warn-soft) 45%, transparent); }
-.chip.hold-badge { white-space: normal; border-radius: 8px; line-height: 1.45; }
+/* 수정 필요 is a short badge; the reason, in the model's own words, takes a line of its own under it. */
+.plan-table .state-reason { flex: 1 0 100%; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.plan-table .type-note { display: block; font-size: 12px; line-height: 1.4; margin: 2px 0 0; }
 .hold-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 /* A proposal under its item, part of it: no line between the item's row and the proposal's, the held tint carried
    on, the line only after both. The box starts under the id column (past the check box) with 12px above and below,
-   its own border inside the row. One heading line ('수정 제안', what changed, the hold reason it removes), the
+   its own border inside the row. One heading line ('수정 제안', what was fixed, the problem only when the row does not say it), the
    original and the new wording side by side (stacked on a phone) with removed words struck and added words marked,
    then the note's path and small buttons at the right, 승인 first. */
 .plan-table tr.has-fix > td { border-bottom: none; }
@@ -570,7 +571,13 @@ table.list td.num { margin: 0; font-size: inherit; }
 .fix-text del { background: var(--bad-soft); color: var(--bad); text-decoration: line-through; }
 .fix-text ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; }
 .fix-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; }
-.fix-foot .fix-path { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* '노트' and the path start on one line; the path wraps inside its own box, only after a slash (<wbr>), and splits a
+   name only when one name alone is wider than the box. */
+.fix-foot .fix-path { display: inline-flex; align-items: baseline; gap: 6px; margin: 0; min-width: 0; }
+.fix-foot .fix-path > span { flex: none; }
+.fix-foot .fix-path code { min-width: 0; overflow-wrap: break-word; word-break: normal; line-height: 1.55; }
+/* Ids in the review lists break the same way. */
+.plan li code { overflow-wrap: break-word; word-break: normal; }
 .fix-foot .actions { margin: 0 0 0 auto; gap: 6px; }
 .fix-apply { margin-top: 8px; }
 /* A package's manifest table in the fetch list: narrow labels, compact lists. */
@@ -701,6 +708,14 @@ table.pkg-info details ul { margin-top: 4px; }
   .plan-scroll > table.list > thead th { position: static; box-shadow: none; background: none; }
   .plan-scroll > table.list > thead:has(th[data-card="check"]) { position: sticky; top: 0; z-index: 1; background: var(--panel); border-bottom: 1px solid var(--line); }
   .plan-table .plan-msg { order: -3; flex: 1 0 100%; min-width: 0; }
+  /* The badge stays beside its label (상태 변경 필요), the reason on the line under it; a conflict's note follows its
+     type on the same line. */
+  .table-scroll > table.list.plan-table > tbody > tr > td.plan-state:has([data-reason]) { flex: 1 0 100%; }
+  .plan-table .state-box { display: inline; }
+  .plan-table .state-box > * { vertical-align: middle; }
+  .plan-table .state-box > * + * { margin-left: 6px; }
+  .plan-table .state-box > .state-reason { display: block; margin: 6px 0 0; }
+  .plan-table .type-note { display: inline; margin: 0 0 0 6px; }
   .plan-table tr.held > td { background: none; }
   /* The proposal stays inside its item's card: the item's line moves below the proposal. */
   .table-scroll > table.list.plan-table > tbody > tr.has-fix { border-bottom: none; padding-bottom: 0; }

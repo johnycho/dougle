@@ -36,7 +36,7 @@ export function followUps(run: Pick<Run, 'status' | 'kind' | 'phase'>): FollowUp
   if (run.kind === 'publish' && run.phase === 'fix') return ended ? [explain] : [];
   if (run.kind === 'publish' && run.phase === 'prepare') return ended
     ? [['다시 준비', '같은 범위로 게시 준비를 다시 해 주세요.'], explain]
-    : [['이 항목을 빼고 다시 준비', '다음 항목을 빼고 게시 준비를 다시 해 주세요: ', true], ['민감정보 검사 결과 설명', '민감정보 검사 결과와 제외한 자료를 자세히 설명해 주세요.']];
+    : [['이 항목을 제외하고 다시 준비', '다음 항목을 제외하고 게시 준비를 다시 해 주세요: ', true], ['민감정보 검사 결과 설명', '민감정보 검사 결과와 제외한 자료를 자세히 설명해 주세요.']];
   if (run.kind === 'publish') return ended
     ? [['게시 상태 확인', '원격 저장소를 읽기만 해서 이번 게시가 반영됐는지 확인해 주세요.'], ['다시 준비', '같은 범위로 게시 준비를 다시 해 주세요.'], explain]
     : [];
