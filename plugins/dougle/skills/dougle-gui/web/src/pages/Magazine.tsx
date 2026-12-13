@@ -23,7 +23,7 @@ export function NotConnected({ state }: { state: MagazineState }) {
   return (
     <div className="panel magazine-setup">
       <h2>Confluence에 연결 안 됨</h2>
-      <p>{NOT_CONNECTED[state.reason || ''] || message(state.reason || '')} 매거진은 Confluence에 게시된 호를 읽어 보여 줍니다. 한 번만 설정하면 됩니다.</p>
+      <p>{NOT_CONNECTED[state.reason || ''] || message(state.reason || '')} Confluence에 게시된 매거진을 읽어 보여 줍니다. 한 번만 설정하면 됩니다.</p>
       <ol>
         <li>{tok(state.config)} 파일에 사이트, 매거진 부모 페이지 ID, Atlassian 계정 이메일을 적습니다.
           <pre><code>{'{"site": "https://<사이트>.atlassian.net", "parent": "<부모 페이지 ID>", "email": "<계정 이메일>"}'}</code></pre></li>
@@ -99,7 +99,7 @@ export function PageMagazine({ q = '' }: { q?: string }) {
       </div> : null}
       <div className="panel">
         <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색">
-          <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 호는 본문 확인 못 함` : ''} />
+          <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 매거진은 본문 확인 못 함` : ''} />
         </SearchBox>
         {busy && query ? <Loading text="검색 중입니다…" /> : state.issues.length ? (() => {
           const pages = Math.max(1, Math.ceil(state.issues.length / LIST_PAGE_SIZE));
@@ -112,7 +112,7 @@ export function PageMagazine({ q = '' }: { q?: string }) {
               ))}</tbody></ListTable>
             <Pager page={at} pages={pages} onPage={n => { setPage(n); window.scrollTo(0, 0); }} />
           </>;
-        })() : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : query ? `"${query}"에 맞는 호가 없습니다.` : '아직 게시된 호가 없습니다.'}</p>}      </div>
+        })() : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : query ? `"${query}"에 맞는 매거진이 없습니다.` : '아직 게시된 매거진이 없습니다.'}</p>}      </div>
     </>
   );
 }
@@ -235,7 +235,7 @@ export function IssueFrame({ src, title, onError, q = '', index = 0, onMarks }: 
   }, [src]);
   return (
     <div className={`magazine-stage${shown ? ' shown' : ''}`} aria-busy={!shown}>
-      {shown ? null : <div className="magazine-loading"><Loading text="호를 불러오는 중입니다…" /></div>}
+      {shown ? null : <div className="magazine-loading"><Loading text="매거진을 불러오는 중입니다…" /></div>}
       <iframe ref={ref} className="magazine-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" src={src} />
     </div>
   );
@@ -289,7 +289,7 @@ export function PageIssue({ route, q = '' }: { route: string; q?: string }) {
       {back}
       {state.error ? <div className="notice warn magazine-error">{`Confluence에 연결하지 못해 마지막으로 받은 내용을 보여 줍니다. ${message(state.error)}`}</div> : null}
       {issueLabel(issue) ? <p className="hint magazine-meta">{issueLabel(issue)}</p> : null}
-      <FindBar value={find} onChange={changeFind} count={find ? count : 0} index={index} onMove={move} label="이 호에서 찾기" />
+      <FindBar value={find} onChange={changeFind} count={find ? count : 0} index={index} onMove={move} label="이 매거진에서 찾기" />
       <IssueFrame src={issueSrc(issue.id)} title={issue.title || `매거진 ${issue.id}`} onError={setError} q={find} index={index} onMarks={setCount} />
     </>
   );

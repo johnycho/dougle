@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { figureUrl, findIssue, FIGURE_LINK_CLASS, fitFrame, frameEdges, fitIssueToPhone, frameError, linkFigures, PHONE_CSS, PHONE_STYLE_ID, isDate, issuePath, issueSrc, prepareIssue, type Issue, type MagazineState } from '../lib/magazine';
+import { figureUrl, findIssue, FIGURE_LINK_CLASS, fitFrame, frameEdges, fitIssueToPhone, frameError, issueLabel, linkFigures, PHONE_CSS, PHONE_STYLE_ID, isDate, issuePath, issueSrc, prepareIssue, type Issue, type MagazineState } from '../lib/magazine';
 import { KIND_LABEL } from '../lib/labels';
 import { parseRoute } from '../lib/router';
 import { IssueFrame, PageIssue, PageMagazine } from '../pages/Magazine';
@@ -45,7 +45,10 @@ describe('매거진 목록 (Confluence)', () => {
       ['2026-12-12', '입고 CAPA 예약: 미리 확보'], ['2026-12-11', '재고실사: 장부 수량과 실제 수량'], ['', '회의록']]);
     const cells = [...rows[0].children] as HTMLElement[];
     expect(cells.map(c => [c.dataset.card ?? null, c.dataset.label])).toEqual([['time', ''], ['main', '제목']]);
-    expect(document.body.textContent).not.toMatch(/제\d+호|Confluence에서 보기/);
+    expect(document.body.textContent).not.toMatch(/\d+\s*호|Confluence에서 보기/);
+    // An issue page shows its date alone, with or without a number (headers no longer carry one).
+    expect(issueLabel(ISSUES[0])).toBe('2026-12-12');
+    expect(issueLabel({ ...ISSUES[0], no: null })).toBe('2026-12-12');
     expect(document.querySelectorAll('a[target="_blank"]').length).toBe(0);
     // Nothing is made here any more: no button that starts an issue, no drafts.
     expect(screen.queryByRole('button', { name: '오늘 호 만들기' })).toBeNull();
@@ -95,7 +98,7 @@ describe('매거진 목록 (Confluence)', () => {
   it('says so when nothing is published yet, and shows the last list with a notice when Confluence fails', async () => {
     stubFetch({ '/api/magazine': state({ issues: [] }) });
     render(<PageMagazine />);
-    expect(await screen.findByText('아직 게시된 호가 없습니다.')).toBeTruthy();
+    expect(await screen.findByText('아직 게시된 매거진이 없습니다.')).toBeTruthy();
     cleanup();
     stubFetch({ '/api/magazine': state({ error: 'confluence_unreachable', stale: true }) });
     render(<PageMagazine />);
@@ -155,7 +158,7 @@ describe('매거진 보기 (Confluence)', () => {
     const meta = document.querySelector('.magazine-meta') as HTMLElement;
     expect(meta.textContent).toBe('2026-12-11');
     expect(meta.querySelector('a')).toBeNull();
-    expect(document.body.textContent).not.toMatch(/제\d+호|Confluence에서 보기/);
+    expect(document.body.textContent).not.toMatch(/\d+\s*호|Confluence에서 보기/);
     expect(location.hash).toBe('#/magazine/6200');
     // The page itself is fetched once, by the frame; the GUI only reads the list.
     expect(calls.map(c => c.url)).toEqual(['/api/magazine']);
@@ -179,7 +182,7 @@ describe('매거진 보기 (Confluence)', () => {
   it('shows a missing issue as an error, the not-connected guide without settings, and a notice with the last copy', async () => {
     stubFetch({ '/api/magazine': state() });
     render(<PageIssue route="9999" />);
-    expect(await screen.findByText(/Confluence 매거진 목록에서 찾지 못했습니다/)).toBeTruthy();
+    expect(await screen.findByText(/이 매거진을 Confluence 목록에서 찾지 못했습니다/)).toBeTruthy();
     expect(document.querySelector('iframe')).toBeNull();
     cleanup();
     stubFetch({ '/api/magazine': offline('magazine_no_token') });
@@ -212,7 +215,7 @@ describe('매거진 보기 (Confluence)', () => {
     const stage = frame.parentElement as HTMLElement;
     // While it arrives a browser draws the issue in its own theme and text size in a small box: none of it shows.
     expect([stage.className, stage.getAttribute('aria-busy')]).toEqual(['magazine-stage', 'true']);
-    expect(stage.querySelector('.magazine-loading')?.textContent).toContain('호를 불러오는 중입니다…');
+    expect(stage.querySelector('.magazine-loading')?.textContent).toContain('매거진을 불러오는 중입니다…');
     fill(frame, '<article><h1>재고실사</h1><p>본문</p></article>');
     act(() => { fireEvent.load(frame); });
     expect([stage.className, stage.getAttribute('aria-busy'), stage.querySelector('.magazine-loading')]).toEqual(['magazine-stage shown', 'false', null]);

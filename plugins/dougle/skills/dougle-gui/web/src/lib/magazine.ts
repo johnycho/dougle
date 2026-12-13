@@ -67,7 +67,8 @@ export function findIssue(issues: Issue[], route: string): Issue | undefined {
   return isDate(date) ? issues.find(i => i.date === date) : undefined;
 }
 
-// "제3호 · 2026-12-12", with whichever of the two the page says.
+// The line above an issue page: its date alone. The number (`no`, from an older title or header) is never shown;
+// headers no longer carry one ("✦ dougle 매거진 · 2026-12-13").
 export const issueLabel = (issue: Issue) => issue.date || '';
 
 // Inside the frame: the GUI's theme, and links that open a new tab (only web links; anything else loses its href).
