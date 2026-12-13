@@ -81,7 +81,7 @@ describe('매거진 목록 (Confluence)', () => {
     const head = button.parentElement as HTMLElement;
     expect([head.className, head.firstElementChild?.tagName, head.lastElementChild]).toEqual(['page-head', 'H1', button]);
     // The list's card starts with its search field and then the list: no line for the arrow.
-    expect([...(document.querySelector('.panel')?.children || [])].slice(0, 2).map(el => el.className)).toEqual(['list-search', 'table-scroll']);
+    expect([...(document.querySelector('.panel')?.children || [])].slice(0, 2).map(el => el.className)).toEqual(['search-bar', 'table-scroll']);
     expect(document.querySelector('.magazine-tools')).toBeNull();
     // Only the arrow turns, half a turn when pressed; the button's box stays still.
     const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';

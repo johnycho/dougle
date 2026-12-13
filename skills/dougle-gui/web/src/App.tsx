@@ -60,10 +60,10 @@ function Page({ hash }: { hash: string }) {
     case 'fetch': return <PageFetch />;
     case 'publish': return <PagePublish />;
     case 'remove': return <PageRemove />;
-    case 'magazine': return parts[1] ? <PageIssue route={parts[1]} /> : <PageMagazine key={params.get('q') || ''} q={params.get('q') || ''} />;
+    case 'magazine': return parts[1] ? <PageIssue route={parts[1]} q={params.get('q') || ''} /> : <PageMagazine key={params.get('q') || ''} q={params.get('q') || ''} />;
     case 'bot': return <PageBot />;
     case 'runs': return <PageRuns key={params.get('q') || ''} q={params.get('q') || ''} />;
-    case 'run': return <PageRun runId={parts[1]} />;
+    case 'run': return <PageRun runId={parts[1]} q={params.get('q') || ''} />;
     default: return <p className="empty">페이지를 찾을 수 없습니다.</p>;
   }
 }
@@ -93,6 +93,17 @@ export function App() {
     try { history.scrollRestoration = 'manual'; } catch (_) { /* not every browser lets a page choose */ }
     window.scrollTo(0, 0);
   }, [visit]);
+  // The phone's top bar height (0 where it is hidden) as --topbar-h: the search bars stay right under it.
+  useLayoutEffect(() => {
+    const bar = document.querySelector('.topbar');
+    if (!bar) return;
+    const keep = () => document.documentElement.style.setProperty('--topbar-h', `${Math.round(bar.getBoundingClientRect().height)}px`);
+    keep();
+    const watch = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(keep) : null;
+    watch?.observe(bar);
+    window.addEventListener('resize', keep);
+    return () => { watch?.disconnect(); window.removeEventListener('resize', keep); };
+  }, []);
   // Opening a sub-item (from a link or the address bar) unfolds its group for this visit without changing the choice.
   useEffect(() => { if (NAV_SUBS.includes(section)) setNavOpen(true); }, [hash, visit]);
   useEffect(() => { if (window.dougleTheme) window.dougleTheme.onSystemChange(() => setTheme(currentTheme())); }, []);

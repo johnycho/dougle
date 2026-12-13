@@ -22,6 +22,10 @@
   --bad: #b42318;
   --bad-soft: #fde8e6;
   --code: #f1f3f8;
+  --mark-bg: #ffe28a;
+  --mark-fg: #151826;
+  --mark-current-bg: #ffb547;
+  --mark-current-fg: #151826;
   --shadow-sm: 0 1px 2px rgba(20, 24, 40, .05);
   --shadow: 0 1px 2px rgba(20, 24, 40, .04), 0 4px 14px rgba(20, 24, 40, .06);
   --shadow-lg: 0 12px 32px rgba(20, 24, 40, .16);
@@ -63,6 +67,10 @@
   --bad: #ff8a80;
   --bad-soft: rgba(255, 138, 128, .14);
   --code: #222833;
+  --mark-bg: #5e4a12;
+  --mark-fg: #fff3cf;
+  --mark-current-bg: #e0a030;
+  --mark-current-fg: #0f1218;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
   --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 6px 18px rgba(0, 0, 0, .25);
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
@@ -90,6 +98,10 @@
     --bad: #ff8a80;
     --bad-soft: rgba(255, 138, 128, .14);
     --code: #222833;
+    --mark-bg: #5e4a12;
+    --mark-fg: #fff3cf;
+    --mark-current-bg: #e0a030;
+    --mark-current-fg: #0f1218;
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
     --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 6px 18px rgba(0, 0, 0, .25);
     --shadow-lg: 0 16px 40px rgba(0, 0, 0, .5);
@@ -493,6 +505,32 @@ details summary:hover { color: var(--accent); }
 .list-search { position: relative; display: flex; align-items: center; margin: 0 0 12px; }
 .list-search svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
 .list-search input[type=search] { min-width: 0; padding-left: 36px; -webkit-appearance: none; appearance: none; }
+/* The list's search bar stays at the top of the screen while the list scrolls (under the phone's top bar, whose
+   height App keeps in --topbar-h), the panel's colour behind it and a line under it; the result count goes under
+   the field, inside the bar. The page switch under the list does not stay. */
+.search-bar { position: sticky; top: var(--topbar-h, 0px); z-index: 30; margin: -18px -20px 12px; padding: 14px 20px 10px; background: var(--panel); border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.search-bar .list-search { margin: 0; }
+.search-count { margin: 6px 0 0; font-size: 12.5px; line-height: 1.4; }
+
+/* ---- search highlight ----------------------------------------------------------
+   A matched word: a soft yellow behind it, a little round, almost no padding (the line does not move). The match
+   the detail page's search bar is on is orange with a ring. A run's page is marked with the browser's highlight
+   ranges (::highlight), the same colours; an issue's frame gets them in its own style (lib/highlight.ts). */
+mark.hl { background: var(--mark-bg); color: var(--mark-fg); border-radius: 3px; padding: 0 1px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+mark.hl.hl-current { background: var(--mark-current-bg); color: var(--mark-current-fg); outline: 2px solid var(--mark-current-bg); }
+::highlight(dougle-hl) { background-color: var(--mark-bg); color: var(--mark-fg); }
+::highlight(dougle-hl-current) { background-color: var(--mark-current-bg); color: var(--mark-current-fg); }
+/* A list row found by words its shown text lacks: the line where they are, under the title. */
+.search-snippet { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+/* A detail page's search bar (an issue, a run): the field with where the current match is inside it on the right,
+   then previous, next and clear as small square icon buttons; one line on a phone too. It stays at the top while
+   the page scrolls (the issue's frame is as tall as the issue, so the page itself scrolls). */
+.find-bar { position: sticky; top: var(--topbar-h, 0px); z-index: 30; display: flex; align-items: center; gap: 4px; margin: 0 0 12px; padding: 8px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.find-field { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.find-field svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+.find-field input[type=search] { min-width: 0; padding-left: 36px; padding-right: 5.6em; -webkit-appearance: none; appearance: none; }
+.find-field input[type=search]::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
+.find-count { position: absolute; right: 12px; font-size: 12.5px; color: var(--muted); white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
 /* A long list's page switch, centred under it. */
 .pager { justify-content: center; gap: 6px; margin-top: 12px; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
@@ -619,6 +657,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .remove-bar { top: calc(51px + env(safe-area-inset-top)); }
   h1 { font-size: 21px; }
   .panel { padding: 15px 16px; }
+  .search-bar { margin: -15px -16px 12px; padding: 12px 16px 10px; }
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .stat b { font-size: 22px; }
   .thread .q { margin-left: 8%; }

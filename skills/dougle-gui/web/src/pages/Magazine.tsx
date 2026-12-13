@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Loading, Pager, RefreshIcon, SearchBox, tok } from '../components/ui';
+import { Hl, Snippet, FindBar } from '../components/Highlight';
+import { ErrorBox, keepQuery, LIST_PAGE_SIZE, ListTable, Loading, Pager, RefreshIcon, SearchBox, SearchCount, tok } from '../components/ui';
+import { carriedSearch, carrySearch, CURRENT_CLASS, dropCarried, FRAME_MARK_CSS, FRAME_MARK_ID, markTree, reveal, searchWords, stickyOffset } from '../lib/highlight';
 import { api, message, type Err } from '../lib/api';
 import {
   clearFrameHash, findIssue, fitFrame, frameError, frameHash, issueLabel, issuePath, issueSrc, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget,
@@ -38,26 +40,48 @@ export function PageMagazine({ q = '' }: { q?: string }) {
   const [error, setError] = useState<Err | null>(null);
   const [busy, setBusy] = useState(false);
   // The search words (in the address too) and the page of the list; the server narrows, the pages are cut here.
-  const [query, setQuery] = useState(q);
+  // Back from an issue whose search bar changed the words, the list searches those (lib/highlight.ts).
+  const [query, setQuery] = useState(() => carriedSearch('magazine', q));
   const [page, setPage] = useState(0);
   const asked = useRef(0);
+  const pending = useRef<AbortController | null>(null);
+  // The last whole list: an emptied search shows it at once while a fresh copy is asked for.
+  const whole = useRef<MagazineState | null>(null);
   const load = async (refresh = false, words = query) => {
     const n = ++asked.current;
+    pending.current?.abort();
+    const control = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    pending.current = control;
     setBusy(true);
     const params = new URLSearchParams();
     if (refresh) params.set('refresh', '1');
     if (words) params.set('q', words);
     try {
-      const data = await api<MagazineState>(`/api/magazine${params.size ? `?${params}` : ''}`);
+      const data = await api<MagazineState>(`/api/magazine${params.size ? `?${params}` : ''}`, { signal: control?.signal });
       // A slower answer to earlier words never replaces the answer to the last ones.
       if (n !== asked.current) return;
+      if (!words) whole.current = data;
       setState(data);
       setError(null);
-    } catch (e) { if (n === asked.current) setError(e as Err); }
+    } catch (e) { if (n === asked.current && (e as Error)?.name !== 'AbortError') setError(e as Err); }
     if (n === asked.current) setBusy(false);
   };
-  useEffect(() => { load().then(focusView); }, []);
-  const search = (words: string) => { setQuery(words); setPage(0); keepQuery(words); load(false, words); };
+  useEffect(() => {
+    dropCarried('magazine');
+    if (query !== q) keepQuery(query);
+    load().then(focusView);
+    return () => pending.current?.abort();
+  }, []);
+  const search = (words: string) => {
+    setQuery(words);
+    setPage(0);
+    keepQuery(words);
+    // Emptied: the whole list (first page) at once, no '검색 결과 없음' or marks left from the last words.
+    if (!words && whole.current) setState(whole.current);
+    load(false, words);
+  };
+  // The words the shown list was found by (none for the whole list) are the ones marked in it.
+  const words = searchWords(state?.q);
 
   // The refresh arrow sits at the right end of the title line, so the list needs no line of its own for it.
   const refresh = <button type="button" id="magazine-refresh" className={`icon-btn refresh-btn${busy ? ' busy' : ''}`} title="새로 고침" aria-label="새로 고침"
@@ -74,7 +98,9 @@ export function PageMagazine({ q = '' }: { q?: string }) {
         {state.stale ? `Confluence에서 새 목록을 받지 못해 마지막으로 받은 목록을 보여 줍니다. ${message(state.error)}` : message(state.error)}
       </div> : null}
       <div className="panel">
-        <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색" />
+        <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색">
+          <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 호는 본문 확인 못 함` : ''} />
+        </SearchBox>
         {busy && query ? <Loading text="검색 중입니다…" /> : state.issues.length ? (() => {
           const pages = Math.max(1, Math.ceil(state.issues.length / LIST_PAGE_SIZE));
           const at = Math.min(page, pages - 1);
@@ -82,13 +108,11 @@ export function PageMagazine({ q = '' }: { q?: string }) {
             <ListTable className="magazine-table"><thead><tr><th data-card="time" data-label="">날짜</th><th data-card="main">제목</th></tr></thead>
               <tbody>{state.issues.slice(at * LIST_PAGE_SIZE, (at + 1) * LIST_PAGE_SIZE).map(i => (
                 <tr key={i.id}><td className="nowrap">{i.date || ''}</td>
-                  <td className="msg"><a href={issuePath(i)}>{tok(i.title || i.id)}</a></td></tr>
+                  <td className="msg"><a href={issuePath(i, words.length ? query : '')}><Hl text={i.title || i.id} words={words} /></a><Snippet text={i.snippet} words={words} /></td></tr>
               ))}</tbody></ListTable>
             <Pager page={at} pages={pages} onPage={n => { setPage(n); window.scrollTo(0, 0); }} />
           </>;
-        })() : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : query ? `"${query}"에 맞는 호가 없습니다.` : '아직 게시된 호가 없습니다.'}</p>}
-        {query && state.unsearched ? <p className="hint">{`본문을 읽지 못한 호 ${state.unsearched}개는 제목으로만 찾았습니다.`}</p> : null}
-      </div>
+        })() : <p className="empty">{state.error && !state.stale ? '목록을 받지 못했습니다.' : query ? `"${query}"에 맞는 호가 없습니다.` : '아직 게시된 호가 없습니다.'}</p>}      </div>
     </>
   );
 }
@@ -96,7 +120,13 @@ export function PageMagazine({ q = '' }: { q?: string }) {
 // An issue page in a sandboxed frame at its own address: no script runs in it (no allow-scripts, and the server's
 // policy blocks every request); same-origin only so the GUI can size the frame, match its theme, open web links in
 // a new tab and follow its in-page links ("#s3") on the GUI page, since the frame itself never scrolls.
-export function IssueFrame({ src, title, onError }: { src: string; title: string; onError?: (code: string) => void }) {
+// With search words (`q`), every match in the issue's text is marked (<mark> put into its text nodes; headings,
+// tables and links included, its SVG drawings, styles and attributes never) before the frame is shown, so the marks
+// do not flash in, and before its height is taken; `onMarks` hears how many; the match `index` is the current one,
+// scrolled to below the sticky bars (the first one when the words change).
+export function IssueFrame({ src, title, onError, q = '', index = 0, onMarks }: {
+  src: string; title: string; onError?: (code: string) => void; q?: string; index?: number; onMarks?: (count: number) => void;
+}) {
   const ref = useRef<HTMLIFrameElement>(null);
   const failed = useRef(onError);
   failed.current = onError;
@@ -104,6 +134,40 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
   // and a loading notice the height of the screen shows instead: a browser draws an issue while it still arrives,
   // in its own theme (dark on a phone set to dark) and at its desktop text size, in a small box.
   const [shown, setShown] = useState(false);
+  const find = useRef({ q, index, onMarks, marks: [] as HTMLElement[], markedFor: null as null | string });
+  find.current.q = q;
+  find.current.index = index;
+  find.current.onMarks = onMarks;
+  const markIssue = (doc: Document) => {
+    const f = find.current;
+    if (!doc.getElementById(FRAME_MARK_ID)) {
+      const style = doc.createElement('style');
+      style.id = FRAME_MARK_ID;
+      style.textContent = FRAME_MARK_CSS;
+      (doc.head || doc.documentElement).appendChild(style);
+    }
+    f.marks = doc.body ? markTree(doc.body, searchWords(f.q)) : [];
+    f.markedFor = f.q;
+    f.marks.forEach((m, i) => m.classList.toggle(CURRENT_CLASS, i === f.index));
+    f.onMarks?.(f.marks.length);
+  };
+  const showMark = () => {
+    const f = find.current;
+    const frame = ref.current;
+    f.marks.forEach((m, i) => m.classList.toggle(CURRENT_CLASS, i === f.index));
+    const mark = f.marks[f.index];
+    if (frame && mark) reveal(mark, stickyOffset(), frame.getBoundingClientRect().top);
+  };
+  // New words: marked again, the frame's height taken again, the first match shown.
+  useEffect(() => {
+    const frame = ref.current;
+    const doc = frame?.contentDocument;
+    if (!shown || !frame || !doc || find.current.markedFor === q) return;
+    markIssue(doc);
+    fitFrame(frame);
+    showMark();
+  }, [q, shown]);
+  useEffect(() => { if (shown) showMark(); }, [index]);
   useEffect(() => {
     const frame = ref.current;
     if (!frame) return;
@@ -134,8 +198,11 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
       fitIssueToPhone(doc);
       // A tap on a picture opens it alone in a new tab (its page's address follows the issue's, token included).
       linkFigures(doc, frame.src);
+      // The search words are marked while the loading notice still shows, and the height is taken after them.
+      markIssue(doc);
       fit();
       setShown(true);
+      if (find.current.marks.length) window.requestAnimationFrame(showMark);
       // Screenshots (data: images) can be large and decode after the load; each one resizes the frame when ready.
       // WebKit runs no listener on a node inside the frame; there the ResizeObserver below sees the new size.
       doc.querySelectorAll('img').forEach(img => img.addEventListener('load', fit));
@@ -171,10 +238,25 @@ export function IssueFrame({ src, title, onError }: { src: string; title: string
 
 // `route` is the address part after #/magazine/: a Confluence page id, or an address from before (a date and a topic),
 // which opens the issue of that date; the address is then set to the issue's own without a new history entry.
-export function PageIssue({ route }: { route: string }) {
+// `q` is the list's search: it fills the search bar above the issue and its words are marked in it. Words changed
+// there go into the address and become the list's search when the user goes back (the back link carries them too).
+export function PageIssue({ route, q = '' }: { route: string; q?: string }) {
   const [state, setState] = useState<MagazineState | null>(null);
   const [issue, setIssue] = useState<Issue | null>(null);
   const [error, setError] = useState<Err | null>(null);
+  const [find, setFind] = useState(q);
+  const [index, setIndex] = useState(0);
+  const [count, setCount] = useState(0);
+  const findRef = useRef(find);
+  findRef.current = find;
+  const changeFind = (next: string) => {
+    setFind(next);
+    setIndex(0);
+    if (!next) setCount(0);
+    if (issue) history.replaceState(history.state, '', issuePath(issue, next));
+    carrySearch('magazine', q, next);
+  };
+  const move = (step: number) => { if (count) setIndex(i => (i + step + count) % count); };
   useEffect(() => {
     let live = true;
     setIssue(null);
@@ -187,13 +269,13 @@ export function PageIssue({ route }: { route: string }) {
       const found = findIssue(data.issues, route);
       if (!found) { setError(data.error || 'magazine_not_found'); return; }
       setIssue(found);
-      const path = issuePath(found);
+      const path = issuePath(found, findRef.current);
       if (location.hash !== path) history.replaceState(history.state, '', path);
       focusView();
     }, e => { if (live) setError(e as Err); });
     return () => { live = false; };
   }, [route]);
-  const back = <p className="sub"><a href="#/magazine">← 매거진</a></p>;
+  const back = <p className="sub"><a href={`#/magazine${find ? `?q=${encodeURIComponent(find)}` : ''}`}>← 매거진</a></p>;
   if (error) return <>{back}<ErrorBox err={error} /></>;
   if (state && !state.configured) return <>{back}<NotConnected state={state} /></>;
   if (!issue || !state) return <>{back}<Loading /></>;
@@ -202,7 +284,8 @@ export function PageIssue({ route }: { route: string }) {
       {back}
       {state.error ? <div className="notice warn magazine-error">{`Confluence에 연결하지 못해 마지막으로 받은 내용을 보여 줍니다. ${message(state.error)}`}</div> : null}
       {issueLabel(issue) ? <p className="hint magazine-meta">{issueLabel(issue)}</p> : null}
-      <IssueFrame src={issueSrc(issue.id)} title={issue.title || `매거진 ${issue.id}`} onError={setError} />
+      <FindBar value={find} onChange={changeFind} count={find ? count : 0} index={index} onMove={move} label="이 호에서 찾기" />
+      <IssueFrame src={issueSrc(issue.id)} title={issue.title || `매거진 ${issue.id}`} onError={setError} q={find} index={index} onMarks={setCount} />
     </>
   );
 }

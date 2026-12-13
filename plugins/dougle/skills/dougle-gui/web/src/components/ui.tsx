@@ -202,27 +202,43 @@ export function Pager({ page, pages, onPage }: { page: number; pages: number; on
 }
 
 export const SEARCH_DELAY_MS = 300;
-const SearchIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>;
+export const SearchIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>;
+export const CloseIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>;
 
 // The search field above a list (작업 기록, 매거진): `onSearch` gets the words 300ms after the typing stops, or at
-// once on Enter. The field keeps what is typed while the list changes under it.
-export function SearchBox({ value, onSearch, label, placeholder }: { value: string; onSearch: (q: string) => void; label: string; placeholder: string }) {
+// once on Enter; an emptied field (the field's ×, or the last letter deleted) is sent at once, so the whole list
+// comes back without waiting. The field keeps what is typed while the list changes under it. It sits in a bar that
+// stays at the top of the screen while the list scrolls, with `children` (the result count) under the field.
+export function SearchBox({ value, onSearch, label, placeholder, children }: { value: string; onSearch: (q: string) => void; label: string; placeholder: string; children?: ReactNode }) {
   const [text, setText] = useState(value);
   const last = useRef(value);
   const send = useRef(onSearch);
   send.current = onSearch;
   useEffect(() => {
-    if (text.trim() === last.current) return;
+    const q = text.trim();
+    if (q === last.current) return;
+    if (!q) { last.current = ''; send.current(''); return; }
     // Words already sent (by Enter while the timer ran) are not sent again.
     const timer = window.setTimeout(() => { if (text.trim() === last.current) return; last.current = text.trim(); send.current(text.trim()); }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [text]);
   return (
-    <form className="list-search" role="search" onSubmit={ev => { ev.preventDefault(); last.current = text.trim(); send.current(text.trim()); }}>
-      <SearchIcon />
-      <input type="search" value={text} onChange={ev => setText(ev.target.value)} aria-label={label} placeholder={placeholder} autoComplete="off" enterKeyHint="search" />
-    </form>
+    <div className="search-bar">
+      <form className="list-search" role="search" onSubmit={ev => { ev.preventDefault(); last.current = text.trim(); send.current(text.trim()); }}>
+        <SearchIcon />
+        <input type="search" value={text} onChange={ev => setText(ev.target.value)} aria-label={label} placeholder={placeholder} autoComplete="off" enterKeyHint="search" />
+      </form>
+      {children}
+    </div>
   );
+}
+
+// Under a list's search field while searching: how many matched (all of them, not one page), '검색 중' while the
+// answer is on its way, '검색 결과 없음' for none. `extra` follows the count (the magazine's unread issues).
+export function SearchCount({ q, busy, total, extra }: { q: string; busy: boolean; total: number; extra?: string }) {
+  if (!q) return null;
+  const text = busy ? '검색 중' : total ? `검색 결과 ${total}건${extra ? ` · ${extra}` : ''}` : `검색 결과 없음${extra ? ` · ${extra}` : ''}`;
+  return <p className="search-count hint" data-search-count="" aria-live="polite">{text}</p>;
 }
 
 // The words of a list's search in its address (#/runs?q=…), so going back to the list finds it as it was; replaced

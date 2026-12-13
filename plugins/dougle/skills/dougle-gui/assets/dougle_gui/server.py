@@ -31,7 +31,7 @@ from .destinations import Destinations
 from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
 from .plugin import Plugin, PluginError
 from .remote import Remote, RemoteError
-from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal, search_runs
+from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal, run_snippet, search_runs
 from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
 
@@ -439,9 +439,12 @@ def make_handler(app: App):
                 return self._send(HTTPStatus.OK, body, "text/html; charset=utf-8", {"Content-Security-Policy": ISSUE_CSP})
             if path == "/api/runs":
                 runs = sorted(app.runner.runs.values(), key=lambda r: -r.created)
-                # ?q= keeps the jobs any run of which holds every word of it (its request, result, steps).
+                # ?q= keeps the jobs any run of which holds every word of it (its request, result, steps); a run found by
+                # words its title lacks carries `snippet`, the line where they are.
                 q = (query.get("q") or [""])[0].strip()[:MAX_QUERY]
-                return self._json(200, [r.summary() for r in (search_runs(runs, q) if q else runs)])
+                if not q:
+                    return self._json(200, [r.summary() for r in runs])
+                return self._json(200, [r.summary() | {"snippet": run_snippet(r, q)} for r in search_runs(runs, q)])
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})", path):
                 run = app.runner.runs.get(match.group(1))
                 if run is None:

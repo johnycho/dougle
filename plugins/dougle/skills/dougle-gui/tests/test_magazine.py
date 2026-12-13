@@ -233,6 +233,12 @@ def test_the_search_matches_every_word_in_the_title_or_the_words_of_the_attached
     # A title is enough: 102's words are never needed for "capa".
     assert [i["id"] for i in mag.search("capa 예약")["issues"]] == ["102"]
     # Every word must be there; style rules and image addresses are not words of the issue.
+    # Found by words its title lacks, an issue says where: a line of its text around the first of them, as
+    # written. A title match has no snippet.
+    assert found["issues"][0]["snippet"] == "재고실사 RMS → WMS 관계도 그림 없음 목록"
+    assert "snippet" not in mag.search("capa 예약")["issues"][0]
+    assert mag.search("재고실사 관계도")["issues"][0]["snippet"] == "재고실사 RMS → WMS 관계도 그림 없음 목록"
+    assert "snippet" not in mag.overview()["issues"][0]
     assert mag.search("관계도 없는말")["issues"] == []
     assert mag.search("fill:var")["issues"] == []
     assert mag.search("base64")["issues"] == []
@@ -258,6 +264,7 @@ def test_the_list_route_searches_with_q(mag_server):
     app, confluence, _ = mag_server
     status, data, _ = request(app, "GET", "/api/magazine?q=" + urllib.parse.quote("관계도"))
     assert status == 200 and [i["id"] for i in data["issues"]] == ["101"] and data["q"] == "관계도"
+    assert "관계도" in data["issues"][0]["snippet"]
     assert [i["id"] for i in request(app, "GET", "/api/magazine")[1]["issues"]] == ["102", "101", "103"]
     # A very long query is cut, never refused.
     assert request(app, "GET", "/api/magazine?q=" + urllib.parse.quote("가" * 5000))[0] == 200

@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
 from .runstore import FIELDS, RunStore
+from .snippet import best_snippet, missing, search_words
 
 # The magazine is written by an outside automation and read from Confluence, so there is no magazine run any more;
 # runs of that kind recorded before stay in the history.
@@ -505,23 +506,42 @@ def restore(data: dict) -> Run:
 SEARCH_EVENT_KEYS = ("text", "name", "detail", "tool", "question", "answer", "result", "target", "label", "message")
 
 
-def _haystack(run: Run) -> str:
-    """The words of a run for the history search: its request, result, who started it and its steps (assistant text,
-    tools with their detail, approvals, questions, Slack sends). Lower case."""
-    parts = [run.title, run.result, run.source or ""]
+SEARCH_WORDS = 8
+
+
+def _fields(run: Run) -> list[str]:
+    """The texts of a run for the history search, the title (the one the list shows) first: its request, result, who
+    started it and its steps (assistant text, tools with their detail, approvals, questions, Slack sends)."""
+    parts = [run.title, run.result or "", run.source or ""]
     parts += [str(d.get("tool_name") or "") + " " + json.dumps(d.get("tool_input") or {}, ensure_ascii=False) for d in run.denials]
     for event in run.events:
         parts += [str(event[k]) for k in SEARCH_EVENT_KEYS if isinstance(event.get(k), (str, int, float))]
         if isinstance(event.get("choices"), list):
             parts += [str(c) for c in event["choices"]]
-    return " ".join(parts).lower()
+    return parts
+
+
+def _haystack(run: Run) -> str:
+    """All of a run's search texts in one, lower case."""
+    return " ".join(_fields(run)).lower()
+
+
+def run_snippet(run: Run, q: str) -> str:
+    """For a run holding every word of `q` whose title does not: a line of the text that holds the most of the
+    words its title lacks (its result, a step), around the first of them, so the list shows where it matched.
+    '' otherwise."""
+    words = search_words(q, SEARCH_WORDS)
+    rest = missing(words, run.title)
+    if not rest or not all(w in _haystack(run) for w in words):
+        return ""
+    return best_snippet(_fields(run)[1:], rest)
 
 
 def search_runs(runs: list[Run], q: str) -> list[Run]:
     """The runs of every job one of whose runs holds every word of `q` (any case), in the given order. A job is a run
     with the runs that continue it (a publish confirmation, a follow-up); a continuation whose first run is gone from
     the list is a job of its own, as the history shows it."""
-    words = [w for w in q.lower().split() if w][:8]
+    words = search_words(q, SEARCH_WORDS)
     if not words:
         return list(runs)
     ids = {r.id for r in runs}
