@@ -174,12 +174,16 @@ export function IssueFrame({ src, title, onError, q = '', index = 0, onMarks }: 
     setShown(false);
     let observer: ResizeObserver | null = null;
     let seen = '';
-    // The frame follows its content's height (an image decoded, a turned phone, a resized window).
-    const fit = () => { fitFrame(frame); };
+    let loaded = false;
+    // The frame follows its content's height (an image decoded, a turned phone, a resized window), so the GUI page is
+    // the only thing that scrolls (the issue's root does not scroll, see PHONE_CSS).
+    const fit = () => { if (loaded) fitFrame(frame); };
     const theme = () => { if (frame.contentDocument) prepareIssue(frame.contentDocument, currentTheme()); };
     // A link inside the frame changes its fragment. Events of a frame without scripts may not reach the GUI, so the
-    // fragment is also read on a short timer (a string comparison).
+    // fragment is also read on a short timer (a string comparison). The same timer measures the issue again, in case
+    // a size change reached neither the image listeners nor the ResizeObserver (one measurement, no change when equal).
     const follow = () => {
+      fit();
       const hash = frameHash(frame);
       if (hash === seen) return;
       seen = hash;
@@ -194,6 +198,7 @@ export function IssueFrame({ src, title, onError, q = '', index = 0, onMarks }: 
       if (!doc) return;
       const code = frameError(doc);
       if (code) { failed.current?.(code); return; }
+      loaded = true;
       prepareIssue(doc, currentTheme());
       fitIssueToPhone(doc);
       // A tap on a picture opens it alone in a new tab (its page's address follows the issue's, token included).
