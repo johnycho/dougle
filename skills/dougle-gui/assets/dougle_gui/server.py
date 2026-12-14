@@ -575,10 +575,12 @@ def make_handler(app: App):
                     account.switch_gh(str(data.get("login", "")))
                     return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
                 if url.path == "/api/aws/login":
-                    return self._json(200, {"command": account.open_aws_login()})
+                    # A login already open (this screen or another) is brought to the front, not opened again.
+                    command, already = account.open_aws_login()
+                    return self._json(200, {"command": command, "already": already} | account.login_state)
                 if url.path == "/api/slack/connect":
-                    account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
-                    return self._json(200, account.slack_state)
+                    already = account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
+                    return self._json(200, {"already": already} | account.slack_state)
                 if url.path == "/api/plugin/update":
                     if app.runner.active() is not None:
                         raise RunError("plugin_update_runs_active", 409)

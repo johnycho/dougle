@@ -1,9 +1,13 @@
 import json
+import re
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
 import time
+
+import pytest
 
 from dougle_gui import account
 from dougle_gui.plugin import Plugin
@@ -186,3 +190,120 @@ def test_slack_connect_script_watches_only_a_new_connection():
     # Already connected (switching accounts): it closes only after a sign-out and a new sign-in.
     again = account._slack_script("/opt/homebrew/bin/claude", True)
     assert "set armed to false" in again and again.count("set armed to true") == 1
+
+
+class _FakeOsascript:
+    """Stands in for osascript: records each script; a window script waits until released, as the window waits."""
+
+    def __init__(self, outcome="ok"):
+        self.outcome = outcome
+        self.scripts = []
+        self.release = threading.Event()
+        self._lock = threading.Lock()
+
+    def __call__(self, args, **kwargs):
+        script = args[2]
+        with self._lock:
+            self.scripts.append(script)
+        if "do script" in script:
+            self.release.wait(10)
+        return subprocess.CompletedProcess(args, 0, stdout=f"{self.outcome}\n", stderr="")
+
+    def windows(self):
+        return [s for s in self.scripts if "do script" in s]
+
+    def shows(self):
+        return [s for s in self.scripts if "do script" not in s]
+
+
+def _wait_for(check, seconds=10):
+    deadline = time.time() + seconds
+    while not check() and time.time() < deadline:
+        time.sleep(0.02)
+    return check()
+
+
+@pytest.fixture
+def osascript(monkeypatch):
+    fake = _FakeOsascript()
+    monkeypatch.setattr(account.subprocess, "run", fake)
+    monkeypatch.setattr(account.sys, "platform", "darwin")
+    monkeypatch.setattr(account.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setitem(account.login_state, "login", None)
+    monkeypatch.setitem(account.slack_state, "connect", None)
+    yield fake
+    # Every window thread ends inside the fake before the real osascript comes back, even when the test failed
+    # early: a thread reaching the real one would open Terminal.
+    fake.release.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith("dougle-"):
+            thread.join(10)
+    assert not [t.name for t in threading.enumerate() if t.name.startswith("dougle-")]
+
+
+def test_a_second_press_while_a_login_runs_brings_the_window_forward_instead_of_opening_one(server, osascript):
+    app, _ = server
+    status, first, _ = request(app, "POST", "/api/aws/login", body={})
+    assert status == 200 and first == {"command": "saml2aws login --force", "already": False, "login": "running"}
+    status, second, _ = request(app, "POST", "/api/aws/login", body={})
+    assert status == 200 and second["already"] is True and second["login"] == "running"
+    assert _wait_for(lambda: len(osascript.shows()) == 1)
+    assert len(osascript.windows()) == 1
+    # The second press only looks for the login tab by its title and brings it to the front.
+    assert f'custom title of t is "{account.LOGIN_TITLE}"' in osascript.shows()[0]
+    assert "set index of" in osascript.shows()[0]
+    osascript.release.set()
+    assert _wait_for(lambda: account.login_state["login"] == "ok")
+    # Once the window is done, a press opens one again.
+    osascript.release = threading.Event()
+    assert account.open_aws_login() == ("saml2aws login --force", False)
+    assert len(osascript.windows()) == 2
+
+
+def test_presses_from_two_screens_at_once_open_one_login_window(osascript):
+    gate = threading.Barrier(8)
+    answers = []
+
+    def press():
+        gate.wait()
+        answers.append(account.open_aws_login()[1])
+
+    threads = [threading.Thread(target=press) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert sorted(answers) == [False] + [True] * 7
+    assert _wait_for(lambda: len(osascript.shows()) == 7)
+    assert len(osascript.windows()) == 1
+
+
+def test_a_retry_after_a_failure_runs_in_the_window_left_open(osascript):
+    osascript.outcome = "kept"
+    account.open_aws_login()
+    osascript.release.set()
+    assert _wait_for(lambda: account.login_state["login"] == "kept")
+    osascript.release = threading.Event()
+    assert account.open_aws_login()[1] is False
+    first, retry = osascript.windows()
+    # The retry looks for the idle tab the failure left (by its title) and types the login there; a new window
+    # only when there is none or something runs in it.
+    assert f'custom title of t is "{account.LOGIN_TITLE}" and not (busy of t)' in retry
+    assert '" in loginTab' in retry and f'set custom title of loginTab to "{account.LOGIN_TITLE}"' in retry
+    # Each attempt waits for its own marker, so the earlier failure's line above it does not end the retry.
+    marks = [re.search(r"__dougle_gui_login_([0-9a-f]+)_", s).group(1) for s in (first, retry)]
+    assert marks[0] != marks[1]
+
+
+def test_a_second_slack_connect_press_brings_its_window_forward(server, osascript):
+    app, _ = server
+    status, first, _ = request(app, "POST", "/api/slack/connect", body={"connected": False})
+    assert status == 200 and first == {"already": False, "connect": "running"}
+    status, second, _ = request(app, "POST", "/api/slack/connect", body={"connected": False})
+    assert status == 200 and second == {"already": True, "connect": "running"}
+    assert _wait_for(lambda: len(osascript.shows()) == 1)
+    assert len(osascript.windows()) == 1
+    assert f'set custom title of connectTab to "{account.SLACK_TITLE}"' in osascript.windows()[0]
+    assert f'custom title of t is "{account.SLACK_TITLE}"' in osascript.shows()[0]
+    osascript.release.set()
+    assert _wait_for(lambda: account.slack_state["connect"] == "ok")

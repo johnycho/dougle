@@ -64,7 +64,7 @@ export function StatusFoot() {
   const [awsBusy, setAwsBusy] = useState(false);
   const [slackBusy, setSlackBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const r = useRef({ busy: false, at: 0, awsPolling: false, pluginBusy: false, pluginSeen: '', restarting: false, loaded: false,
+  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginSeen: '', restarting: false, loaded: false,
     awsPoll: 0 as ReturnType<typeof setInterval> | 0, slackPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
   const panelRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -106,8 +106,9 @@ export function StatusFoot() {
     setAuto(!!cfg.auto_approve);
     setAwsLeft(null);
     setAwsExpiry(null);
-    setAwsBusy(false);
-    setSlackBusy(false);
+    // A login or connect window still being watched keeps its button locked through a refresh.
+    setAwsBusy(r.awsPolling);
+    setSlackBusy(r.slackPolling);
     setSwitching(false);
     setEnvBot(null);
     setOverview(null);
@@ -219,15 +220,23 @@ export function StatusFoot() {
   ];
   const awsDot = awsLeft === null ? (aws ? 'ok' : 'warn') : awsLeft <= 0 ? 'bad' : awsLeft <= 30 ? 'warn' : 'ok';
 
-  // The login runs in a terminal (password, MFA, role); watch the caller identity until it changes.
+  // The login runs in a terminal (password, MFA, role); watch the caller identity until it changes. The button is
+  // locked before the request goes out, so a second press cannot send another; the server opens one window at a
+  // time anyway and brings an open one to the front (another screen's press too).
   const awsLogin = async () => {
-    try { await api('/api/aws/login', { body: {} }); } catch (e) { alert(message(errorCode(e as Err))); return; }
+    if (r.awsPolling) return;
+    r.awsPolling = true;
     setAwsBusy(true);
+    try { await api('/api/aws/login', { body: {} }); } catch (e) {
+      r.awsPolling = false;
+      setAwsBusy(false);
+      alert(message(errorCode(e as Err)));
+      return;
+    }
     const was = aws ? aws.account : '';
     const wasExpires = aws ? aws.expires || '' : '';
     const started = Date.now();
     clearInterval(r.awsPoll);
-    r.awsPolling = true;
     r.awsPoll = setInterval(async () => {
       let now: Who, login: { login: string };
       try { [now, login] = await Promise.all([api<Who>('/api/whoami'), api('/api/aws/login')]); } catch (_) { return; }
@@ -235,18 +244,28 @@ export function StatusFoot() {
       // A re-login to the same account only moves the session's expiry, which counts as done too.
       const renewed = now.aws && now.aws.expires && now.aws.expires !== wasExpires;
       if (login.login !== 'running' || (account && account !== was) || renewed || Date.now() - started > LOGIN_WAIT_MS) {
-        if (login.login === 'kept') alert('AWS 로그인이 실패해 터미널 창을 열어 두었습니다. 창의 오류를 확인해 주세요.');
+        if (login.login === 'kept') alert('AWS 로그인이 실패해 터미널 창을 열어 두었습니다. 창의 오류를 확인해 주세요. 다시 로그인하면 그 창에서 다시 실행합니다.');
         clearInterval(r.awsPoll);
         r.awsPolling = false;
+        // Unlocked here too: the refresh below can fail or be skipped, which would leave the button locked.
+        setAwsBusy(false);
         whoami();
       }
     }, 4000);
   };
   // The Slack connector signs in through the Claude CLI's own /mcp flow in a terminal window, which closes by itself
   // once it is connected (or when claude is quit, for a re-authentication); the row updates when the window is done.
+  // Locked before the request, as the AWS login is.
   const slackConnect = async () => {
-    try { await api('/api/slack/connect', { body: { connected: who.slack === 'ok' } }); } catch (e) { alert(message(errorCode(e as Err))); return; }
+    if (r.slackPolling) return;
+    r.slackPolling = true;
     setSlackBusy(true);
+    try { await api('/api/slack/connect', { body: { connected: who.slack === 'ok' } }); } catch (e) {
+      r.slackPolling = false;
+      setSlackBusy(false);
+      alert(message(errorCode(e as Err)));
+      return;
+    }
     const started = Date.now();
     clearInterval(r.slackPoll);
     r.slackPoll = setInterval(async () => {
@@ -255,6 +274,8 @@ export function StatusFoot() {
       if (state.connect !== 'running' || Date.now() - started > LOGIN_WAIT_MS) {
         if (state.connect === 'error') alert('Slack 연결 창을 열거나 확인하지 못했습니다. 터미널에서 claude 를 실행한 뒤 /mcp 로 Slack 을 연결해 주세요.');
         clearInterval(r.slackPoll);
+        r.slackPolling = false;
+        setSlackBusy(false);
         whoami();
       }
     }, 3000);
