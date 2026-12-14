@@ -206,7 +206,13 @@ describe('매거진 목록 하이라이트', () => {
 });
 
 describe('상세 검색창', () => {
-  const bar = (props: Partial<Parameters<typeof FindBar>[0]> = {}) => {
+  // A clock that moves only when a test moves it. With shouldAdvanceTime (the file's default) the fake clock also
+  // follows real time in 20ms steps, so on a slow runner a step taken between typing and `wait(FIND_DELAY_MS - 1)`
+  // fired the 150ms delay early and "not called yet" failed now and then. Every wait here is an explicit
+  // advanceTimersByTimeAsync (`wait`, `flush`); no test in this block waits on real time.
+  beforeEach(() => { vi.useRealTimers(); vi.useFakeTimers(); });
+
+  const bar =(props: Partial<Parameters<typeof FindBar>[0]> = {}) => {
     const onChange = vi.fn();
     const onMove = vi.fn();
     const view = render(<FindBar value="" onChange={onChange} count={0} index={0} onMove={onMove} label="찾기" {...props} />);

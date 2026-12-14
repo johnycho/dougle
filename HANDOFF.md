@@ -1,5 +1,19 @@
 # 작업 인계
 
+## 0.8.80: 가끔 실패하던 상세 검색창 테스트
+
+2026-12-14 요청입니다.
+- **현상:** johnycho 포크 CI(run 49226971991·49230793061, fake-integrations 3.12)에서 `highlight.test.tsx > 상세 검색창 > sends the words 150ms after typing…`이 가끔 실패했습니다. 메시지는 "expected spy to not be called at all, but called 1 times"이고, 로컬 전체 실행에서도 7회 중 1회 실패했습니다.
+- **원인 (재현으로 확인):** 파일의 `beforeEach`가 `vi.useFakeTimers({ shouldAdvanceTime: true })`라 가짜 시계가 실제 시간을 따라 20ms씩 흐릅니다.
+  - 입력과 `wait(FIND_DELAY_MS - 1)` 사이에 실제 시간이 흐르면, 150ms 지연이 149ms 전에 실행됩니다.
+  - 입력 뒤에 실제 25ms를 쉬게 한 임시 사본은 `shouldAdvanceTime`일 때 매번 같은 메시지로 실패했고, 순수 가짜 시계일 때는 통과했습니다. 임시 사본은 지웠습니다.
+- **수정 (테스트만):** "상세 검색창" describe에 `beforeEach(() => { vi.useRealTimers(); vi.useFakeTimers(); })`를 넣었습니다.
+  - 이미 가짜 시계면 `useFakeTimers`가 다시 설치하지 않으므로, 먼저 되돌립니다.
+  - 이 block의 대기는 모두 `advanceTimersByTimeAsync`(`wait`·`flush`)라 실제 시간에 기대는 테스트가 없습니다. 제품 코드는 바꾸지 않았습니다.
+- **같은 유형 점검:** 이 파일에서 "아직 호출 안 됨"을 경계 ms 직전에 확인하는 곳은 이 한 곳입니다.
+  - `search.test.tsx` 28행도 같은 경계를 확인하지만, 입력과 단언 사이가 동기 `advanceTimersByTime`이라 이벤트 루프가 돌지 않아 실제 시간이 끼지 못합니다. 그대로 뒀습니다.
+- **확인:** 고친 파일을 50회 반복 실행해 50회 모두 통과했습니다.
+
 ## 0.8.79: 매거진 화면에 다음 매거진 예고
 
 2026-12-14 사용자 요청("Dougle GUI 매거진 화면에도 다음 매거진 주제를 공개")입니다. 위치와 모양은 추가 요청을 따랐습니다: 검색창과 목록 사이의 강조 띠, 검색 중에는 숨김.
