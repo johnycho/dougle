@@ -7,6 +7,10 @@ credentials file or else runs `aws sts get-caller-identity`; switching
 runs `gh auth switch` for an account already logged in to gh. The AWS login
 needs a password and MFA, so it opens in a terminal window where the person
 types; the GUI only watches the caller identity change.
+
+One login (and one Slack connect) window at a time: a press while it is open brings that window to the front
+instead of opening another, from any screen, and a retry after a failure runs again in the window the failure
+left open. The windows are found by their tab title.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import datetime
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -27,10 +32,25 @@ from pathlib import Path
 TIMEOUT = 15
 LOGIN_WAIT_SECONDS = 600
 _LOGIN_NAME = re.compile(r"^[A-Za-z0-9-]{1,39}$")
-# Printed after the login as `__dougle_gui_login_<exit code>`. The typed command spells it through printf
-# arguments, so the echoed command line in the tab history never contains the marker itself.
-_DONE = "__dougle_gui_login_"
-_MARK = "code=$?; printf '__dougle_gui_%s_%s\\\\n' login $code; [ $code -eq 0 ] && exit"
+# The tab titles that mark the GUI's own windows, so a later press finds them.
+LOGIN_TITLE = "dougle AWS 로그인"
+SLACK_TITLE = "dougle Slack 연결"
+SHOW_TIMEOUT = 15
+# One window at a time: checking the state and starting a window happen under this lock, so two presses at the
+# same moment (two screens) cannot both start one.
+_windows = threading.Lock()
+
+
+def _done(attempt: str) -> str:
+    # Printed after the login as `__dougle_gui_login_<attempt>_<exit code>`. The attempt is new each time, so a
+    # retry in the window an earlier failure left open is not taken for done by the earlier line.
+    return f"__dougle_gui_login_{attempt}_"
+
+
+def _mark(attempt: str) -> str:
+    # The typed command spells the marker through printf arguments, so the echoed command line in the tab history
+    # never contains the marker itself.
+    return f"code=$?; printf '__dougle_gui_%s_%s_%s\\\\n' login {attempt} $code; [ $code -eq 0 ] && exit"
 
 
 class AccountError(Exception):
@@ -177,6 +197,7 @@ tell application "Terminal"
     end repeat
     set connectTab to do script "{command}" in window 1
   end if
+  set custom title of connectTab to "{SLACK_TITLE}"
   set connectWindow to id of (first window whose tabs contains connectTab)
   set tabTty to tty of connectTab
   set outcome to "closed"
@@ -207,26 +228,73 @@ end tell
 
 
 def _wait_slack(script: str) -> None:
+    outcome = "error"
     try:
         done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
                               timeout=LOGIN_WAIT_SECONDS + 60)
         out = done.stdout.strip()
-        slack_state["connect"] = out if done.returncode == 0 and out in ("ok", "closed") else "error"
+        if done.returncode == 0 and out in ("ok", "closed"):
+            outcome = out
     except (OSError, subprocess.TimeoutExpired):
-        slack_state["connect"] = "error"
+        pass
+    finally:
+        with _windows:
+            slack_state["connect"] = outcome
 
 
-def open_slack_connect(claude: str | None, connected_before: bool) -> None:
+def _show_script(title: str) -> str:
+    # Brings the GUI's window (the tab with this title) to the front, the busy one first; opens nothing.
+    return f'''
+if application "Terminal" is not running then return "none"
+tell application "Terminal"
+  set found to missing value
+  repeat with w in windows
+    repeat with t in tabs of w
+      try
+        if custom title of t is "{title}" then
+          if found is missing value or (busy of t) then set found to contents of t
+        end if
+      end try
+    end repeat
+  end repeat
+  if found is missing value then return "none"
+  set selected of found to true
+  set index of (first window whose tabs contains found) to 1
+  activate
+  return "shown"
+end tell
+'''
+
+
+def _show(title: str) -> None:
+    try:
+        subprocess.run(["osascript", "-e", _show_script(title)], capture_output=True, text=True, timeout=SHOW_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _show_later(title: str) -> None:
+    threading.Thread(target=_show, args=(title,), daemon=True, name="dougle-terminal-show").start()
+
+
+def open_slack_connect(claude: str | None, connected_before: bool) -> bool:
     """Open the Claude CLI in a Terminal window, where `/mcp` connects, re-authenticates or switches the Slack account.
 
-    The sign-in is the CLI's own browser flow; the window closes by itself once the connector is connected.
+    The sign-in is the CLI's own browser flow; the window closes by itself once the connector is connected. While
+    the window is open, a press brings it to the front instead of opening another. Returns whether one was open.
     """
     if not claude:
         raise AccountError("claude_not_found", 503)
     if sys.platform != "darwin" or shutil.which("osascript") is None:
         raise AccountError("slack_connect_unsupported_os", 503)
-    slack_state["connect"] = "running"
-    threading.Thread(target=_wait_slack, args=(_slack_script(claude, connected_before),), daemon=True).start()
+    with _windows:
+        if slack_state["connect"] == "running":
+            _show_later(SLACK_TITLE)
+            return True
+        slack_state["connect"] = "running"
+        threading.Thread(target=_wait_slack, args=(_slack_script(claude, connected_before),), daemon=True,
+                         name="dougle-slack-connect").start()
+        return False
 
 
 def login_command() -> str | None:
@@ -238,13 +306,16 @@ def login_command() -> str | None:
     return None
 
 
-# Last login attempt: "running", then "ok" (window closed), "kept" (left open after a failure) or "error".
+# Last login attempt: "running", then "ok" (window closed), "kept" (left open after a failure; the next press runs
+# the login again in it) or "error".
 login_state = {"login": None}
 
 
-def _script(command: str) -> str:
+def _script(command: str, attempt: str) -> str:
     # The tab is polled until its command finishes; the exit code is read back from the marker
     # the command echoes, since a finished shell looks the same either way.
+    typed = f"{command}; {_mark(attempt)}"
+    done = _done(attempt)
     return f'''
 set previousApp to ""
 try
@@ -253,25 +324,46 @@ end try
 set terminalWasRunning to application "Terminal" is running
 tell application "Terminal"
   activate
-  -- Terminal opens a window of its own when it launches; the command goes there instead of a second window.
+  set loginTab to missing value
+  -- The window an earlier failed login left open (its tab keeps the title) runs the retry, unless something
+  -- runs in it now; the earlier error stays above in its history.
   if terminalWasRunning then
-    set loginTab to do script "{command}; {_MARK}"
+    repeat with w in windows
+      repeat with t in tabs of w
+        try
+          if custom title of t is "{LOGIN_TITLE}" and not (busy of t) then
+            set loginTab to contents of t
+            exit repeat
+          end if
+        end try
+      end repeat
+      if loginTab is not missing value then exit repeat
+    end repeat
+  end if
+  if loginTab is not missing value then
+    do script "{typed}" in loginTab
+    set selected of loginTab to true
+    set index of (first window whose tabs contains loginTab) to 1
+  else if terminalWasRunning then
+    set loginTab to do script "{typed}"
   else
+    -- Terminal opens a window of its own when it launches; the command goes there instead of a second window.
     set tries to 0
     repeat while (count of windows) = 0 and tries < 50
       delay 0.1
       set tries to tries + 1
     end repeat
-    set loginTab to do script "{command}; {_MARK}" in window 1
+    set loginTab to do script "{typed}" in window 1
   end if
+  set custom title of loginTab to "{LOGIN_TITLE}"
   set loginWindow to id of (first window whose tabs contains loginTab)
   set waited to 0
   repeat while waited < {LOGIN_WAIT_SECONDS}
     delay 1
     set waited to waited + 1
-    if (history of loginTab) contains "{_DONE}" then exit repeat
+    if (history of loginTab) contains "{done}" then exit repeat
   end repeat
-  if (history of loginTab) contains "{_DONE}0" then
+  if (history of loginTab) contains "{done}0" then
     delay 1
     try
       close (window id loginWindow) saving no
@@ -286,22 +378,36 @@ end tell
 
 
 def _wait_login(script: str) -> None:
+    outcome = "error"
     try:
         done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True,
                               timeout=LOGIN_WAIT_SECONDS + 60)
         out = done.stdout.strip()
-        login_state["login"] = out if done.returncode == 0 and out in ("ok", "kept") else "error"
+        if done.returncode == 0 and out in ("ok", "kept"):
+            outcome = out
     except (OSError, subprocess.TimeoutExpired):
-        login_state["login"] = "error"
+        pass
+    finally:
+        with _windows:
+            login_state["login"] = outcome
 
 
-def open_aws_login() -> str:
-    """Open the login in a Terminal window; the command is fixed, so nothing from the request reaches the shell."""
+def open_aws_login() -> tuple[str, bool]:
+    """Open the login in a Terminal window; the command is fixed, so nothing from the request reaches the shell.
+
+    While a login window is open, a press brings it to the front instead of opening another. Returns the command
+    and whether a login was already open.
+    """
     command = login_command()
     if command is None:
         raise AccountError("aws_cli_not_found", 503)
     if sys.platform != "darwin" or shutil.which("osascript") is None:
         raise AccountError("aws_login_unsupported_os", 503)
-    login_state["login"] = "running"
-    threading.Thread(target=_wait_login, args=(_script(command),), daemon=True).start()
-    return command
+    with _windows:
+        if login_state["login"] == "running":
+            _show_later(LOGIN_TITLE)
+            return command, True
+        login_state["login"] = "running"
+        threading.Thread(target=_wait_login, args=(_script(command, secrets.token_hex(4)),), daemon=True,
+                         name="dougle-aws-login").start()
+        return command, False
