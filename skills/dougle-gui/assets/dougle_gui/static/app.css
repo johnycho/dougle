@@ -326,6 +326,10 @@ label { display: block; font-weight: 600; margin: 14px 0 6px; }
 .md { overflow-wrap: break-word; }
 .md p { margin: 6px 0; }
 .md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+/* Every table cell starts at its top: a cell spanning several rows, or one beside a taller cell, shows its text on the
+   first line instead of in the middle, where a long span looked empty. The tables below repeat it; the magazine frame
+   gets the same rule (lib/magazine.ts). A phone's card rows are not cells and are left as they are. */
+th, td { vertical-align: top; }
 .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
 .md th { background: var(--panel-2); }
@@ -563,7 +567,6 @@ table.list td.num { margin: 0; font-size: inherit; }
 .slack-foot { margin-top: 6px; font-size: 12px; color: var(--muted); }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
-.dest-list td { vertical-align: middle; }
 .plan h3 { margin: 16px 0 4px; }
 /* A row of a pick list (공유하기's topics): the box on the first line, the words wrapping in the middle, a count at
    the right end. Nothing goes past the list. */

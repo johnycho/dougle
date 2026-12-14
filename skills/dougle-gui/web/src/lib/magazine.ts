@@ -95,10 +95,14 @@ export function prepareIssue(doc: Document, theme: string) {
 // as tall as the issue (see `fitFrame`), and a frame left with even a pixel to scroll takes a wheel turn or a swipe
 // that starts over it, moves that pixel and drops the rest, so the GUI page stops (each time the direction changes).
 // A wide table or code block still scrolls sideways in its own box.
+// At every width a table cell starts at its top, as in the GUI's own tables: a cell spanning several rows (rowspan)
+// shows its text on the first line instead of in the middle of the span, whatever the issue's own style leaves to the
+// browser (whose default is the middle). Horizontal alignment stays the issue's.
 export const PHONE_STYLE_ID = 'dougle-phone';
 export const FIGURE_LINK_CLASS = 'dougle-figure';
 export const PHONE_CSS = `
 :root{-webkit-text-size-adjust:100%;text-size-adjust:100%;overflow:hidden}
+:root th,:root td{vertical-align:top}
 @media (max-width:640px){
 :root body{font-size:15px;line-height:1.6}
 :root article{padding:16px 12px 28px}

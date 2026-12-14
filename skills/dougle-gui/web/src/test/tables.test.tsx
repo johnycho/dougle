@@ -106,3 +106,56 @@ describe('휴대폰 표', () => {
     expect(cells[1].querySelectorAll('.nowrap').length).toBe(1);
   });
 });
+
+// A cell spanning several rows (rowspan) or standing beside a taller cell showed its text in the middle of its height,
+// so a long span looked empty at its top (the browser's default for a table cell). Every table now starts its cells
+// at the top: the GUI's own tables, its Markdown tables, and the magazine issues, whose own style may say nothing.
+describe('표 칸 세로 정렬', () => {
+  const declared = (line: string) => line.match(/vertical-align:\s*([^;}]+)/)?.[1].trim();
+  const cellSelector = (line: string) => line.slice(0, line.indexOf('{')).split(',').some(s => /(^|[\s>+~])(td|th)([.:[\s]|$)/.test(s.trim()));
+
+  it('starts every cell of the GUI at its top, and no rule puts a cell back in the middle', () => {
+    expect(rules(/^th, td \{/)).toEqual(['th, td { vertical-align: top; }']);
+    expect(rules(/^table\.list th, table\.list td \{/)[0]).toContain('vertical-align: top;');
+    expect(rules(/^\.md th, \.md td \{/)[0]).toContain('vertical-align: top;');
+    // Any rule naming a cell that sets a vertical alignment sets it to the top (the Slack destinations once said middle).
+    const set = rules(/vertical-align/).filter(cellSelector);
+    expect(set.length).toBeGreaterThanOrEqual(3);
+    expect(set.filter(line => declared(line) !== 'top')).toEqual([]);
+    expect(rules(/\.dest-list td \{/)).toEqual([]);
+    // Horizontal alignment stays: text to the left, the row numbers to the right.
+    expect(rules(/^table\.list \.num \{/)[0]).toContain('text-align: right;');
+    expect(rules(/^\.md th, \.md td \{/)[0]).toContain('text-align: left;');
+  });
+
+  it('leaves a phone\'s card rows alone: their cells are blocks, not table cells', () => {
+    expect(rules(/^ {2}\.table-scroll > table\.list:has\(> thead\) > tbody > tr > td \{/)[0]).toContain('display: block;');
+    expect(rules(/^ {2}\.table-scroll > table\.dest-list > tbody > tr > td \{/)[0]).toContain('display: block;');
+  });
+
+  it('starts the cells of a magazine issue at their top at every width, over the issue\'s own style', () => {
+    const everyWidth = PHONE_CSS.split('@media')[0];
+    expect(everyWidth).toContain(':root th,:root td{vertical-align:top}');
+    expect(PHONE_CSS.slice(PHONE_CSS.indexOf('@media')).match(/vertical-align/g)).toBeNull();
+    // An issue whose style says nothing (the browser's middle), or says middle, and a cell spanning three rows.
+    render(<IssueFrame src="./api/magazine/6202" title="t" />);
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    const doc = frame.contentDocument as Document;
+    if (!doc.documentElement) doc.appendChild(doc.createElement('html'));
+    if (!doc.head) doc.documentElement.prepend(doc.createElement('head'));
+    if (!doc.body) doc.documentElement.appendChild(doc.createElement('body'));
+    const own = doc.createElement('style');
+    own.textContent = 'td{vertical-align:middle;text-align:center}';
+    doc.head.appendChild(own);
+    doc.body.innerHTML = '<article><table><tbody><tr><td rowspan="3">입하</td><td>차량 번호</td></tr>'
+      + '<tr><td>하차 수량</td></tr><tr><td>보관 온도</td></tr></tbody></table><table><tr><th>단계</th><td valign="middle">적치</td></tr></table></article>';
+    const win = doc.defaultView as Window;
+    expect(win.getComputedStyle(doc.querySelector('td') as Element).verticalAlign).toBe('middle');
+    fireEvent.load(frame);
+    const cells = [...doc.querySelectorAll('td, th')];
+    expect(cells.map(c => win.getComputedStyle(c).verticalAlign)).toEqual(['top', 'top', 'top', 'top', 'top', 'top']);
+    expect((cells[0] as HTMLTableCellElement).rowSpan).toBe(3);
+    // The issue's horizontal alignment is its own.
+    expect(win.getComputedStyle(cells[0]).textAlign).toBe('center');
+  });
+});
