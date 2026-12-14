@@ -105,6 +105,66 @@ describe('매거진 검색과 페이지', () => {
     expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 매거진은 본문 확인 못 함');
   });
 
+  // The magazine's parent page announces the next issue ("다음 매거진 예정"); the list shows it between the search box
+  // and the list as a highlighted band, only while no words are searched.
+  it('shows the next issue between the search box and the list, as text, and hides it while words are searched', async () => {
+    const next = { title: '입고 예정은 언제 확정되나요? <b>굵게</b>', description: '「입고 CAPA 예약」에서 예정 확정 부분을 자세히 봅니다.' };
+    const issues = Array.from({ length: 3 }, (_, n) => ISSUE(n + 1));
+    stubFetch({ '/api/magazine': (_: unknown, url: string) => (url.includes('q=') ? STATE([issues[0]], { q: '실사', next }) : STATE(issues, { next })) });
+    render(<PageMagazine />);
+    await flush();
+    const band = document.querySelector('.magazine-next') as HTMLElement;
+    expect([...(document.querySelector('.panel')?.children || [])].slice(0, 3).map(el => el.className)).toEqual(['search-bar', 'magazine-next', 'table-scroll']);
+    expect([band.tagName, band.getAttribute('aria-label')]).toEqual(['SECTION', '다음 매거진 예정']);
+    expect([...band.children].map(el => [el.className, el.textContent])).toEqual([
+      ['magazine-next-label', '다음 매거진'], ['magazine-next-title', next.title], ['magazine-next-desc', next.description]]);
+    // Text only: written markup stays words.
+    expect(band.querySelector('b')).toBeNull();
+    // Searching hides it; emptying the search box brings it back with the whole list.
+    await type(screen.getByRole('searchbox', { name: '매거진 검색' }), '실사');
+    await flush();
+    expect(document.querySelector('.magazine-next')).toBeNull();
+    await type(screen.getByRole('searchbox', { name: '매거진 검색' }), '');
+    await flush();
+    expect(document.querySelector('.magazine-next .magazine-next-title')?.textContent).toBe(next.title);
+    cleanup();
+    // Opened with search words (from the address): not shown.
+    stubFetch({ '/api/magazine': STATE([issues[0]], { q: '실사', next }) });
+    render(<PageMagazine q="실사" />);
+    await flush();
+    expect(document.querySelector('.magazine-next')).toBeNull();
+  });
+
+  it('shows no band without an announcement, and a title without a description alone', async () => {
+    for (const next of [null, undefined]) {
+      stubFetch({ '/api/magazine': STATE([ISSUE(1)], next === null ? { next } : {}) });
+      render(<PageMagazine />);
+      await flush();
+      expect(document.querySelector('.magazine-table')).not.toBeNull();
+      expect(document.querySelector('.magazine-next')).toBeNull();
+      cleanup();
+    }
+    // Shown above an empty list too: the next issue is coming even before the first one.
+    stubFetch({ '/api/magazine': STATE([], { next: { title: '첫 매거진', description: null } }) });
+    render(<PageMagazine />);
+    await flush();
+    expect([...document.querySelectorAll('.magazine-next > *')].map(el => el.className)).toEqual(['magazine-next-label', 'magazine-next-title']);
+    expect(screen.getByText('아직 게시된 매거진이 없습니다.')).toBeTruthy();
+  });
+
+  it('draws the band from the theme tokens: the accent\'s soft colour, a line on its left, words that wrap', () => {
+    const rule = (selector: string) => css.split('\n').find(line => line.startsWith(`${selector} {`)) ?? '';
+    expect(rule('.magazine-next')).toContain('border-left: 4px solid var(--accent);');
+    expect(rule('.magazine-next')).toContain('background: var(--accent-soft);');
+    expect(rule('.magazine-next-label')).toContain('color: var(--accent);');
+    expect(rule('.magazine-next-title')).toContain('font-weight: 700;');
+    expect(rule('.magazine-next-desc')).toContain('color: var(--muted);');
+    // No colour of its own (dark mode repaints the tokens), and nothing is cut.
+    const band = css.split('\n').filter(line => line.startsWith('.magazine-next')).join('\n');
+    expect(band.match(/#[0-9a-f]{3,6}\b|rgba?\(/gi)).toBeNull();
+    expect(band).not.toMatch(/ellipsis|nowrap|line-clamp/);
+  });
+
   it('says when no issue matches, and refreshes the search with the arrow', async () => {
     const calls = stubFetch({ '/api/magazine': STATE([], { q: '없는 말' }) });
     render(<PageMagazine q="없는 말" />);

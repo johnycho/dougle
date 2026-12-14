@@ -17,11 +17,18 @@ export interface Issue {
   // With ?q=, for an issue found by words its title lacks: a line of its text around them.
   snippet?: string;
 }
+// The next issue the magazine's parent page announces (its "다음 매거진 예정" section): plain text, never HTML.
+export interface NextIssue {
+  title: string;
+  description: string | null;
+}
 export interface MagazineState {
   // false until the settings file and the Keychain token are there; `reason` says which is missing.
   configured: boolean;
   reason: string | null;
   issues: Issue[];
+  // null without an announcement, or when the parent page could not be read (the list stays); absent from an older server.
+  next?: NextIssue | null;
   // With ?q=: the words searched and how many issues could be matched by their title only (their HTML unread).
   q?: string;
   unsearched?: number;
