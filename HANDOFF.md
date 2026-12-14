@@ -1,5 +1,21 @@
 # 작업 인계
 
+## 0.8.78: 표에서 여러 행을 덮는 칸을 위쪽 정렬
+
+2026-12-14 사용자 요청("rowspan 등으로 한 칸이 여러 행을 덮을 때 셀 중앙에 표시하지 말고 첫 행 위치(위쪽)에 표시. 모든 테이블 공통, 전체 페이지")입니다.
+- **확인 (빌드한 화면, 가짜 데이터, Chromium 1280·390):**
+  - GUI 자체 표(`table.list`, 답변·토픽의 Markdown `.md` 표)는 이미 위쪽이었습니다. 측정한 화면은 작업 기록, 답변, Slack 보낼 곳입니다.
+  - `.dest-list td { vertical-align: middle; }`(Slack 보낼 곳)는 더 구체적인 `table.list td`에 밀려 실제로 적용되지 않는 규칙이었습니다.
+  - 가운데였던 곳은 매거진 본문(iframe 안의 외부 HTML)입니다. 본문 style이 세로 정렬을 정하지 않으면 브라우저 기본값인 가운데가 됩니다.
+    - rowspan 4행 칸은 390 폭에서 글자 위가 153px 비었습니다(합성 본문).
+    - 이 PC의 실제 매거진 5개(`~/.dougle/magazine`, 읽기만)는 본문이 `vertical-align:top`을 정해 이미 위쪽이고 rowspan도 없었습니다. Confluence에만 있는 매거진은 확인하지 못했습니다.
+  - 클래스 없는 표는 가운데였습니다(지금은 이런 표가 없지만 앞으로 생길 수 있음).
+- **수정:**
+  - `app.css`: 모든 표 칸의 공통 규칙 `th, td { vertical-align: top; }`을 추가하고 죽은 `.dest-list td` 규칙을 지웠습니다.
+  - `lib/magazine.ts`: `PHONE_CSS`의 모든 폭에 적용되는 부분에 `:root th,:root td{vertical-align:top}`를 넣었습니다. 본문 style의 `td{vertical-align:middle}`나 `valign`보다 앞섭니다. 칸에 직접 쓴 `style="vertical-align:…"`은 본문 뜻으로 남깁니다.
+  - 가로 정렬, 숫자 열(`.num`) 오른쪽 정렬, 휴대폰 카드형 목록(칸이 block이라 세로 정렬과 무관)은 그대로입니다.
+- **확인:** vitest 3건 추가(`tables.test.tsx`). 이전 코드에서는 2건이 실패합니다(카드형 고정 1건은 원래 통과).
+
 ## 0.8.77: AWS 로그인·Slack 연결 터미널이 여러 개 뜨던 문제
 
 2026-12-14 사용자 요청("dougle gui 에서 aws 로그인할 때 터미널이 왜 1개가 아니라 여러 개 뜨는 것 같지")입니다.
