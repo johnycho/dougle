@@ -5,7 +5,7 @@ import { carriedSearch, carrySearch, CURRENT_CLASS, dropCarried, FRAME_MARK_CSS,
 import { api, message, type Err } from '../lib/api';
 import {
   clearFrameHash, findIssue, fitFrame, frameError, frameHash, issueLabel, issuePath, issueSrc, fitIssueToPhone, linkFigures, prepareIssue, scrollToTarget,
-  type Issue, type MagazineState,
+  type Issue, type MagazineState, type NextIssue,
 } from '../lib/magazine';
 import { focusView } from '../lib/view';
 
@@ -32,6 +32,18 @@ export function NotConnected({ state }: { state: MagazineState }) {
       </ol>
       <p className="hint">둘 다 마치면 이 화면을 새로 고치세요. GUI를 다시 시작하지 않아도 됩니다.</p>
     </div>
+  );
+}
+
+// The next issue, between the search box and the list: a highlighted band with a small label, its title in bold and
+// its one-line description. Drawn as text only (React escapes it); the server sends no HTML.
+export function NextIssueBanner({ next }: { next: NextIssue }) {
+  return (
+    <section className="magazine-next" aria-label="다음 매거진 예정">
+      <span className="magazine-next-label">다음 매거진</span>
+      <p className="magazine-next-title">{next.title}</p>
+      {next.description ? <p className="magazine-next-desc">{next.description}</p> : null}
+    </section>
   );
 }
 
@@ -101,6 +113,8 @@ export function PageMagazine({ q = '' }: { q?: string }) {
         <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색">
           <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 매거진은 본문 확인 못 함` : ''} />
         </SearchBox>
+        {/* The announcement belongs to the whole list: hidden while words are searched. */}
+        {!query && state.next ? <NextIssueBanner next={state.next} /> : null}
         {busy && query ? <Loading text="검색 중입니다…" /> : state.issues.length ? (() => {
           const pages = Math.max(1, Math.ceil(state.issues.length / LIST_PAGE_SIZE));
           const at = Math.min(page, pages - 1);

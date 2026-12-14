@@ -15,10 +15,13 @@ from dougle_gui.magazine import (
     ISSUE_CSP,
     KEYCHAIN_SERVICE,
     LIST_SECONDS,
+    MAX_NEXT_DESCRIPTION,
+    MAX_NEXT_TITLE,
     Magazine,
     MagazineError,
     _SameSiteRedirect,
     keychain_token,
+    next_issue,
     read_config,
 )
 from dougle_gui.runs import KINDS, Runner
@@ -40,6 +43,20 @@ ISSUE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>.di
 <figure><figure><img src="data:image/png;base64,BB=="></figure><img src="data:image/png;base64,CC=="></figure>
 </article></body></html>
 """
+
+
+# The parent page's body as the magazine automation writes it (Confluence storage format).
+PARENT_URL = f"{SITE}/wiki/rest/api/content/{PARENT}?expand=body.storage"
+PARENT_BODY = (
+    "<p>RMS 기능을 실제 화면과 함께 소개하는 매거진입니다.</p>"
+    "<h2>발행한 매거진</h2><ac:structured-macro ac:name=\"children\" ac:schema-version=\"2\">"
+    "<ac:parameter ac:name=\"sort\">creation</ac:parameter></ac:structured-macro>"
+    "<h2>다음 매거진 예정</h2><ac:structured-macro ac:name=\"info\" ac:schema-version=\"1\">"
+    "<ac:parameter ac:name=\"title\">예고</ac:parameter><ac:rich-text-body>"
+    "<p><strong>입고 예정은 언제 확정되나요?</strong></p>"
+    "<p>&laquo;입고 CAPA 예약&raquo;에서 &lsquo;예정 확정&rsquo; 부분을 자세히 봅니다.</p>"
+    "</ac:rich-text-body></ac:structured-macro>")
+NEXT = {"title": "입고 예정은 언제 확정되나요?", "description": "«입고 CAPA 예약»에서 ‘예정 확정’ 부분을 자세히 봅니다."}
 
 
 def page(pid, title, version, created, webui=None):
@@ -94,6 +111,7 @@ def confluence(tmp_path):
         {"title": "2026-12-11_재고실사.html", "_links": {"download": "/download/attachments/101/new.html"}}]}
     fake.answers[f"{SITE}/wiki/download/attachments/101/new.html"] = ISSUE.encode()
     fake.answers[f"{SITE}/wiki/download/attachments/101/old.html"] = b"<p>old</p>"
+    fake.answers[PARENT_URL] = {"body": {"storage": {"value": PARENT_BODY}}}
     (tmp_path / CONFIG_NAME).write_text(json.dumps({"site": SITE, "parent": PARENT, "email": EMAIL}), encoding="utf-8")
     return fake
 
@@ -218,10 +236,10 @@ def test_the_list_is_kept_for_a_minute_and_a_number_while_the_version_stays(tmp_
     assert len(confluence.calls) == first
     clock.now += 2
     mag.overview()
-    # The list again, but not the signature of a page whose version did not change.
-    assert confluence.urls()[first:] == [confluence.urls()[0]]
+    # The list and the parent page's announcement again, but not the signature of a page whose version did not change.
+    assert confluence.urls()[first:] == [confluence.urls()[0], PARENT_URL]
     mag.overview(force=True)
-    assert len(confluence.calls) == first + 2
+    assert len(confluence.calls) == first + 4
 
 
 def test_when_confluence_fails_the_last_list_is_shown_with_the_error(tmp_path, confluence):
@@ -235,6 +253,84 @@ def test_when_confluence_fails_the_last_list_is_shown_with_the_error(tmp_path, c
     # With nothing kept yet there is only the error.
     state = magazine(tmp_path, confluence).overview()
     assert (state["issues"], state["error"], state["stale"]) == ([], "confluence_unreachable", False)
+
+
+# ---- the next issue the parent page announces ----------------------------------------------------------------
+def test_the_announcement_is_the_title_and_the_description_of_the_next_issue_section():
+    assert next_issue(PARENT_BODY) == NEXT
+    # The words only: markup, entities and line breaks become plain text, written markup stays text.
+    assert next_issue("<h2>다음 매거진 예정</h2><p><strong>A &amp; B<br/>C</strong></p>"
+                      "<p>&lt;img src=x onerror=alert(1)&gt; 를 봅니다.</p>") == {
+        "title": "A & B C", "description": "<img src=x onerror=alert(1)> 를 봅니다."}
+    # Only the section's own paragraphs: the next heading ends it.
+    assert next_issue("<h2>다음 매거진 예정</h2><p>제목</p><h2>지난 소식</h2><p>다른 글</p>") == {
+        "title": "제목", "description": None}
+
+
+@pytest.mark.parametrize("storage", [
+    "<p>소개</p><h2>발행한 매거진</h2><ac:structured-macro ac:name=\"children\"/>",  # no next issue: no section
+    "<h2>다음 매거진 예정</h2>",  # a section with nothing in it
+    "<h2>다음 매거진 예정</h2><ac:structured-macro ac:name=\"info\"><ac:parameter ac:name=\"title\">예고</ac:parameter>"
+    "</ac:structured-macro><h2>발행한 매거진</h2><p>목록</p>",  # only a macro setting, the next section's words
+    "<h2>다음 호 예고</h2><p>제목</p>",  # another heading
+    "<p>다음 매거진 예정</p><p>제목</p>",  # the words, not a heading
+    "",
+])
+def test_without_the_section_or_its_paragraphs_nothing_is_announced(storage):
+    assert next_issue(storage) is None
+
+
+def test_a_changed_format_still_gives_the_first_two_paragraphs_of_the_section():
+    # Another heading level, marks around the words, a panel instead of info, no bold, a third paragraph.
+    storage = ("<h3>🔜 다음 매거진  예정 :</h3><ac:structured-macro ac:name=\"panel\"><ac:rich-text-body>"
+               "<p>  반품 검수는 \n 누가 하나요? </p><p></p><p>「반품」에서 검수 부분을 봅니다.</p><p>셋째 줄</p>"
+               "</ac:rich-text-body></ac:structured-macro>")
+    assert next_issue(storage) == {"title": "반품 검수는 누가 하나요?", "description": "「반품」에서 검수 부분을 봅니다."}
+    # A long line is cut.
+    long = next_issue(f"<h2>다음 매거진 예정</h2><p>{'가' * 500}</p><p>{'나' * 900}</p>")
+    assert (len(long["title"]), len(long["description"])) == (MAX_NEXT_TITLE, MAX_NEXT_DESCRIPTION)
+
+
+def test_the_announcement_comes_with_the_list_on_the_same_minute(tmp_path, confluence):
+    clock = Clock()
+    mag = magazine(tmp_path, confluence, clock=clock)
+    assert mag.overview()["next"] == NEXT
+    assert confluence.urls().count(PARENT_URL) == 1
+    clock.now += LIST_SECONDS - 1
+    assert mag.overview()["next"] == NEXT
+    assert confluence.urls().count(PARENT_URL) == 1
+    # The refresh button reads it again: the next issue changed on Confluence.
+    confluence.answers[PARENT_URL] = {"body": {"storage": {"value": "<h2>발행한 매거진</h2>"}}}
+    assert mag.overview(force=True)["next"] is None
+    assert confluence.urls().count(PARENT_URL) == 2
+    # Not connected: no announcement and no call.
+    (tmp_path / CONFIG_NAME).unlink()
+    assert magazine(tmp_path, confluence).overview()["next"] is None
+
+
+def test_an_unreadable_announcement_hides_only_the_announcement(tmp_path, confluence):
+    clock = Clock()
+    for answer in (MagazineError("confluence_auth_failed", 502), b"not json", {"body": {"storage": {"value": 3}}}, {}):
+        confluence.answers[PARENT_URL] = answer
+        state = magazine(tmp_path, confluence, clock=clock).overview()
+        assert (state["next"], state["error"], state["stale"]) == (None, None, False)
+        assert [i["id"] for i in state["issues"]] == ["102", "101", "103"]
+    # When the list itself fails, the last list is shown with the announcement that came with it.
+    confluence.answers[PARENT_URL] = {"body": {"storage": {"value": PARENT_BODY}}}
+    mag = magazine(tmp_path, confluence, clock=clock)
+    mag.overview()
+    confluence.fail = MagazineError("confluence_unreachable", 502)
+    clock.now += LIST_SECONDS + 1
+    state = mag.overview()
+    assert (state["next"], state["error"], state["stale"]) == (NEXT, "confluence_unreachable", True)
+
+
+def test_the_list_route_gives_the_announcement(mag_server):
+    app, confluence, _ = mag_server
+    status, data, _ = request(app, "GET", "/api/magazine")
+    assert status == 200 and data["next"] == NEXT
+    # A search answers it too (the screen shows it only without search words).
+    assert request(app, "GET", "/api/magazine?q=" + urllib.parse.quote("관계도"))[1]["next"] == NEXT
 
 
 # ---- an issue ---------------------------------------------------------------------------------------------------

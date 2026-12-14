@@ -2,7 +2,8 @@
 
 An outside automation writes each issue and publishes it as a page under one parent page, with the issue's HTML
 attached. The GUI lists the parent's child pages and shows an issue's attached HTML under a strict content policy;
-it never writes to Confluence.
+it never writes to Confluence. The parent page's own body may announce the next issue ("다음 매거진 예정"); the GUI
+reads its title and description as plain text.
 
 Settings live in <GUI home>/magazine.json ({"site": "https://<name>.atlassian.net", "parent": "<page id>",
 "email": "<account e-mail>"}); the API token is read from the macOS Keychain (service KEYCHAIN_SERVICE, account the
@@ -221,6 +222,88 @@ def _words(body: bytes) -> str:
     return " ".join(" ".join(parser.parts).split())
 
 
+# The parent page's section announcing the next issue, as the magazine automation writes it:
+#   <h2>다음 매거진 예정</h2><ac:structured-macro ac:name="info"><ac:rich-text-body>
+#     <p><strong>제목(질문형 한 줄)</strong></p><p>「앞 매거진」에서 … 부분을 자세히 봅니다.</p></ac:rich-text-body></ac:structured-macro>
+# Without a next issue the section is not there. Only the words of its first two paragraphs are kept, as text.
+NEXT_HEADING = "다음매거진예정"  # the heading's words without spaces
+MAX_NEXT_TITLE = 200
+MAX_NEXT_DESCRIPTION = 400
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+# Macro settings and code bodies are not words a reader sees on the page.
+_UNSEEN = {"ac:parameter", "ac:plain-text-body", "ac:placeholder", "style", "script"}
+
+
+class _Next(HTMLParser):
+    """The paragraphs of the "다음 매거진 예정" section of a page's storage body: from that heading (any level, spaces
+    and marks around the words allowed) to the next heading or the end."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.heading: list[str] | None = None
+        self.inside = self.done = False
+        self.paragraph: list[str] | None = None
+        self.unseen = 0
+        self.lines: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if self.done:
+            return
+        if tag in _HEADINGS:
+            if self.inside:
+                self.done = True
+            else:
+                self.heading = []
+        elif tag in _UNSEEN:
+            self.unseen += 1
+        elif tag == "p" and self.inside:
+            self.paragraph = []
+        elif tag == "br" and self.paragraph is not None:
+            self.paragraph.append(" ")
+
+    def handle_startendtag(self, tag, attrs):
+        if tag not in _UNSEEN:  # <ac:parameter/> opens nothing
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.done:
+            return
+        if tag in _HEADINGS and self.heading is not None:
+            words = "".join("".join(self.heading).split())
+            self.inside = NEXT_HEADING in words
+            self.heading = None
+        elif tag in _UNSEEN and self.unseen:
+            self.unseen -= 1
+        elif tag == "p" and self.paragraph is not None:
+            line = " ".join("".join(self.paragraph).split())
+            if line:
+                self.lines.append(line)
+            self.paragraph = None
+
+    def handle_data(self, data):
+        if self.done or self.unseen:
+            return
+        if self.heading is not None:
+            self.heading.append(data)
+        elif self.paragraph is not None:
+            self.paragraph.append(data)
+
+
+def next_issue(storage: str) -> dict | None:
+    """The next issue the parent page announces: {"title": its first paragraph, "description": the second or None},
+    plain text cut to a length; None without the section or a paragraph in it."""
+    parser = _Next()
+    try:
+        parser.feed(storage)
+        parser.close()
+    except (AssertionError, ValueError):  # a malformed body announces nothing
+        return None
+    if not parser.lines:
+        return None
+    title, rest = parser.lines[0], parser.lines[1:]
+    return {"title": title[:MAX_NEXT_TITLE], "description": rest[0][:MAX_NEXT_DESCRIPTION] if rest else None}
+
+
 def _issue(page: dict, site: str) -> dict:
     """A child page as an issue: the date and title from its title ("2026-12-11 재고실사: …", a repeated title ending
     in " (3호)"), its version, when it was made and its Confluence address."""
@@ -310,24 +393,38 @@ class Magazine:
                 return None  # not kept: asked again on the next list
         return self._numbers[key]
 
+    def _fetch_next(self, config: dict, token: str) -> dict | None:
+        """The parent page's announcement of the next issue; None without one or when it cannot be read (the list
+        stays, only the announcement is hidden)."""
+        try:
+            page = self._json(config, token, f"/wiki/rest/api/content/{config['parent']}?expand=body.storage")
+        except MagazineError:
+            return None
+        storage = ((page.get("body") or {}).get("storage") or {}).get("value")
+        return next_issue(storage) if isinstance(storage, str) else None
+
     # ---- what the GUI asks -----------------------------------------------------------------------------------
     def overview(self, force: bool = False) -> dict:
         config, token, reason = self._connection()
         base = {"service": KEYCHAIN_SERVICE, "config": str(self.home / CONFIG_NAME) if self.home else CONFIG_NAME}
         if reason:
-            return base | {"configured": False, "reason": reason, "issues": [], "error": None, "stale": False}
+            return base | {"configured": False, "reason": reason, "issues": [], "next": None, "error": None, "stale": False}
         key = (config["site"], config["parent"])
         with self._lock:
             cached = self._list if self._list and self._list["key"] == key else None
             fresh = cached and not force and self._clock() - cached["at"] < LIST_SECONDS
             error = None
             if not fresh:
+                # The announcement is read with the list, on the same minute and the same refresh button.
                 try:
-                    self._list = cached = {"key": key, "at": self._clock(), "issues": self._fetch_list(config, token)}
+                    issues = self._fetch_list(config, token)
+                    self._list = cached = {"key": key, "at": self._clock(), "issues": issues,
+                                           "next": self._fetch_next(config, token)}
                 except MagazineError as exc:
                     error = exc.code
             issues = cached["issues"] if cached else []
-        return base | {"configured": True, "reason": None, "issues": issues, "error": error,
+            upcoming = cached.get("next") if cached else None
+        return base | {"configured": True, "reason": None, "issues": issues, "next": upcoming, "error": error,
                        "stale": bool(error and cached), "parent": f"{config['site']}/wiki/pages/viewpage.action?pageId={config['parent']}"}
 
     def issue(self, page_id: str) -> dict:
