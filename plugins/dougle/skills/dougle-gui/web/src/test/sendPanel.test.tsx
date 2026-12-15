@@ -131,3 +131,18 @@ describe('what to send', () => {
     expect(radios('compose').map(r => r.checked)).toEqual([true, true]);
   });
 });
+
+describe('Slack send panel copy', () => {
+  const read = (blob: Blob) => new Promise<string>(done => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
+  it('puts the bot-like text on the plain clipboard and the formatted answer on the HTML one', async () => {
+    const items: Record<string, Blob>[] = [];
+    vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(async () => {}), writeText: vi.fn() } });
+    await panel({ default: null, destinations: [] });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n1. 번호' } });
+    await act(async () => { fireEvent.click(q('[data-copy]')); });
+    expect(items).toHaveLength(1);
+    expect(await read(items[0]['text/plain'])).toBe('**제목**\n• 항목\n다음 줄\n1\\. 번호');
+    expect(await read(items[0]['text/html'])).toContain('<li>');
+  });
+});

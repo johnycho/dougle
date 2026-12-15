@@ -44,6 +44,28 @@ export function toStandardMarkdown(text: string): string {
   }).join('\n');
 }
 
+// The plain text the copy button puts on the clipboard. Slack's message box ignores the copied HTML and reads pasted
+// plain text as Markdown again, where a list swallows the next line into its last item and blank lines around
+// headings and lists disappear. Each line is therefore written in a form Slack keeps as its own line, the way the bot
+// shows a message: a heading as a bold line, a "-"/"*"/"+"/"•" item as "• " (an em space for every two spaces of
+// indent, since Slack drops leading spaces), and "1." as "1\." so it is not renumbered. Blank lines, tables, links
+// and code blocks stay as they are.
+export function slackPasteText(text: string): string {
+  let fenced = false;
+  const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
+  return text.split('\n').map(line => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
+    if (fenced) return line;
+    let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
+    if (m) return m[1] ? `**${m[1].replace(/^\*\*|\*\*$/g, '')}**` : line;
+    m = line.match(/^(\s*)[-*+•]\s+(.*)$/);
+    if (m) return `${indent(m[1])}• ${m[2]}`;
+    m = line.match(/^(\s*)(\d+)([.)])\s+(.*)$/);
+    if (m) return `${indent(m[1])}${m[2]}\\${m[3]} ${m[4]}`;
+    return line;
+  }).join('\n');
+}
+
 // The ID a typed destination is saved under: a channel link becomes its channel ID, as the server does.
 export function destId(type: string, value: string): string {
   const v = value.trim();

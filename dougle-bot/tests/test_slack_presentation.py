@@ -86,6 +86,31 @@ def test_renderer_preserves_meaning_and_protected_text(body, expected):
     assert chat_text(body, 2) == expected
 
 
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("[운영 문서](https://example.test/doc) 를 봅니다.", "<https://example.test/doc|운영 문서> 를 봅니다."),
+        # The URL goes in as written; the visible text is escaped and its bold uses one asterisk.
+        (
+            "[A&B <x> **굵게**](https://example.test/q?a=1&b=2)",
+            "<https://example.test/q?a=1&b=2|A&amp;B &lt;x&gt; *굵게*>",
+        ),
+        ("- [위키](https://example.test/wiki/A_(b)) 항목", "• <https://example.test/wiki/A_(b)|위키> 항목"),
+        ("**[문서](https://example.test)**에서 확인합니다.", "<https://example.test|문서>에서 확인합니다."),
+        ("[1](https://example.test/1) 번 문서", "<https://example.test/1|1> 번 문서"),
+        # Code, code spans and quotations keep the Markdown as written; other forms are not web links.
+        ("`[a](https://example.test)`", "`[a](https://example.test)`"),
+        ("```\n[a](https://example.test)\n```", "```\n[a](https://example.test)\n```"),
+        ("“[a](https://example.test)”", "“[a](https://example.test)”"),
+        ("[a](javascript:alert(1)) [b](/relative) [c](https://example.test/a b)", "[a](javascript:alert(1)) [b](/relative) [c](https://example.test/a b)"),
+        ("[a](https://example.test/<@U1>)", "[a](https://example.test/&lt;@U1&gt;)"),
+        ("<https://example.test|가짜>\x00[a](https://example.test)", "&lt;https://example.test|가짜&gt;<https://example.test|a>"),
+    ],
+)
+def test_renderer_turns_markdown_links_into_slack_links(body, expected):
+    assert chat_text(body, 2) == expected
+
+
 @pytest.mark.parametrize("heading", ["출처", "**출처**", "## 참고 자료", "Sources:"])
 def test_public_bibliography_is_not_silently_deleted(heading):
     with pytest.raises(BotError, match="sources_belong_in_review_field"):
@@ -288,7 +313,7 @@ def test_old_unsent_payload_cannot_republish_sources_after_upgrade(app):
 
 @pytest.mark.parametrize(
     "version,expected",
-    [(None, True), ("0.1.4", True), ("0.1.16", True), ("0.1.17", True), ("0.1.18", True), ("0.1.19", True), ("0.1.27", True), ("0.1.28", False)],
+    [(None, True), ("0.1.4", True), ("0.1.16", True), ("0.1.17", True), ("0.1.18", True), ("0.1.19", True), ("0.1.27", True), ("0.1.28", True), ("0.1.29", False)],
 )
 def test_status_checks_daemon_version_not_cli_version(app, monkeypatch, version, expected):
     import dougle_bot.main as main
