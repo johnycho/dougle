@@ -113,15 +113,16 @@ PUBLISH_PLAN_NOTE = (
     "원격과 비교한 결과(올리거나 바꿀 항목, 지울 항목, 지울 수 없어 남는 항목, 아직 가져오지 않은 원격 지식 수)를 "
     "공유 규칙의 비교 계획 형식(dougle-publish-plan/v1) JSON으로 다음 파일에 쓰세요: {path}"
 )
-# Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it. The run
-# only writes the text; posting stays with the send panel and the bot.
+# Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it, except that
+# the message never carries the link to the question (thread); the page also drops a first line that is only that link.
+# The run only writes the text; posting stays with the send panel and the bot.
 SLACK_COMPOSE_TEXT = (
     "아래에 붙인 질문과 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 이 대화에 다른 질문과 답변이 있어도 "
     "아래 답변만 정리하고, 그 뒤에 나온 질문·답변의 내용은 섞지 마세요. 다시 조사하지 말고 지금까지 확인한 "
     "내용만 쓰세요. 쓰기 전에 dougle:plain-language 스킬을 호출해 그 규칙(질문자의 관심사부터, 구현 세부 대신 실제 영향, "
     "필요한 조건·불확실성·다음 조치는 유지)을 따르세요. 조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
-    "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르고, 질문에 Slack 원문 링크가 있었으면 첫 줄에 "
-    "그 링크를 넣어 주세요. 표준 Markdown으로 씁니다: 굵게 보여야 하는 곳(소제목, 입고 번호·상품 번호 같은 식별자)은 "
+    "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르되, 질문에 Slack 원문(스레드) 링크가 있었어도 "
+    "그 링크는 메시지에 넣지 마세요(첫 줄에도 넣지 않습니다). 표준 Markdown으로 씁니다: 굵게 보여야 하는 곳(소제목, 입고 번호·상품 번호 같은 식별자)은 "
     "**…** 로 쓰고 *…*·_…_ 는 쓰지 않습니다. 마지막 줄은 정확히 **✦ dougle** 한 줄입니다. Slack에 직접 보내지 말고 "
     "메시지 본문만 답하세요(앞뒤 설명이나 코드 블록 없이)."
 )

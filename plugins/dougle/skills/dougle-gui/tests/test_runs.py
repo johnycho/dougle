@@ -518,6 +518,8 @@ def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_c
     assert argv[argv.index("--resume") + 1] == ask.session
     prompt = argv[argv.index("-p") + 1]
     assert "dougle:plain-language" in prompt and "*✦ dougle*" in prompt and "직접 보내지 말고" in prompt
+    # The message never starts with (or carries) the link to the question.
+    assert "링크는 메시지에 넣지 마세요" in prompt and "첫 줄에 그 링크를 넣어" not in prompt
     blocked = argv[argv.index("--disallowedTools") + 1].split(",")
     assert set(SLACK_WRITE_TOOLS) <= set(blocked)
     # A finished message is reused, and a message step cannot itself be written again.

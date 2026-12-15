@@ -45,15 +45,19 @@ export function toStandardMarkdown(text: string): string {
 }
 
 // The plain text the copy button puts on the clipboard. Slack's message box ignores the copied HTML and reads pasted
-// plain text as Markdown again, where a list swallows the next line into its last item and blank lines around
-// headings and lists disappear. Each line is therefore written in a form Slack keeps as its own line, the way the bot
+// plain text as Markdown again. Each line is therefore written in a form Slack keeps as its own line, the way the bot
 // shows a message: a heading as a bold line, a "-"/"*"/"+"/"•" item as "• " (an em space for every two spaces of
 // indent, since Slack drops leading spaces), and "1." as "1\." so it is not renumbered. Blank lines, tables, links
 // and code blocks stay as they are.
+// Some Slack message boxes (seen with the desktop app) read the paste as strict Markdown, where a line break inside a
+// paragraph is only a space and "•" is no list marker: "**제목**" and the "• …" lines under it became one line. So
+// every line that another text line follows ends with a Markdown hard break ("\"), which Slack's web box also reads
+// as a line break and does not show. The line before a code fence or before a quotation starts, where Markdown
+// would show the backslash, a closing fence, and lines that already end with one are left as they are.
 export function slackPasteText(text: string): string {
   let fenced = false;
   const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
-  return text.split('\n').map(line => {
+  const lines = text.split('\n').map(line => {
     if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
     if (fenced) return line;
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
@@ -63,7 +67,28 @@ export function slackPasteText(text: string): string {
     m = line.match(/^(\s*)(\d+)([.)])\s+(.*)$/);
     if (m) return `${indent(m[1])}${m[2]}\\${m[3]} ${m[4]}`;
     return line;
+  });
+  fenced = false;
+  return lines.map((line, i) => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
+    const next = lines[i + 1];
+    if (fenced || next === undefined || !line.trim() || !next.trim() || /^\s*```/.test(next) || /\\$/.test(line)
+      || (/^\s*>/.test(next) && !/^\s*>/.test(line))) {
+      return line;
+    }
+    return `${line.replace(/\s+$/, '')}\\`;
   }).join('\n');
+}
+
+// The message written for the person who asked answers the question itself, so it never starts with a link to the
+// question (thread). A first line that is only such a link, bare, in <…>, as <url|text> or [text](url), maybe after a
+// short label such as "원문:", is left out with the blank lines after it.
+const QUESTION_LINK = String.raw`https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[^\s<>|()\]]+`;
+const QUESTION_LINK_LINE = new RegExp(String.raw`^(?:[^:：<\[\n]{1,12}[:：]\s*)?(?:<${QUESTION_LINK}(?:\|[^>]*)?>|\[[^\]]*\]\(${QUESTION_LINK}\)|${QUESTION_LINK})$`, 'i');
+export function withoutQuestionLink(text: string): string {
+  const lines = text.trim().split('\n');
+  if (lines.length > 1 && QUESTION_LINK_LINE.test(lines[0].trim())) return lines.slice(1).join('\n').trim();
+  return text.trim();
 }
 
 // The ID a typed destination is saved under: a channel link becomes its channel ID, as the server does.
