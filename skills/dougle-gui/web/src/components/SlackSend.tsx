@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react'
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { markdown } from '../lib/markdown';
-import { threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
+import { slackPasteText, threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, Markdown, RunningIcon } from './ui';
 
@@ -182,15 +182,17 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     redraw();
   };
 
-  // Formatted text (Slack keeps bold, lists and links when it is pasted in the message box) with a plain copy.
+  // Slack's message box reads only the plain text and parses it as Markdown, so the plain copy is written line by line
+  // the way the bot's message looks (slackPasteText); the formatted HTML is kept for pasting into other apps.
   const copy = async () => {
     const body = m.text.trim();
+    const plain = slackPasteText(body);
     if (window.ClipboardItem && navigator.clipboard.write) {
       await navigator.clipboard.write([new ClipboardItem({
         'text/html': new Blob([`<meta charset="utf-8">${markdown(body)}`], { type: 'text/html' }),
-        'text/plain': new Blob([body], { type: 'text/plain' }) })]);
+        'text/plain': new Blob([plain], { type: 'text/plain' }) })]);
     } else {
-      await navigator.clipboard.writeText(body);
+      await navigator.clipboard.writeText(plain);
     }
   };
 

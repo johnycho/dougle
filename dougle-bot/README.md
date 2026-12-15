@@ -155,6 +155,10 @@ uv run --project dougle-bot ruff check dougle-bot
 
 [실행 명세](SPEC.md) · [자동 답변과 개발자 확인](../docs/dougle-bot/internal-handoff.md) · [근거 확인](../docs/dougle-bot/research-verification.md) · [속도 측정 범위](../docs/skills/large-corpus.md)
 
+## 0.1.29 Markdown 링크를 Slack 링크로
+
+답변 본문의 Markdown 링크 `[글](https://…)`를 Slack 링크 `<https://…|글>`로 게시합니다. 이전에는 괄호와 주소가 글자 그대로 보였습니다. 코드·코드 조각·따옴표 인용 안은 바꾸지 않고, http(s)가 아닌 주소나 공백·`<`·`>`·`|`가 든 주소는 그대로 둡니다. 플러그인 업데이트 후 새 실행 환경(0.1.29)을 준비하고 봇을 다시 시작해야 적용됩니다.
+
 ## 0.1.28 GUI용 명령: 답변 방식 변경과 단건 보내기
 
 Dougle GUI의 Slack 화면이 봇을 시작·중지·점검하고 질문 결과를 Slack으로 보낼 수 있도록 두 명령을 추가했습니다. 문의 답변·자동 게시 동작은 바뀌지 않았습니다.
