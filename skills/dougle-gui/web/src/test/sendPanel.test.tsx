@@ -78,6 +78,19 @@ describe('Slack send panel targets', () => {
   });
 });
 
+describe('Slack send panel message for the asker', () => {
+  it('never starts with the link to the question, even when the written message put it first', async () => {
+    stubFetch({
+      '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done',
+        result: '<https://x.slack.com/archives/C1/p1700000000000000>\n\n안녕하세요.\n\n**✦ dougle**' },
+    });
+    await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('안녕하세요.\n\n**✦ dougle**');
+    expect(screen.getByText('질문(스레드) 링크는 넣지 않습니다.')).toBeTruthy();
+  });
+});
+
 describe('Slack send button', () => {
   it('opens the send panel and closes it again on a second press', async () => {
     stubFetch({
@@ -142,7 +155,7 @@ describe('Slack send panel copy', () => {
     fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n1. 번호' } });
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(items).toHaveLength(1);
-    expect(await read(items[0]['text/plain'])).toBe('**제목**\n• 항목\n다음 줄\n1\\. 번호');
+    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n1\\. 번호');
     expect(await read(items[0]['text/html'])).toContain('<li>');
   });
 });

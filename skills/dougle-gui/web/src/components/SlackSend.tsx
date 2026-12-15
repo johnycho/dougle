@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react'
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { markdown } from '../lib/markdown';
-import { slackPasteText, threadText, toStandardMarkdown, withoutSources, withSignature } from '../lib/slackText';
+import { slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, Markdown, RunningIcon } from './ui';
 
@@ -40,7 +40,8 @@ export function SlackBar({ runId, sends, answerText, onRefresh }: { runId: strin
 }
 
 // The message is written for the person who asked, the way the channel relay's DM is: Dougle rewrites the answer in
-// the same conversation (plain-language rules, no internal sources, the original link first, the signature last).
+// the same conversation (plain-language rules, no internal sources, the signature last). Unlike the relay DM it never
+// starts with the link to the question: a first line that is only that link is taken out (withoutQuestionLink).
 // The answer as it is stays available. Several destinations can be picked; each gets its own send and record.
 export async function composeSlack(runId: string): Promise<string> {
   let run = await api<Run>(`/api/runs/${runId}/slack-compose`, { body: {} });
@@ -49,7 +50,7 @@ export async function composeSlack(runId: string): Promise<string> {
     run = await api<Run>(`/api/runs/${run.id}`);
   }
   if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
-  return run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim();
+  return withoutQuestionLink(run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim());
 }
 async function waitRun(id: string): Promise<Run> {
   let run = await api<Run>(`/api/runs/${id}`);
@@ -64,7 +65,7 @@ const COMPOSING = 'Dougle이 질문자용 답변으로 정리하는 중입니다
 // What each choice of "보낼 내용" sends: a one-line summary and its rules.
 const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
   compose: { summary: '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다. 채널 문의 DM 답변과 같은 방식입니다.',
-    points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문에 원문 링크가 있으면 첫 줄에 넣습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
+    points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
   raw: { summary: '질문하기 답변을 그대로 보냅니다.',
     points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '채널에는 출처 목록을 빼는 것이 기본입니다.'] },
 };
@@ -183,7 +184,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   };
 
   // Slack's message box reads only the plain text and parses it as Markdown, so the plain copy is written line by line
-  // the way the bot's message looks (slackPasteText); the formatted HTML is kept for pasting into other apps.
+  // the way the bot's message looks, with a hard break after each line (slackPasteText); the formatted HTML is kept
+  // for pasting into other apps.
   const copy = async () => {
     const body = m.text.trim();
     const plain = slackPasteText(body);
