@@ -19,7 +19,7 @@ import { ErrorBox, ListTable } from './ui';
 const PLAN_TYPE: Record<string, [string, string?]> = { new: ['추가'], changed: ['변경'], conflict: ['변경', '원격도 변경되어 둘 다 남김'] };
 // A hold without a reason (`true`, or the old `[보류]` prefix alone) reaches the page as '보류'.
 const holdReason = (hold?: string) => (hold && hold !== '보류' ? hold : '');
-const NO_REASON = '검토에서 걸렸지만 이유가 적혀 있지 않습니다.';
+const NO_REASON = '검토에서 변경이 필요하다고 표시됐지만 이유가 적혀 있지 않습니다.';
 type ProposalText = Omit<Proposal, 'id' | 'run'>;
 export interface PlanItem {
   id: string; kind?: string; change?: string; statement: string; reason?: string; hold?: string;
@@ -46,7 +46,7 @@ export interface FixHooks {
 }
 const GROUPS: [Group, string, string][] = [
   ['add', '추가하거나 변경할 지식', '내 PC에만 있거나 원격과 달라진 지식입니다.'],
-  ['remove', '원격에서 지울 지식', '정리하기로 지운 소스와 그 지식 중 팀 저장소에 남아 있는 것입니다.'],
+  ['remove', '원격에서 삭제할 지식', '정리하기로 삭제한 소스와 그 지식 중 팀 저장소에 남아 있는 것입니다.'],
 ];
 const NO_FIX: FixHooks = { proposals: {}, errors: [], busy: false, request: () => {}, apply: () => {} };
 
@@ -239,20 +239,20 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   const list = (group: Group, verb: string, ids: string[]) => {
     const items = plan[group].filter(item => ids.includes(item.id));
     return items.length ? <><h3>{`${verb} ${items.length}개`}</h3><ul>{items.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement}`}{item.hold
-      ? <>{' '}<span className="chip warn">변경 없이 올림</span>{' '}<span className="hint">{holdReason(item.hold) || NO_REASON}</span></> : null}</li>)}</ul></> : null;
+      ? <>{' '}<span className="chip warn">변경 없이 공유</span>{' '}<span className="hint">{holdReason(item.hold) || NO_REASON}</span></> : null}</li>)}</ul></> : null;
   };
 
   return (
     <div className="panel confirm plan"><h2 style={{ marginTop: 0 }}>원격과 비교한 결과</h2>
       {target ? <p className="hint" style={{ marginTop: 0 }}>{target}{plan.remote_commit ? <>{' · 원격 '}<code>{plan.remote_commit.slice(0, 12)}</code></> : null}</p> : null}
-      {plan.add.length || plan.remove.length ? GROUPS.map(section) : <p className="empty">원격과 다른 점이 없습니다. 올릴 것이 없습니다.</p>}
-      {plan.kept.length ? <details><summary>{`지울 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
+      {plan.add.length || plan.remove.length ? GROUPS.map(section) : <p className="empty">원격과 다른 점이 없어 공유할 지식이 없습니다.</p>}
+      {plan.kept.length ? <details><summary>{`삭제할 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
-      <div className="actions"><span className="hint" data-picked="">{`올릴 지식 ${up}개 · 지울 지식 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down) || applying}
+      <div className="actions"><span className="hint" data-picked="">{`올릴 지식 ${up}개 · 삭제할 지식 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down) || applying}
         onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
       <div data-review-box="">{review ? <>
-        <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 지운 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 빠집니다.' : ''}</div>
-        {list('add', '올릴 지식', review.add)}{list('remove', '지울 지식', review.remove)}
+        <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 삭제한 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 삭제됩니다.' : ''}</div>
+        {list('add', '올릴 지식', review.add)}{list('remove', '삭제할 지식', review.remove)}
         <div className="actions"><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
           onClick={() => { setGoing(true); confirm({ selection: { add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>이대로 반영</button></div>
         {errors.map((e, i) => <ErrorBox key={i} err={e} />)}

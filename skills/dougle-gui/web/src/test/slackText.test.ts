@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { destId, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
+import { destId, slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 
 describe('toStandardMarkdown', () => {
   it('turns Slack mrkdwn bold and bullets into standard Markdown', () => {
@@ -114,5 +114,26 @@ describe('slackPasteText', () => {
     const prose = '[문서](https://example.test/a?b=1&c=<d>) 와 **굵게** `- 코드`';
     expect(slackPasteText(prose)).toBe(prose);
     expect(slackPasteText('- [링크](https://example.test) 항목')).toBe('• [링크](https://example.test) 항목');
+  });
+});
+
+describe('slackPasteHtml', () => {
+  const EM = '\u2003';
+  // The phone report on 0.8.83: rich-text boxes turned the answer's <p> paragraphs into lines with no gap. The copy's
+  // HTML now has the bot's lines in one <div>, with a blank line as an empty line between two <br>.
+  it('writes the answer as the bot lines, keeping blank lines as empty lines', () => {
+    const answer = ['피킹 전이라면 **MV20261215_00068** 지시서는 삭제할 수 있습니다.', '', '**진행 순서**',
+      '1. 다시 확인합니다.', '2. 지시서를 삭제합니다.', '', '## 부탁드릴 점', '- 그대로 두세요.', '  - 들여쓴 항목',
+      '', '**✦ dougle**'].join('\n');
+    expect(slackPasteHtml(answer)).toBe('<div>피킹 전이라면 <strong>MV20261215_00068</strong> 지시서는 삭제할 수 있습니다.<br><br>'
+      + '<strong>진행 순서</strong><br>1. 다시 확인합니다.<br>2. 지시서를 삭제합니다.<br><br>'
+      + `<strong>부탁드릴 점</strong><br>• 그대로 두세요.<br>${EM}• 들여쓴 항목<br><br><strong>✦ dougle</strong></div>`);
+  });
+
+  it('keeps code blocks and quotations as blocks with no line break after them, and escapes the text', () => {
+    expect(slackPasteHtml('설명\n```\n<a> & b\n- 목록 아님\n```\n\n> 인용\n끝')).toBe(
+      '<div>설명<br><pre><code>&lt;a&gt; &amp; b\n- 목록 아님</code></pre><br><blockquote>인용</blockquote>끝</div>');
+    expect(slackPasteHtml('[문서](https://example.test/a) 와 `코드` <b>')).toBe(
+      '<div><a href="https://example.test/a" target="_blank" rel="noopener noreferrer">문서</a> 와 <code>코드</code> &lt;b&gt;</div>');
   });
 });

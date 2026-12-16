@@ -128,6 +128,23 @@ describe('표 칸 세로 정렬', () => {
     expect(rules(/^\.md th, \.md td \{/)[0]).toContain('text-align: left;');
   });
 
+  // A row beside text that can run over several lines starts at that text's first line, not its middle: the run
+  // header's state beside a long question, a search hit's chips beside its title, a checkbox beside its label, the
+  // publish plan's state and bars, and the Slack destinations on a phone.
+  it('starts rows beside multi-line text at the first line, and keeps one-line toolbars centred', () => {
+    const align = (re: RegExp) => rules(re)[0]?.match(/align-items:\s*([^;}]+)/)?.[1].trim();
+    expect(align(/^\.run \.head \{/)).toBe('flex-start');
+    expect(align(/^\.result > \.row \{/)).toBe('baseline');
+    expect(align(/^\.pick \{/)).toBe('baseline');
+    expect(align(/^\.plan-table \.state-box \{/)).toBe('baseline');
+    expect(align(/^\.hold-bar \{/)).toBe('flex-start');
+    expect(align(/^\.fix-foot \{/)).toBe('flex-start');
+    expect(align(/^ {2}\.table-scroll > table\.dest-list > tbody > tr \{/)).toBe('baseline');
+    // Toolbars and icon rows of one line stay centred on purpose.
+    expect(align(/^\.actions \{/)).toBe('center');
+    expect(align(/^\.find-bar \{/)).toBe('center');
+  });
+
   it('leaves a phone\'s card rows alone: their cells are blocks, not table cells', () => {
     expect(rules(/^ {2}\.table-scroll > table\.list:has\(> thead\) > tbody > tr > td \{/)[0]).toContain('display: block;');
     expect(rules(/^ {2}\.table-scroll > table\.dest-list > tbody > tr > td \{/)[0]).toContain('display: block;');

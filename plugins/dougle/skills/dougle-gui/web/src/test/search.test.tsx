@@ -102,7 +102,7 @@ describe('매거진 검색과 페이지', () => {
     // A new search starts again on page 1.
     expect([...document.querySelectorAll('.magazine-table tbody a')].map(a => a.textContent)).toEqual(['호 5']);
     // The count of all the issues found, with those matched by their title only because their text was unread.
-    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 매거진은 본문 확인 못 함');
+    expect(document.querySelector('[data-search-count]')?.textContent).toBe('검색 결과 1건 · 1개 매거진은 본문을 검색하지 못함');
   });
 
   // The magazine's parent page announces the next issue ("다음 매거진 예정"); the list shows it between the search box

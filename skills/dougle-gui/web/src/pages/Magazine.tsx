@@ -111,7 +111,7 @@ export function PageMagazine({ q = '' }: { q?: string }) {
       </div> : null}
       <div className="panel">
         <SearchBox value={query} onSearch={search} label="매거진 검색" placeholder="제목·본문의 글자로 검색">
-          <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 매거진은 본문 확인 못 함` : ''} />
+          <SearchCount q={query} busy={busy} total={state.issues.length} extra={state.q && state.unsearched ? `${state.unsearched}개 매거진은 본문을 검색하지 못함` : ''} />
         </SearchBox>
         {/* The announcement belongs to the whole list: hidden while words are searched. */}
         {!query && state.next ? <NextIssueBanner next={state.next} /> : null}

@@ -81,7 +81,7 @@ export function PageFetch() {
   if (list === 'busy') packages = <Loading text="저장소를 확인하는 중입니다…" />;
   else if (list && 'err' in list) packages = <ErrorBox err={list.err} />;
   else if (list && !list.packages.length) {
-    packages = <div className="panel"><p className="empty">이 저장소에서 가져올 수 있는 지식 패키지를 찾지 못했습니다. 지식 패키지는 <code>knowledge/&lt;패키지 이름&gt;/manifest.md</code> 형태로 올라가 있어야 합니다.</p></div>;
+    packages = <div className="panel"><p className="empty">이 저장소에서 가져올 수 있는 지식 패키지를 찾지 못했습니다. 지식 패키지는 <code>knowledge/&lt;패키지 이름&gt;/manifest.md</code> 형태로 저장소에 있어야 합니다.</p></div>;
   } else if (list) {
     const data = list;
     const pick = (p: Package) => {

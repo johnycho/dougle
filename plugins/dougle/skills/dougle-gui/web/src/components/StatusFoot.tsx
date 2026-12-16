@@ -330,7 +330,7 @@ export function StatusFoot() {
     <div id="whoami">
       {cfg.approvals ? (
         <div className="foot-card">
-          <label className="switch-row" title="켜져 있으면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다. 켤 때 이미 떠 있는 카드도 허용합니다. GUI 를 다시 띄우면 켜진 상태로 돌아갑니다.">
+          <label className="switch-row" title={'켜면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다.\n켤 때 화면에 남아 있는 확인 카드도 모두 허용합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>
             <input type="checkbox" className="switch" id="auto-approve" checked={auto} onChange={async ev => {
               const on = ev.target.checked;
               setAuto(on);
@@ -351,13 +351,13 @@ export function StatusFoot() {
           <div className="kv" title={`DB 조회·인프라 확인은 현재 AWS 자격증명으로 실행됩니다. 프로필: ${aws ? aws.profile ?? '' : ''}`}><span className="k">AWS</span><span className="v"><i className={`dot ${awsDot}`} id="aws-dot"></i>{awsLabel}</span></div>
           {aws && aws.expires ? <div className={`kv-sub${awsExpiry?.bad ? ' bad' : ''}`} id="aws-expiry" data-expires={aws.expires}>{awsExpiry?.text ?? ''}</div> : null}
           {who.aws_login ? <button className="mini end" id="aws-login" disabled={awsBusy} onClick={awsLogin}
-            title={`터미널 창에서 ${who.aws_login} 를 엽니다. 비밀번호·MFA·역할 선택은 그 창에서 직접 하고, 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>{awsBusy ? <><RunningIcon /> 터미널에서 로그인 중…</> : aws ? '재로그인' : '로그인'}</button> : null}
+            title={`터미널 창에서 ${who.aws_login} 를 실행합니다.\n비밀번호·MFA·역할 선택은 그 창에서 직접 합니다.\n로그인에 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>{awsBusy ? <><RunningIcon /> 터미널에서 로그인 중…</> : aws ? '재로그인' : '로그인'}</button> : null}
         </div>
         {who.slack && who.slack !== 'unknown' && slackState ? (
           <div className="foot-card">
             <div className="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
             <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
-              title="터미널 창에서 claude 를 엽니다. 그 창에서 /mcp → Slack 을 골라 연결하거나, 다시 인증해 다른 계정으로 바꿉니다(브라우저 로그인). 계정을 바꿀 때도 재연결을 누릅니다.">{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>
+              title={'터미널 창에서 claude 를 실행합니다.\n그 창에서 /mcp → Slack 을 선택해 연결합니다.\n다른 Slack 계정으로 바꿀 때도 재연결을 누른 뒤 브라우저에서 다시 로그인합니다.'}>{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>
           </div>
         ) : null}
         <div className="foot-card" id="plugin">{st ? (

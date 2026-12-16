@@ -160,7 +160,7 @@ export function Terminal({ steps, logRef }: { steps: Step[]; logRef?: Ref<HTMLDi
           </div>
         ))}
       </div>
-      <button type="button" className="term-grip" aria-label="터미널 크기 조절" title="끌어서 크기를 조절합니다(방향키도 됩니다)"
+      <button type="button" className="term-grip" aria-label="터미널 크기 조절" title="끌어서 크기를 조절합니다(방향키로도 조절할 수 있습니다)"
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}>{GRIP_ICON}</button>
     </div>
   );

@@ -44,7 +44,7 @@ function QuestionCard({ runId, event }: { runId: string; event: RunEvent }) {
   };
   const choices = event.choices || [];
   return (
-    <div className="approval question"><div><strong>{`${STATUS_ICON.asking} 확인이 필요합니다.`}</strong> 고르거나 직접 입력하면 이어서 진행합니다. 10분 동안 답하지 않으면 추측하지 않고 멈춘 뒤 보고합니다.</div>
+    <div className="approval question"><div><strong>{`${STATUS_ICON.asking} 확인이 필요합니다.`}</strong> 선택지를 고르거나 직접 입력하면 이어서 진행합니다. 10분 안에 답하지 않으면 추측해서 진행하지 않고, 작업을 멈춘 뒤 보고합니다.</div>
       <Markdown text={event.question} />
       {choices.length ? <div className="row">{choices.map((c, i) => <button key={i} type="button" data-choice={i} disabled={busy} onClick={() => send(c)}>{c}</button>)}</div> : null}
       <form className="row answer-form" onSubmit={ev => { ev.preventDefault(); send(input.current?.value || ''); }}><input type="text" name="answer" ref={input} placeholder="직접 입력" autoComplete="off" disabled={busy} /><button className="primary" disabled={busy}>전송</button></form>
@@ -147,7 +147,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       else if (event.kind === 'tool_error') {
         const text = event.text || '';
         const skipped = /permission|denied|can't be checked|requires approval|approve only/i.test(text);
-        step(skipped ? { kind: 'skip', tag: '건너뜀', title: text, text: '권한 밖이라 건너뜀 (다른 방법으로 재시도합니다)' } : { kind: 'err', tag: '도구 오류', text });
+        step(skipped ? { kind: 'skip', tag: '건너뜀', title: text, text: '허용되지 않은 도구라 건너뜀 (다른 방법으로 다시 시도합니다)' } : { kind: 'err', tag: '도구 오류', text });
       }
       else if (event.kind === 'connector_needed') m.connectors.push(event);
       else if (event.kind === 'stderr') step({ kind: 'err', tag: '오류', text: event.text || '' });
@@ -173,7 +173,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
         step({ kind: event.answer != null ? 'ok' : 'skip', tag: '질문', title: question, text: `${question} → ${result}` });
         report(); refreshActive();
       }
-      else if (event.kind === 'approval_blocked') step({ kind: 'err', tag: '거부', text: `매거진 범위 밖: ${event.tool} ${event.detail}` });
+      else if (event.kind === 'approval_blocked') step({ kind: 'err', tag: '거부', text: `매거진 작업에서 허용하지 않는 도구: ${event.tool} ${event.detail}` });
       else if (event.kind === 'approval_auto') step({ kind: 'ok', tag: '자동 허용', text: `(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}) ${event.tool} ${event.detail}` });
       else if (event.kind === 'text') { answerChanged(); m.live = { text: event.text || '', at: event.at }; }
       else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') addSend(event as SendRecord);
@@ -274,7 +274,7 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       <div className="approvals">{m.approvals.map(e => <ApprovalCard key={e.id} runId={runId} event={e} />)}</div>
       <div className="questions">{m.questions.map(e => <QuestionCard key={e.id} runId={runId} event={e} />)}</div>
       <div className="denials">{m.denials ? (
-        <div className="notice warn">실행하지 못한 도구가 있습니다. 승인 카드에서 거부했거나, 공유 준비 단계라 원격에 쓸 수 있는 명령이 막혔거나, 허용 목록 밖이었던 경우입니다. 자주 쓰는 도구라면 <code>dougle-gui --allow-tool &lt;규칙&gt;</code> 으로 미리 허용할 수 있습니다.<ul>{m.denials.map((d, i) => <li key={i}><code>{d.tool}</code>{` ${d.detail}`}</li>)}</ul></div>
+        <div className="notice warn">실행하지 못한 도구가 있습니다. 다음 중 하나에 해당합니다.<ul className="hint-list"><li>승인 카드에서 거부했습니다.</li><li>공유 준비 단계라서 원격에 쓰는 명령을 막았습니다.</li><li>허용 목록에 없는 도구입니다.</li></ul>자주 쓰는 도구는 <code>dougle-gui --allow-tool &lt;규칙&gt;</code> 으로 미리 허용할 수 있습니다.<ul>{m.denials.map((d, i) => <li key={i}><code>{d.tool}</code>{` ${d.detail}`}</li>)}</ul></div>
       ) : null}</div>
       <div className="answer">
         {m.endNotice && !m.turns.length && !m.live ? <div className="notice bad">{m.endNotice}</div> : <>

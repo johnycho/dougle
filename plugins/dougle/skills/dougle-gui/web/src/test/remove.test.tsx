@@ -20,7 +20,7 @@ describe('정리하기 selection', () => {
     expect(screen.getByText('정리할 대상을 아래 목록에서 고르세요.')).toBeTruthy();
     fireEvent.click(box('package', bindings[0].id));
     expect([box('source', 'S002'), box('source', 'S003')].map(b => [b.checked, b.disabled])).toEqual([[true, true], [true, true]]);
-    expect(box('source', 'S003').title).toBe('고른 지식 패키지와 함께 지웁니다.');
+    expect(box('source', 'S003').title).toBe('고른 지식 패키지와 함께 삭제합니다.');
     // A source whose package is not listed stays a target of its own.
     expect(box('source', 'S004').disabled).toBe(false);
     expect(screen.getByText('지식 패키지 1개(가져온 소스 2개 함께), 소스 0개 선택')).toBeTruthy();
