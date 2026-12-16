@@ -158,6 +158,17 @@ describe('Slack send panel copy', () => {
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(items).toHaveLength(1);
     expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n\\\n1\\. 번호');
-    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br><br>1. 번호</div>');
+    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br>&nbsp;<br>1. 번호</div>');
+  });
+});
+
+describe('Slack send panel preview lines', () => {
+  it('shows a blank line as a full empty line, the way Slack shows the message', async () => {
+    await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: '첫 문단\n\n**소제목**\n- 항목\n\n끝' } });
+    fireEvent.click(q('[data-view=preview]'));
+    const lines = q('[data-preview] .slack-text .slack-lines');
+    expect(lines.innerHTML).toBe('<div>첫 문단<br>&nbsp;<br><strong>소제목</strong><br>• 항목<br>&nbsp;<br>끝</div>');
+    expect(q('[data-preview] .slack-text p')).toBeNull();
   });
 });

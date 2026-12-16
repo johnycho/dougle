@@ -103,6 +103,10 @@ export function slackPasteText(text: string): string {
 // "• " (an em space per two spaces of indent) and "1." lines, and bold, links and code spans stay. A code block is
 // <pre> and a quotation <blockquote>; both are blocks, so no <br> follows them. One <p> per line was not used: Chromium
 // editors then add a blank line between every two lines.
+// A blank line holds one no-break space ("&nbsp;"): the iPhone clipboard held "<br><br>" correctly (0.8.84 paste check,
+// iOS 18 Safari) and Apple's importer keeps it as an empty line, yet the Slack iOS app dropped every empty line. A line
+// with a no-break space is not empty, and still looks blank. <div><br></div> per blank line was not used: it gives the
+// same empty line in Apple's importer, and Chromium editors make it two.
 export function slackPasteHtml(text: string): string {
   const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
   const lines = text.split('\n');
@@ -123,7 +127,7 @@ export function slackPasteHtml(text: string): string {
     if (m) { parts.push({ html: `${indent(m[1])}${m[2]} ${inline(m[3])}` }); continue; }
     m = line.match(/^\s*>\s?(.*)$/);
     if (m) { parts.push({ html: `<blockquote>${inline(m[1])}</blockquote>`, block: true }); continue; }
-    parts.push({ html: line.trim() ? inline(line) : '' });
+    parts.push({ html: line.trim() ? inline(line) : '&nbsp;' });
   }
   return '<div>' + parts.map((p, i) => p.block || i === parts.length - 1 ? p.html : `${p.html}<br>`).join('') + '</div>';
 }
