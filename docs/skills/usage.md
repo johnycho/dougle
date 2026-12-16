@@ -42,9 +42,9 @@
 ## 5. 티켓·계획·코드 변경 검토하기
 
 ```text
-/dougle:dougle-ticket-check 이 티켓 제목과 본문 초안을 업무 지식과 확인해 줘.
-/dougle:dougle-plan-review 이 작업 계획을 업무 지식과 대조해 줘.
-/dougle:dougle-code-review 이 워크트리를 origin/main 기준으로 도메인 리뷰해 줘.
+/dougle:dougle-review-ticket 이 티켓 제목과 본문 초안을 업무 지식과 확인해 줘.
+/dougle:dougle-review-plan 이 작업 계획을 업무 지식과 대조해 줘.
+/dougle:dougle-review-code 이 워크트리를 origin/main 기준으로 도메인 리뷰해 줘.
 ```
 
 티켓을 만들 때는 중복·이미 있는 기능·규칙 어긋남만 빠르게, 작업 전에는 계획을, 작업 후에는 코드 변경을 지식과 대조합니다. 근거가 있는 것만 지적하고 결과는 지식으로 저장하지 않습니다.
