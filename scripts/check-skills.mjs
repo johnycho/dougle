@@ -11,7 +11,7 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.85', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.86', `${host} manifest`)
 }
 // Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
 // never part of a skill, in skills/ or in the plugin copy.
@@ -26,10 +26,10 @@ async function files(dir) {
  }
  return out
 }
-for (const name of ['dougle-connect','dougle-ask','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
+for (const name of ['dougle-connect','dougle-ask','dougle-code-review','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?106:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
+ check(all.length===(name==='dougle-gui'?106:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:name==='dougle-code-review'?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
  for(const p of all) {
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
   const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.29-py3-none-any.whl'].includes(p.slice(dir.length+1))
@@ -73,9 +73,13 @@ const companion=await readFile(resolve(root,'skills/i-have-adhd/SKILL.md'),'utf8
 check(!companion.includes('disable-model-invocation:'),'companion model invocation enabled')
 check(companion.includes('user-invocable: false'),'companion hidden from Claude user commands')
 check(await readFile(resolve(root,'skills/i-have-adhd/LICENSE.md'),'utf8')===await readFile(resolve(root,'skills/dougle-ask/references/i-have-adhd-LICENSE.md'),'utf8'),'companion license retained')
+// The domain code review refers to the ask rules instead of copying them, and stays read-only.
+const review=await readFile(resolve(root,'skills/dougle-code-review/SKILL.md'),'utf8')
+check(review.includes('](../dougle-ask/references/organization.md)') && review.includes('Do not call `dougle-ask`'),'code review reuses ask rules')
+for (const word of ['No `git fetch`','Never save the review','도메인 리뷰 해당 없음','**확인 범위:**']) check(review.includes(word),`code review ${word}`)
 // The magazine is written by an outside automation and read from Confluence: no magazine skill is distributed, and the
 // GUI starts no magazine run.
 check(!(await readdir(resolve(root,'skills'))).includes('dougle-magazine'),'no magazine skill')
-const expected=['dougle-connect','dougle-ask','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language'].sort()
+const expected=['dougle-connect','dougle-ask','dougle-code-review','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language'].sort()
 for(const base of ['skills','plugins/dougle/skills']) check(JSON.stringify((await readdir(resolve(root,base))).sort())===JSON.stringify(expected),'only current skills distributed')
 console.log(JSON.stringify({status:'PASS',structuralChecks:checks,semanticModelEvaluation:false}))
