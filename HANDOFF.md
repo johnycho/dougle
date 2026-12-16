@@ -1,5 +1,13 @@
 # 작업 인계
 
+## 0.8.89: 티켓 확인 스킬 `dougle-ticket-check`
+
+2026-12-16 사용자 결정입니다. 티켓 생성 단계용 스킬을 따로 두고, `dougle-plan-review`는 계획 단계 전용으로 둡니다(0.8.88은 봇 동시성 수정이 씀).
+- **내용:** `skills/dougle-ticket-check/SKILL.md` 한 파일입니다. 티켓 제목·본문 초안의 업무 용어로 지식을 한 번 찾아, 근거가 있는 중복(기존 티켓·결정·장애), 이미 있는 기능, 기존 업무 규칙과 바로 어긋나는 요구사항만 알려 줍니다. 관련 지식이 없으면 "관련 지식 없음" 한 줄로 끝냅니다. 상세 동작·예외·데이터 영향 분석과 신선도 확인은 하지 않습니다.
+- **형식:** 0.8.87에서 맞춘 리뷰 스킬 형식(영어 description, `# Dougle …`, 범위 문단, `../dougle-ask/references/organization.md` 참조, 마지막 `## 경계`)을 따르고 본문은 한국어입니다.
+- **plan-review:** description과 입력을 작업 계획으로 좁히고, 티켓 단계는 ticket-check로 안내합니다.
+- **검사:** `check-skills.mjs`가 세 스킬의 목록·파일 수·참조 방식·읽기 전용 문구를 확인합니다. 실제 모델 품질은 수동 예시 1건만 확인했습니다.
+
 ## 0.8.88: 가끔 실패하던 봇 동시 처리 테스트, 동시에 끝난 자동 답변 게시 (봇 0.1.30)
 
 2026-12-16 사용자 요청입니다. `test_answer_consistency_contract.py::test_concurrent_same_static_question_converges_on_one_answer`가 포크 push CI(run 49710165164, Python 3.13)에서 `'awaiting_approval' == 'posted'`로 실패했고, 같은 커밋의 다른 CI는 통과했습니다.

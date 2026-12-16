@@ -81,14 +81,15 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 새로 정리하거나 명시적으로 이전하는 주장에는 선택적 `Fact-v1` 항목으로 주어·동작·시점·조건·예외를 기록할 수 있습니다. 퍼블리시할 때 같은 근거로 확인된 항목이 모두 같으면 표현 차이를 구분할 수 있습니다. 한 항목이라도 불명확하면 기존처럼 두 설명을 보존합니다. 원본과 사용자 정정은 바꾸지 않으며, 설치만으로 기존 지식을 일괄 이전하지 않습니다.
 
-## 계획과 코드 변경을 업무 지식과 맞춰 보세요
+## 티켓·계획·코드 변경을 업무 지식과 맞춰 보세요
 
 ```text
-/dougle:dougle-plan-review 이 티켓 초안을 업무 지식과 대조해 줘.
+/dougle:dougle-ticket-check 이 티켓 제목과 본문 초안을 업무 지식과 확인해 줘.
+/dougle:dougle-plan-review 이 작업 계획을 업무 지식과 대조해 줘.
 /dougle:dougle-code-review 이 워크트리를 origin/main 기준으로 도메인 리뷰해 줘.
 ```
 
-**plan-review는 작업 전, code-review는 작업 후입니다.** 근거가 있는 기존 결정·업무 규칙 어긋남·빠진 경우만 알려 주고, 근거를 못 찾으면 "확인 필요"로 남깁니다. 대상은 읽기만 하고 결과는 지식으로 저장하지 않습니다.
+**ticket-check는 티켓을 만들 때, plan-review는 작업 전, code-review는 작업 후입니다.** ticket-check는 중복·이미 있는 기능·규칙 어긋남만 빠르게 보고, 관련 지식이 없으면 한 줄로 끝냅니다. 나머지 둘은 근거가 있는 기존 결정·업무 규칙 어긋남·빠진 경우만 알려 주고, 근거를 못 찾으면 "확인 필요"로 남깁니다. 대상은 읽기만 하고 결과는 지식으로 저장하지 않습니다.
 
 ## 매거진은 Confluence에서 읽습니다
 
@@ -127,6 +128,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 [업데이트하기](docs/skills/install.md#새-버전으로-업데이트하기) · [배포 목록](https://github.com/thisisnew/dougle/releases) · [원격 파일명 탐색](docs/dougle-bot/remote-file-discovery-cases.md) · [개발·검증](docs/skills/development.md)
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
+
+0.8.89 티켓 확인: 새 `dougle-ticket-check` 스킬이 티켓 제목·본문 초안을 더글 지식과 빠르게 맞춰, 근거가 있는 중복(기존 티켓·결정·장애), 이미 있는 기능, 기존 업무 규칙과 바로 어긋나는 요구사항만 알려 줍니다. 관련 지식이 없으면 "관련 지식 없음" 한 줄로 끝냅니다. 상세 동작·예외 분석은 계획 단계 전용이 된 `dougle-plan-review`가 맡습니다.
 
 0.8.88 동시에 끝난 자동 답변 게시: 두 문의가 동시에 끝나면 한 답변이 다음 처리 주기까지 게시를 기다리던 경쟁을 고쳤습니다(봇 0.1.30). 가끔 실패하던 봇 동시 처리 테스트도 이 때문이었습니다.
 

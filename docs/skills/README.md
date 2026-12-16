@@ -9,7 +9,8 @@
 | 자료 연결 | `/dougle:dougle-connect` | `$dougle-connect` |
 | 업무 질문 | `/dougle:dougle-ask` | `$dougle-ask` |
 | 코드 변경을 업무 지식과 대조(도메인 리뷰) | `/dougle:dougle-code-review` | `$dougle-code-review` |
-| 티켓·작업 계획을 업무 지식과 대조(계획 검토) | `/dougle:dougle-plan-review` | `$dougle-plan-review` |
+| 티켓 초안을 업무 지식과 빠르게 확인(티켓 확인) | `/dougle:dougle-ticket-check` | `$dougle-ticket-check` |
+| 작업 계획을 업무 지식과 대조(계획 검토) | `/dougle:dougle-plan-review` | `$dougle-plan-review` |
 | 팀에 공유 | `/dougle:dougle-publish` | `$dougle-publish` |
 | 팀 지식 가져오기 | `/dougle:dougle-fetch` | `$dougle-fetch` |
 | 소스 연결 해제, 가져온 패키지 정리 | `/dougle:dougle-remove` | `$dougle-remove` |
