@@ -58,12 +58,12 @@ describe('send text helpers', () => {
 
 describe('slackPasteText', () => {
   const EM = '\u2003';
-  it('keeps the line after a list item on its own line and keeps every blank line', () => {
-    expect(slackPasteText('- 첫 항목\n이어지는 문장\n\n- 둘째\n\n\n끝')).toBe('• 첫 항목\\\n이어지는 문장\n\n• 둘째\n\n\n끝');
+  it('keeps the line after a list item on its own line and keeps every blank line, as a hard-break line', () => {
+    expect(slackPasteText('- 첫 항목\n이어지는 문장\n\n- 둘째\n\n\n끝')).toBe('• 첫 항목\\\n이어지는 문장\\\n\\\n• 둘째\\\n\\\n\\\n끝');
   });
 
   it('writes headings as bold lines, without doubling bold the heading already had', () => {
-    expect(slackPasteText('## 요약\n\n본문\n### **강조 제목** ##')).toBe('**요약**\n\n본문\\\n**강조 제목**');
+    expect(slackPasteText('## 요약\n\n본문\n### **강조 제목** ##')).toBe('**요약**\\\n\\\n본문\\\n**강조 제목**');
     expect(slackPasteText('#태그 아님')).toBe('#태그 아님');
   });
 
@@ -77,9 +77,10 @@ describe('slackPasteText', () => {
     expect(slackPasteText('1. 첫째\n3) 셋째\n  2. 안쪽\n2026. 연도 문장')).toBe(`1\\. 첫째\\\n3\\) 셋째\\\n${EM}2\\. 안쪽\\\n2026\\. 연도 문장`);
   });
 
-  // The answer of the 0.8.81 report: a bold title with its list right under it, a numbered list, paragraphs. A strict
-  // Markdown reading joined the title and its "•" lines into one line; each line now ends with a hard break.
-  it('ends every line that another text line follows with a hard break, so no reading joins them', () => {
+  // The answer of the 0.8.81 and 0.8.82 reports: a bold title with its list right under it, a numbered list, paragraphs.
+  // A strict Markdown reading joined the title and its "•" lines into one line (0.8.81) and dropped the blank lines
+  // between paragraphs (0.8.82); the whole answer is now one paragraph of hard-break lines, blank lines included.
+  it('ends every line that another text line follows with a hard break and keeps blank lines as hard-break lines', () => {
     const answer = [
       '안녕하세요, 확인한 내용을 안내드립니다.', '',
       '**MV20261215_00068** 지시서는 이미 **이동요청생성**(발송) 상태입니다. 그래서 이 건은 저희 쪽에서 처리해야 합니다.', '',
@@ -87,21 +88,25 @@ describe('slackPasteText', () => {
       '**부탁드릴 점**', '1. 피킹 작업을 진행하지 말아 주세요.', '2. 이미 피킹을 시작했다면 알려 주세요.', '',
       '다시 안내드리겠습니다.', '', '**✦ dougle**'].join('\n');
     expect(slackPasteText(answer)).toBe([
-      '안녕하세요, 확인한 내용을 안내드립니다.', '',
-      '**MV20261215_00068** 지시서는 이미 **이동요청생성**(발송) 상태입니다. 그래서 이 건은 저희 쪽에서 처리해야 합니다.', '',
-      '**삭제하면 달라지는 점**\\', '• 지시서가 삭제 상태로 바뀝니다.\\', '• 재고 할당도 함께 풀립니다.', '',
-      '**부탁드릴 점**\\', '1\\. 피킹 작업을 진행하지 말아 주세요.\\', '2\\. 이미 피킹을 시작했다면 알려 주세요.', '',
-      '다시 안내드리겠습니다.', '', '**✦ dougle**'].join('\n'));
+      '안녕하세요, 확인한 내용을 안내드립니다.\\', '\\',
+      '**MV20261215_00068** 지시서는 이미 **이동요청생성**(발송) 상태입니다. 그래서 이 건은 저희 쪽에서 처리해야 합니다.\\', '\\',
+      '**삭제하면 달라지는 점**\\', '• 지시서가 삭제 상태로 바뀝니다.\\', '• 재고 할당도 함께 풀립니다.\\', '\\',
+      '**부탁드릴 점**\\', '1\\. 피킹 작업을 진행하지 말아 주세요.\\', '2\\. 이미 피킹을 시작했다면 알려 주세요.\\', '\\',
+      '다시 안내드리겠습니다.\\', '\\', '**✦ dougle**'].join('\n'));
+    // No blank line at the start or the end becomes a hard-break line.
+    expect(slackPasteText('\n본문\n\n')).toBe('\n본문\n\n');
     // A paragraph's own lines are kept apart too; trailing spaces give way to the backslash, and one that is there stays single.
     expect(slackPasteText('첫 줄  \n둘째 줄\\\n셋째 줄')).toBe('첫 줄\\\n둘째 줄\\\n셋째 줄');
   });
 
-  it('adds no hard break inside code, before a code fence or quotation, or at a paragraph end', () => {
-    const code = '```sh\n# 주석\n- 목록 아님\n1. 번호 아님\n```';
+  it('adds no hard break inside code, before a code fence or quotation, or on a blank line next to them', () => {
+    const code = '```sh\n# 주석\n- 목록 아님\n\n1. 번호 아님\n```';
     expect(slackPasteText(code)).toBe(code);
     expect(slackPasteText('설명\n```\nSELECT 1;\n```\n끝')).toBe('설명\n```\nSELECT 1;\n```\n끝');
+    expect(slackPasteText('설명\n\n```\nSELECT 1;\n```\n\n끝')).toBe('설명\n\n```\nSELECT 1;\n```\n\n끝');
     expect(slackPasteText('설명\n> 인용 하나\n> 인용 둘')).toBe('설명\n> 인용 하나\\\n> 인용 둘');
-    expect(slackPasteText('문단\n\n다음')).toBe('문단\n\n다음');
+    // A hard-break line after a quotation would pull the next paragraph into it.
+    expect(slackPasteText('설명\n\n> 인용\n\n다음')).toBe('설명\n\n> 인용\n\n다음');
   });
 
   it('keeps tables, links and bold as they are, with a line break after each row', () => {

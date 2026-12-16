@@ -49,16 +49,22 @@ export function toStandardMarkdown(text: string): string {
 // shows a message: a heading as a bold line, a "-"/"*"/"+"/"•" item as "• " (an em space for every two spaces of
 // indent, since Slack drops leading spaces), and "1." as "1\." so it is not renumbered. Blank lines, tables, links
 // and code blocks stay as they are.
-// Some Slack message boxes (seen with the desktop app) read the paste as strict Markdown, where a line break inside a
-// paragraph is only a space and "•" is no list marker: "**제목**" and the "• …" lines under it became one line. So
-// every line that another text line follows ends with a Markdown hard break ("\"), which Slack's web box also reads
-// as a line break and does not show. The line before a code fence or before a quotation starts, where Markdown
-// would show the backslash, a closing fence, and lines that already end with one are left as they are.
+// Some Slack message boxes (reported with the desktop app) read the paste as strict Markdown, where a line break inside
+// a paragraph is only a space and "•" is no list marker ("**제목**" and the "• …" lines under it became one line, 0.8.81),
+// and paragraphs are put on consecutive lines without a gap (the blank lines between paragraphs disappeared, 0.8.82).
+// So the whole message is kept as one Markdown paragraph: a blank line between two text lines becomes a line holding
+// only a hard break ("\"), and every line that another text line follows ends with one. Slack's web and desktop boxes
+// read both as line breaks and show no backslash. Code blocks, quotations and the lines around them are left as they
+// are (Markdown would show the backslash there or pull the next line into the quotation): the line before a code
+// fence or before a quotation starts, a closing fence, a blank line next to a fence or a quotation, and lines that
+// already end with a backslash.
 export function slackPasteText(text: string): string {
   let fenced = false;
   const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
+  const code: boolean[] = [];
   const lines = text.split('\n').map(line => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
+    if (/^\s*```/.test(line)) { fenced = !fenced; code.push(true); return line; }
+    code.push(fenced);
     if (fenced) return line;
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m) return m[1] ? `**${m[1].replace(/^\*\*|\*\*$/g, '')}**` : line;
@@ -68,11 +74,19 @@ export function slackPasteText(text: string): string {
     if (m) return `${indent(m[1])}${m[2]}\\${m[3]} ${m[4]}`;
     return line;
   });
-  fenced = false;
-  return lines.map((line, i) => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
-    const next = lines[i + 1];
-    if (fenced || next === undefined || !line.trim() || !next.trim() || /^\s*```/.test(next) || /\\$/.test(line)
+  const blank = (i: number) => !code[i] && !lines[i].trim();
+  const quote = (i: number) => /^\s*>/.test(lines[i]);
+  // A blank line between two text lines (neither code nor a quotation) becomes a hard-break line.
+  const filled = lines.map((line, i) => {
+    if (!blank(i)) return line;
+    let a = i - 1; while (a >= 0 && blank(a)) a--;
+    let b = i + 1; while (b < lines.length && blank(b)) b++;
+    if (a < 0 || b >= lines.length || code[a] || code[b] || quote(a) || quote(b)) return line;
+    return '\\';
+  });
+  return filled.map((line, i) => {
+    const next = filled[i + 1];
+    if (code[i] || next === undefined || !line.trim() || !next.trim() || /^\s*```/.test(next) || /\\$/.test(line)
       || (/^\s*>/.test(next) && !/^\s*>/.test(line))) {
       return line;
     }
