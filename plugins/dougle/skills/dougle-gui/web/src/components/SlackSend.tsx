@@ -3,7 +3,7 @@ import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
 import { slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
-import { CopyButton, ErrorBox, HintList, Markdown, RunningIcon } from './ui';
+import { CopyButton, ErrorBox, HintList, RunningIcon } from './ui';
 
 export const destKind = (d: Partial<Destination>) => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
 
@@ -200,6 +200,9 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   // The preview draws the current text the way Slack shows a message sent from the connector (Markdown turned into
   // Slack's formatting, the sender line and the "다음을 사용하여 보냄" footer); it follows every change of the text,
   // including a switch of what to send while the preview is open.
+  // Slack shows the message line by line, a blank line as an empty line. The preview once drew it as Markdown
+  // paragraphs, whose blank lines were only a 4px paragraph margin, so it looked as if they were gone (0.8.84). It now
+  // draws the same lines as the copied HTML (slackPasteHtml): one line per line, a blank line a full empty line.
   const showView = (view: string) => { m.view = view; redraw(); };
   const previewBody = m.text.trim();
   const composing = m.count === 'running';
@@ -258,7 +261,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
         {previewThread ? <p className="hint" style={{ margin: '0 0 8px' }}>스레드 답글에는 첫 줄의 원문 링크를 빼고 보냅니다.</p> : null}
         <div className="slack-msg"><div className="slack-avatar" aria-hidden="true">나</div><div className="slack-body">
           <div className="slack-head"><b>내 계정</b> <span className="hint">지금</span></div>
-          <div className="slack-text">{previewBody ? <Markdown text={previewBody} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
+          <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPasteHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
           <div className="slack-foot">다음을 사용하여 보냄 <b>Claude</b></div></div></div>
       </div>
       <p className="hint" data-count="">

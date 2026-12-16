@@ -573,6 +573,9 @@ table.list td.num { margin: 0; font-size: inherit; }
 .slack-text blockquote { margin: 4px 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
 .slack-text code { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: var(--code); }
 .slack-text pre { margin: 4px 0; padding: 8px; border-radius: 4px; background: var(--code); white-space: pre-wrap; }
+/* The preview's lines, one per line as Slack shows them; a blank line is a full empty line. */
+.slack-lines blockquote { margin: 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
+.slack-lines pre { margin: 0; }
 .slack-foot { margin-top: 6px; font-size: 12px; color: var(--muted); }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
