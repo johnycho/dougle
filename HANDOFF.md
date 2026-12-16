@@ -1,5 +1,15 @@
 # 작업 인계
 
+## 0.8.87: 계획 검토 스킬 `dougle-plan-review`
+
+2026-12-16 요청입니다. 티켓 생성과 작업 계획 단계에서도 더글 지식으로 검증합니다.
+- **내용:** `skills/dougle-plan-review/SKILL.md` 한 파일입니다. 계획의 목표·바뀌는 동작·기존 규칙에 대한 가정마다 지식을 한 번 찾고, 근거가 있는 기존 결정·장애, 중복 기능, 가정 어긋남, 빠진 경우와 확인 질문만 알려 줍니다. 못 찾으면 "확인 필요"로 남깁니다.
+- **가볍게:** `dougle-code-review`와 같은 원칙입니다. 조회·출처·존댓말 규칙은 `../dougle-ask/` 문서를 링크로 참조합니다. 새 스크립트·런타임·설정은 없습니다.
+- **읽기 전용:** 계획·티켓·업무 시스템을 고치거나 댓글을 달지 않고, 검토 결과와 계획의 새 동작은 지식으로 저장하지 않습니다.
+- **검사:** `check-skills.mjs`가 두 리뷰 스킬의 목록·파일 수·참조 방식·읽기 전용 문구를 함께 확인합니다. 실제 모델 검토 품질은 수동 예시 1건만 확인했습니다.
+- **기존 스킬 형식에 맞춤(사용자 요청, `dougle-code-review` 포함):** frontmatter는 `name`·`description`만 쓰고 description은 다른 스킬처럼 영어로 "하는 일. Use …" 형식입니다. 제목은 `# Dougle …`이고, 첫 문단은 범위, 둘째 문단은 `../dougle-ask/references/organization.md` 참조와 존댓말(dougle-schedule과 같은 방식), 읽기 전용 경계는 마지막 `## 경계` 절(dougle-gui `## Boundaries`와 같은 위치)입니다. 다른 스킬에 없는 호스트 명령 줄은 빼고 docs 표에만 둡니다. README·usage에 기능 절과 명령 예시를 더했습니다.
+- **본문 한국어(사용자 요청):** 기존 스킬 본문은 모두 영어지만 이를 요구하는 레포 규칙·검사는 없습니다. `check-skills.mjs`는 frontmatter 시작 형식만 보고, 봇·시나리오 검사가 SKILL.md 문구를 읽는 대상은 dougle-ask·i-have-adhd·plain-language뿐입니다.
+
 ## 0.8.86: 도메인 코드 리뷰 스킬 `dougle-code-review`
 
 2026-12-16 요청입니다.

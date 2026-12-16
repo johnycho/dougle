@@ -39,4 +39,13 @@
 
 내 정정과 기존 근거를 보존하며 합칩니다. 이후 질문하면 필요한 원본을 확인해 답합니다. [공유와 병합](sharing.md)
 
+## 5. 계획과 코드 변경 검토하기
+
+```text
+/dougle:dougle-plan-review 이 티켓 초안을 업무 지식과 대조해 줘.
+/dougle:dougle-code-review 이 워크트리를 origin/main 기준으로 도메인 리뷰해 줘.
+```
+
+작업 전에는 계획을, 작업 후에는 코드 변경을 지식과 대조합니다. 근거가 있는 것만 지적하고 결과는 지식으로 저장하지 않습니다.
+
 Slack에서 쓰려면 `/dougle:dougle-bot`을 실행하세요. [봇 사용법](../../dougle-bot/README.md)
