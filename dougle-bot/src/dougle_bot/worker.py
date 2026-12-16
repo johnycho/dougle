@@ -293,13 +293,17 @@ class Worker:
     def publish_ready(self):
         if self.config.slack.require_approval:
             return False
-        pending = self.store.pending_auto_reply()
-        if not pending:
-            return False
         from .actions import Actions
 
-        Actions(self.store, self.config, self.slack, self).post_automatic(pending["id"])
-        return True
+        # Picking the oldest ready answer and claiming it are two steps, so two lanes that finish together can pick
+        # the same one; the lane that loses the claim takes the next ready answer instead of leaving it for a later
+        # pass. A claim lost for another reason (the bot is stopping) leaves the same answer first, which ends it.
+        tried = None
+        while (pending := self.store.pending_auto_reply()) and pending["id"] != tried:
+            tried = pending["id"]
+            if Actions(self.store, self.config, self.slack, self).post_automatic(tried):
+                return True
+        return False
 
     def notify_recovered(self):
         # One startup pass, not a polling loop. Uncertain DM delivery remains held.
