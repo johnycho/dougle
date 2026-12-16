@@ -81,6 +81,15 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 새로 정리하거나 명시적으로 이전하는 주장에는 선택적 `Fact-v1` 항목으로 주어·동작·시점·조건·예외를 기록할 수 있습니다. 퍼블리시할 때 같은 근거로 확인된 항목이 모두 같으면 표현 차이를 구분할 수 있습니다. 한 항목이라도 불명확하면 기존처럼 두 설명을 보존합니다. 원본과 사용자 정정은 바꾸지 않으며, 설치만으로 기존 지식을 일괄 이전하지 않습니다.
 
+## 계획과 코드 변경을 업무 지식과 맞춰 보세요
+
+```text
+/dougle:dougle-plan-review 이 티켓 초안을 업무 지식과 대조해 줘.
+/dougle:dougle-code-review 이 워크트리를 origin/main 기준으로 도메인 리뷰해 줘.
+```
+
+**plan-review는 작업 전, code-review는 작업 후입니다.** 근거가 있는 기존 결정·업무 규칙 어긋남·빠진 경우만 알려 주고, 근거를 못 찾으면 "확인 필요"로 남깁니다. 대상은 읽기만 하고 결과는 지식으로 저장하지 않습니다.
+
 ## 매거진은 Confluence에서 읽습니다
 
 매거진은 외부 자동화가 씁니다. 자동화는 주제를 고르고 구성·형식·문장을 정한 뒤 Confluence에 게시하고, Dougle은 그 과정에서 내용 조사와 사실 검증(`dougle-ask`)만 맡습니다. GUI의 매거진 메뉴는 Confluence 매거진 부모 페이지의 하위 페이지(호)를 최신순으로 보여 주고, 각 호에 첨부된 HTML을 격리된 틀에 띄웁니다. Confluence에 쓰지는 않습니다. [설정 방법](skills/dougle-gui/README.md#매거진)
@@ -118,6 +127,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 [업데이트하기](docs/skills/install.md#새-버전으로-업데이트하기) · [배포 목록](https://github.com/thisisnew/dougle/releases) · [원격 파일명 탐색](docs/dougle-bot/remote-file-discovery-cases.md) · [개발·검증](docs/skills/development.md)
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
+
+0.8.87 계획 검토: 새 `dougle-plan-review` 스킬이 요구사항·티켓 초안·작업 계획을 더글 지식과 대조해, 근거가 있는 기존 결정·과거 장애·중복 기능·어긋난 가정·빠진 경우와 확인 질문만 알려 줍니다. `dougle-code-review`와 같이 가볍고 읽기 전용이며 결과는 지식으로 저장하지 않습니다. 두 리뷰 스킬은 본문을 한국어로 쓰고 기존 스킬과 같은 형식(설명, 절 순서, 공통 규칙 참조)으로 맞췄습니다.
 
 0.8.86 도메인 코드 리뷰: 새 `dougle-code-review` 스킬이 코드 변경(워크트리·PR·diff)의 바뀐 동작을 더글 지식과 대조해 근거가 있는 업무 규칙 어긋남·방향 착오·빠진 경우·데이터 영향만 지적합니다. 조회·출처 규칙은 `dougle-ask`를 따르며, 리뷰 대상은 읽기만 하고 결과는 지식으로 저장하지 않습니다.
 
