@@ -1,11 +1,11 @@
 ---
-name: dougle-ticket-check
+name: dougle-review-ticket
 description: Check a ticket title and draft body against Dougle's connected domain knowledge while the ticket is being written, for earlier tickets, decisions or incidents on the same problem, features that already exist, and requirements that directly contradict a business rule. Use when creating a ticket; read-only, never saves the check as knowledge.
 ---
 
-# Dougle ticket check
+# Dougle ticket review
 
-티켓을 만들 때 제목과 본문 초안을 더글 지식과 빠르게 맞춰 보는 확인입니다. 세 가지만 봅니다: 같은 문제를 다룬 기존 티켓·결정·장애, 이미 있는 기능, 기존 업무 규칙과 바로 어긋나는 요구사항. 상세 동작·예외·데이터 영향 분석은 하지 않습니다. 그것은 작업 계획 단계의 `dougle-plan-review`가 맡습니다.
+티켓을 만들 때 제목과 본문 초안을 더글 지식과 빠르게 맞춰 보는 확인입니다. 세 가지만 봅니다: 같은 문제를 다룬 기존 티켓·결정·장애, 이미 있는 기능, 기존 업무 규칙과 바로 어긋나는 요구사항. 상세 동작·예외·데이터 영향 분석은 하지 않습니다. 그것은 작업 계획 단계의 `dougle-review-plan`이 맡습니다.
 
 [공통 조직 규칙](../dougle-ask/references/organization.md)과 [dougle-ask](../dougle-ask/SKILL.md)의 저장소 조회·읽기 전용 한계·출처 형식을 따르고, 모든 안내·질문·오류에 존댓말을 씁니다. `dougle-ask`를 직접 호출하지 않고 답변 정리 동반 스킬도 켜지 않습니다.
 

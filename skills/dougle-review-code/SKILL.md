@@ -1,5 +1,5 @@
 ---
-name: dougle-code-review
+name: dougle-review-code
 description: Review a code change (worktree against a base ref, pull request or diff) against Dougle's connected domain knowledge to find likely business-rule bugs and wrong-direction implementations. Use alongside an ordinary code review; read-only, never saves the review as knowledge.
 ---
 

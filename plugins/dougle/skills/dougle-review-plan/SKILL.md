@@ -1,5 +1,5 @@
 ---
-name: dougle-plan-review
+name: dougle-review-plan
 description: Review a work plan against Dougle's connected domain knowledge before implementation, to find earlier decisions, past incidents, duplicate features, assumptions that contradict business rules and missing cases. Use while writing the work plan, after the ticket exists; read-only, never saves the review as knowledge.
 ---
 
@@ -11,7 +11,7 @@ description: Review a work plan against Dougle's connected domain knowledge befo
 
 ## 입력
 
-- 대상: 작업 계획(목표, 바뀌는 동작, 대상 시스템)입니다. 티켓을 만드는 단계의 빠른 확인은 `dougle-ticket-check`가 맡습니다.
+- 대상: 작업 계획(목표, 바뀌는 동작, 대상 시스템)입니다. 티켓을 만드는 단계의 빠른 확인은 `dougle-review-ticket`이 맡습니다.
 - 선택: 확정 결정입니다. 이미 적힌 결정은 기존 규칙과 어긋난다는 근거가 있을 때만 지적합니다.
 
 ## 절차
