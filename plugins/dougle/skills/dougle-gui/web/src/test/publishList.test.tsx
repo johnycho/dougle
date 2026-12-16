@@ -83,7 +83,7 @@ describe('원격과 비교한 결과 표', () => {
     expect(state('r/gone')).toBe('공유 가능');
     expect(state('a/held')).toBe('변경 필요');
     // A hold with no reason says so in words rather than showing '보류'.
-    expect(row('a/held').querySelector('[data-reason]')?.textContent).toBe('검토에서 걸렸지만 이유가 적혀 있지 않습니다.');
+    expect(row('a/held').querySelector('[data-reason]')?.textContent).toBe('검토에서 변경이 필요하다고 표시됐지만 이유가 적혀 있지 않습니다.');
     // A held removal has nothing to fix.
     expect(state('r/held')).toBe('확인 필요');
     expect(row('r/held').querySelector('[data-fix-item]')).toBeNull();
@@ -255,7 +255,7 @@ describe('원격과 비교한 결과 표', () => {
     render(<PlanPicker plan={PLAN} confirm={confirm} />);
     fireEvent.click(box('ims/C05'));
     fireEvent.click(document.querySelector('[data-review]') as HTMLButtonElement);
-    expect(document.querySelector('[data-review-box]')?.textContent).toContain('변경 없이 올림 보안 세부(인증 검사 범위)');
+    expect(document.querySelector('[data-review-box]')?.textContent).toContain('변경 없이 공유 보안 세부(인증 검사 범위)');
     expect(document.querySelector('[data-review-box] h3')?.textContent).toBe('올릴 지식 3개');
     fireEvent.click(document.querySelector('[data-go]') as HTMLButtonElement);
     expect(confirm).toHaveBeenCalledWith({ selection: { add: ['customer-return/C-PARTY-PRESCAN', 'ims/C05', 'S038'], remove: [] } }, expect.any(Function));

@@ -111,7 +111,7 @@ export function PageRuns({ q = '' }: { q?: string }) {
     if (!next && whole.current) { shownFor.current = ''; setRuns(whole.current.slice()); }
     load();
   };
-  const head = <><h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 띄워도 남고, 최근 200건까지 보관합니다.</p></>;
+  const head = <><h1 id="runs-page">작업 기록</h1><p className="sub">GUI 에서 실행한 작업입니다. GUI 를 다시 실행해도 남고, 최근 200건까지 보관합니다.</p></>;
   if (error) return <>{head}<ErrorBox err={error} /></>;
   if (!runs) return <>{head}<Loading /></>;
   const t = runsTable(runs, runsView);

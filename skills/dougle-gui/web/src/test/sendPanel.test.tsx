@@ -36,6 +36,8 @@ describe('Slack send panel targets', () => {
     expect(q('[data-target-hint]').textContent).toBe('');
     // A thread is someone else's place: the internal-material check comes first.
     expect(send().disabled).toBe(true);
+    // Its long label wraps; the checkbox stays on the first line.
+    expect((q('input[name=ack]').closest('label') as HTMLLabelElement).style.alignItems).toBe('baseline');
     fireEvent.click(q('input[name=ack]'));
     expect(send().disabled).toBe(false);
     fireEvent.click(q('input[name=use-thread]'));
@@ -147,15 +149,15 @@ describe('what to send', () => {
 
 describe('Slack send panel copy', () => {
   const read = (blob: Blob) => new Promise<string>(done => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
-  it('puts the bot-like text on the plain clipboard and the formatted answer on the HTML one', async () => {
+  it('puts the bot-like text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
     const items: Record<string, Blob>[] = [];
     vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(async () => {}), writeText: vi.fn() } });
     await panel({ default: null, destinations: [] });
-    fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n1. 번호' } });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n\n1. 번호' } });
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(items).toHaveLength(1);
-    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n1\\. 번호');
-    expect(await read(items[0]['text/html'])).toContain('<li>');
+    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n\\\n1\\. 번호');
+    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br><br>1. 번호</div>');
   });
 });

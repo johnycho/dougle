@@ -1,3 +1,5 @@
+import { esc, inline } from './markdown';
+
 // ---- the text of an ask result sent to Slack ----------------------------------
 // The preview is the exact text sent through the person's Slack connector, which takes standard Markdown; the
 // sources list (with its [1] markers) can be left out.
@@ -92,6 +94,38 @@ export function slackPasteText(text: string): string {
     }
     return `${line.replace(/\s+$/, '')}\\`;
   }).join('\n');
+}
+
+// The HTML the copy button puts next to slackPasteText. Slack's web and desktop boxes ignore it, but a phone's Slack app
+// (and other rich-text boxes) paste the HTML: there the answer's <p> paragraphs became lines with no gap, so the blank
+// lines between paragraphs disappeared (reported from a phone on 0.8.83). So the HTML has the same lines as the bot's
+// message, in one <div>: each line ends with <br> and a blank line is an empty line, a heading is a bold line, items are
+// "• " (an em space per two spaces of indent) and "1." lines, and bold, links and code spans stay. A code block is
+// <pre> and a quotation <blockquote>; both are blocks, so no <br> follows them. One <p> per line was not used: Chromium
+// editors then add a blank line between every two lines.
+export function slackPasteHtml(text: string): string {
+  const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
+  const lines = text.split('\n');
+  const parts: { html: string; block?: boolean }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const body: string[] = [];
+      while (++i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i]);
+      parts.push({ html: `<pre><code>${esc(body.join('\n'))}</code></pre>`, block: true });
+      continue;
+    }
+    let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
+    if (m && m[1]) { parts.push({ html: `<strong>${inline(m[1].replace(/^\*\*|\*\*$/g, ''))}</strong>` }); continue; }
+    m = line.match(/^(\s*)[-*+•]\s+(.*)$/);
+    if (m) { parts.push({ html: `${indent(m[1])}• ${inline(m[2])}` }); continue; }
+    m = line.match(/^(\s*)(\d+[.)])\s+(.*)$/);
+    if (m) { parts.push({ html: `${indent(m[1])}${m[2]} ${inline(m[3])}` }); continue; }
+    m = line.match(/^\s*>\s?(.*)$/);
+    if (m) { parts.push({ html: `<blockquote>${inline(m[1])}</blockquote>`, block: true }); continue; }
+    parts.push({ html: line.trim() ? inline(line) : '' });
+  }
+  return '<div>' + parts.map((p, i) => p.block || i === parts.length - 1 ? p.html : `${p.html}<br>`).join('') + '</div>';
 }
 
 // The message written for the person who asked answers the question itself, so it never starts with a link to the

@@ -1,8 +1,7 @@
 import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react';
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
-import { markdown } from '../lib/markdown';
-import { slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
+import { slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, Markdown, RunningIcon } from './ui';
 
@@ -12,7 +11,7 @@ export function SendLine({ e }: { e: SendRecord }) {
   const at = e.at ? shortWhen(e.at) : '';
   const d = e.destination || {};
   if (e.kind === 'slack_send_uncertain') {
-    return <div className="notice warn">{`⚠️ 전송 여부 확인 필요: ${d.name || ''} · ${at}. Slack 에서 실제로 올라갔는지 확인해 주세요. 올라가지 않았다면 "재전송"을 선택해 보낼 수 있습니다.`}</div>;
+    return <div className="notice warn">{`⚠️ 전송 여부 확인 필요: ${d.name || ''} · ${at}. Slack 에 실제로 게시됐는지 확인해 주세요. 게시되지 않았다면 "재전송"을 선택해 보낼 수 있습니다.`}</div>;
   }
   return (
     <div className="sent-line">📤 보냄: <strong>{d.name || ''}</strong> <span className="hint">{`${d.type === 'user' ? 'DM' : d.type === 'thread' ? '내 계정 스레드 답글' : '채널'} · ${at}${e.resend ? ' · 재전송' : ''}${e.sources ? ' · 출처 포함' : ''}`}</span>{e.permalink ? <>{' '}<a href={e.permalink} target="_blank" rel="noopener noreferrer">Slack 에서 보기</a></> : null}</div>
@@ -67,7 +66,7 @@ const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
   compose: { summary: '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다. 채널 문의 DM 답변과 같은 방식입니다.',
     points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
   raw: { summary: '질문하기 답변을 그대로 보냅니다.',
-    points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '채널에는 출처 목록을 빼는 것이 기본입니다.'] },
+    points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '출처 목록은 기본으로 빼고 보냅니다. "출처 목록 포함"을 켜면 넣습니다.'] },
 };
 type Result = { d: Partial<Destination>; ok: boolean; e?: Err & { needed?: string } };
 
@@ -183,15 +182,15 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     redraw();
   };
 
-  // Slack's message box reads only the plain text and parses it as Markdown, so the plain copy is written line by line
-  // the way the bot's message looks, with a hard break after each line (slackPasteText); the formatted HTML is kept
-  // for pasting into other apps.
+  // Slack's web and desktop boxes read only the plain text and parse it as Markdown, so the plain copy is written line
+  // by line the way the bot's message looks, with a hard break after each line (slackPasteText). A phone's Slack app
+  // and other rich-text boxes paste the HTML, which holds the same lines with <br> (slackPasteHtml).
   const copy = async () => {
     const body = m.text.trim();
     const plain = slackPasteText(body);
     if (window.ClipboardItem && navigator.clipboard.write) {
       await navigator.clipboard.write([new ClipboardItem({
-        'text/html': new Blob([`<meta charset="utf-8">${markdown(body)}`], { type: 'text/html' }),
+        'text/html': new Blob([`<meta charset="utf-8">${slackPasteHtml(body)}`], { type: 'text/html' }),
         'text/plain': new Blob([plain], { type: 'text/plain' }) })]);
     } else {
       await navigator.clipboard.writeText(plain);
@@ -226,7 +225,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       <div data-thread-box="" hidden={!m.useThread}>
         <input type="text" name="thread" ref={threadRef} value={m.thread} onChange={ev => { m.thread = ev.target.value; sync(); }}
           placeholder="Slack 메시지 링크 (예: https://….slack.com/archives/C…/p…)" autoComplete="off" style={{ marginTop: 6, width: '100%' }} />
-        <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 Slack 연결로 내 계정 답글을 답니다. 맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다. 끝에 Slack 이 "다음을 사용하여 보냄 Claude" 를 붙입니다.</p>
+        <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 계정으로 답글을 답니다(내 Slack 연결 사용).<br />맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다.<br />Slack 이 메시지 끝에 "다음을 사용하여 보냄 Claude" 를 붙입니다.</p>
       </div>
       <label>보낼 내용</label>
       <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }} role="radiogroup">
@@ -270,13 +269,13 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       <div data-dup="" key={`dup${m.syncSeq}`}>
         {showDup ? (
           <div className="notice warn">{`이미 보낸 기록이 있는 곳이 있습니다: ${m.sentTo.map(d => d.name).join(', ')}. 재전송하면 Slack 에 한 번 더 게시됩니다. `}
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
         ) : null}
       </div>
       <div data-warn="" key={`warn${m.syncSeq}`}>
         {showWarn ? (
-          <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다. 더글은 자동으로 가리지 않습니다. 전송 전에 내용을 확인해 주세요. 게시 책임은 보내는 사람에게 있습니다.{' '}
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
+          <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다.<br />더글은 이런 자료를 자동으로 가리지 않으니, 전송 전에 내용을 확인해 주세요.<br />게시 책임은 보내는 사람에게 있습니다.
+            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
         ) : null}
       </div>
       <div className="actions">
@@ -288,9 +287,9 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
         {failed.length ? <>
           {failed.map(({ d, e }, i) => {
             const code = errorCode(e as Err);
-            return <Fragment key={i}><p><strong>{d.name}</strong></p><ErrorBox err={e as Err} />{e && typeof e !== 'string' && e.needed ? <p className="hint">필요한 권한: <code>{e.needed}</code></p> : null}{code === 'send_failed' ? <p className="hint">작업 기록에 "전송 여부 확인 필요"로 남습니다. Slack 에서 실제로 올라갔는지 확인해 주세요.</p> : null}</Fragment>;
+            return <Fragment key={i}><p><strong>{d.name}</strong></p><ErrorBox err={e as Err} />{e && typeof e !== 'string' && e.needed ? <p className="hint">필요한 권한: <code>{e.needed}</code></p> : null}{code === 'send_failed' ? <p className="hint">작업 기록에 "전송 여부 확인 필요"로 남습니다. Slack 에 실제로 게시됐는지 확인해 주세요.</p> : null}</Fragment>;
           })}
-          {(m.results || []).some(r => r.ok) ? <p className="hint">{`보낸 곳: ${(m.results || []).filter(r => r.ok).map(r => r.d.name).join(', ')}. 취소를 누르면 보낸 기록이 보입니다.`}</p> : null}
+          {(m.results || []).some(r => r.ok) ? <p className="hint">{`보낸 곳: ${(m.results || []).filter(r => r.ok).map(r => r.d.name).join(', ')}. 취소를 누르면 창이 닫히고 보낸 기록이 보입니다.`}</p> : null}
         </> : null}
       </div>
     </div>

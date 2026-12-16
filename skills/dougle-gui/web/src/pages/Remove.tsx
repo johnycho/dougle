@@ -11,11 +11,11 @@ import { useLoad } from './Knowledge';
 // Cleanup: pick connected sources and fetched packages, see what the choice touches (counted read-only by the
 // server), then hand the exact IDs to dougle-remove for deletion. The GUI itself never changes ~/.dougle.
 const REMOVE_NOTES = [
-  '소스는 그 소스에만 기댄 지식을 지우고, 다른 근거가 있는 지식은 남깁니다.',
-  '지식 패키지는 그 패키지에서 가져온 토픽을 내가 덧붙인 주장·정정까지 통째로 지우고 연결을 끊습니다.',
-  '지우기 전에 백업을 남기므로 필요하면 되살릴 수 있습니다.',
-  '팀 저장소는 바뀌지 않습니다. 지운 소스는 다음 공유하기에서 원격 삭제 후보로 나와, 골라서 반영하면 팀 저장소에서도 빠집니다.',
-  '원본 자료(코드, 문서, DB)는 건드리지 않습니다.',
+  '소스를 삭제하면 그 소스만 근거로 하는 지식을 삭제하고, 다른 근거가 있는 지식은 남깁니다.',
+  '지식 패키지를 삭제하면 그 패키지에서 가져온 토픽을 내가 덧붙인 주장·정정까지 모두 삭제하고, 패키지 연결을 해제합니다.',
+  '삭제하기 전에 백업을 남기므로 필요하면 복원할 수 있습니다.',
+  '팀 저장소는 바뀌지 않습니다. 삭제한 소스는 다음 공유하기에서 원격 삭제 후보로 표시되고, 선택해 반영하면 팀 저장소에서도 삭제됩니다.',
+  '원본 자료(코드, 문서, DB)는 변경하지 않습니다.',
 ];
 interface Source { key: string; title: string; state: string; imported?: boolean; package?: string }
 interface Preview {
@@ -104,7 +104,7 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
       <div id="confirm">{confirmNode}</div>{job}
       <div className="panel">
         <h2 style={{ marginTop: 0 }}>{`가져온 팀 지식 패키지 ${bindings.length}개`}</h2>
-        <p className="hint" style={{ marginTop: 0 }}>패키지를 지우면 연결이 끊깁니다. 그 패키지에서 가져온 지식과 소스가 이 PC에서 지워지고, 팀 저장소는 그대로입니다.</p>
+        <p className="hint" style={{ marginTop: 0 }}>패키지를 삭제하면 연결이 해제되고, 그 패키지에서 가져온 지식과 소스가 이 PC에서 삭제됩니다. 팀 저장소는 그대로입니다.</p>
         {bindings.length ? <ListTable><thead><tr><th className="num">#</th><th data-label="" data-card="check"><AllBox group="package" on={pkgs.size} total={bindings.length}
           onChange={on => setPackages(on ? new Set(bindings.map(b => b.id)) : new Set(), bindings.map(b => b.id))} /></th><th data-card="main">저장소</th><th>지식 패키지</th><th>가져온 버전</th><th data-card="state">상태</th></tr></thead><tbody>
           {bindings.map((b, i) => <tr key={b.id}><td className="num hint">{i + 1}</td><td><label className="box-hit"><input type="checkbox" name="package" value={b.id} aria-label={`${b.id} 선택`} checked={pkgs.has(b.id)} onChange={ev => {
@@ -120,7 +120,7 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
           setSrcs(next);
         }} /></th><th>ID</th><th data-card="main">대상</th><th data-card="state">상태</th><th>출처</th></tr></thead><tbody>
           {sources.map((x, i) => <tr key={x.key}><td className="num hint">{i + 1}</td><td><label className="box-hit"><input type="checkbox" name="source" value={x.key} data-package={pkgOf(x) || undefined} aria-label={`${x.key} 선택`}
-            checked={srcs.has(x.key)} disabled={locked(x)} title={locked(x) ? '고른 지식 패키지와 함께 지웁니다.' : undefined} onChange={ev => {
+            checked={srcs.has(x.key)} disabled={locked(x)} title={locked(x) ? '고른 지식 패키지와 함께 삭제합니다.' : undefined} onChange={ev => {
               const next = new Set(srcs);
               if (ev.target.checked) next.add(x.key); else next.delete(x.key);
               setSrcs(next);
@@ -134,9 +134,9 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
 function ConfirmBody({ preview }: { preview: Preview }) {
   const rows: [string, string][] = [
     ['영향 받는 토픽', `${preview.topics}개`],
-    ['지울 claim (고른 대상에만 기대거나 고른 패키지에서 온 토픽에 있음)', `${preview.claims_only}개`],
-    ['남길 claim (패키지 밖 토픽에서 다른 소스도 근거로 둠)', `${preview.claims_shared}개`],
-    ['모든 claim이 고른 대상에만 기댄 토픽 (토픽째 지울 수 있음)', `${preview.topics_emptied}개`],
+    ['삭제할 claim (고른 대상만 근거로 하거나, 고른 패키지에서 가져온 토픽에 있음)', `${preview.claims_only}개`],
+    ['남길 claim (고른 패키지에 속하지 않은 토픽에서 다른 소스도 근거로 함)', `${preview.claims_shared}개`],
+    ['모든 claim이 고른 대상만 근거로 하는 토픽 (토픽 전체가 삭제될 수 있음)', `${preview.topics_emptied}개`],
   ];
   if (preview.packages.length) rows.push(['함께 정리할 가져온 소스 기록', `${preview.imported_sources}개`]);
   return (
@@ -147,10 +147,10 @@ function ConfirmBody({ preview }: { preview: Preview }) {
         {preview.packages.map((b, i) => <li key={`p${i}`}>지식 패키지 <strong>{b.project}</strong> <span className="hint">{`${b.repository} ${b.package ?? ''}`}</span></li>)}
       </ul>
       <ListTable className="pkg-info impact"><tbody>{rows.map(([k, v]) => <tr key={k}><th>{tok(k)}</th><td>{tok(v)}</td></tr>)}</tbody></ListTable>
-      {preview.topic_list.length ? <details><summary>{`영향 받는 토픽 ${preview.topics}개 보기`}</summary><ListTable><thead><tr><th className="num">#</th><th data-card="main">토픽</th><th>고른 대상에만 기댄 claim</th><th>남길 claim</th></tr></thead><tbody>{preview.topic_list.map((t, i) => (
+      {preview.topic_list.length ? <details><summary>{`영향 받는 토픽 ${preview.topics}개 보기`}</summary><ListTable><thead><tr><th className="num">#</th><th data-card="main">토픽</th><th>고른 대상만 근거인 claim</th><th>남길 claim</th></tr></thead><tbody>{preview.topic_list.map((t, i) => (
         <tr key={t.key}><td className="num hint">{i + 1}</td><td><a href={`#/topic/${encodeURIComponent(t.key)}`}>{tok(t.title)}</a>{t.imported ? <>{' '}<Chip label={MARKS.imported} /></> : null}</td><td>{t.claims_only}</td><td>{t.claims_shared}</td></tr>
       ))}</tbody></ListTable></details> : null}
-      <div className="notice warn">{`숫자는 노트에 적힌 근거 표시로 센 추정치이며, 실제 삭제는 스킬이 근거를 다시 읽고 판단해 결과를 보고합니다. ${REMOVE_NOTES[3]} ${REMOVE_NOTES[4]}`}</div>
+      <div className="notice warn"><ul className="hint-list"><li>숫자는 노트에 적힌 근거 표시의 개수로 계산한 추정치입니다. 실제 삭제는 스킬이 근거를 다시 읽고 판단한 뒤 결과를 보고합니다.</li><li>{REMOVE_NOTES[3]}</li><li>{REMOVE_NOTES[4]}</li></ul></div>
     </>
   );
 }
@@ -185,7 +185,7 @@ export function PageRemove() {
   );
   return (
     <>
-      <h1>정리하기</h1><p className="sub">더 이상 쓰지 않는 소스나 가져온 팀 지식 패키지를 삭제합니다. GUI 는 고른 대상을 dougle-remove 스킬에 넘길 뿐입니다.</p>
+      <h1>정리하기</h1><p className="sub">더 이상 쓰지 않는 소스나 가져온 팀 지식 패키지를 삭제합니다. 삭제는 dougle-remove 스킬이 실행하고, GUI 는 고른 대상을 스킬에 전달합니다.</p>
       <div className="notice ok"><ul style={{ margin: 0, paddingLeft: 18 }}>{REMOVE_NOTES.map(text => <li key={text}>{text}</li>)}</ul></div>
       <RemoveForm key={reload} sources={sources} bindings={bindings} job={jobNode}
         onStart={run => setJob({ root: rootOf(run), seq: Date.now(), onDone: removalDone(rootOf(run)) })} />

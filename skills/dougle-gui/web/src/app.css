@@ -315,6 +315,8 @@ label { display: block; font-weight: 600; margin: 14px 0 6px; }
 
 /* ---- lists, claims, markdown ---------------------------------------------------- */
 .result { padding: 12px 0; border-bottom: 1px solid var(--line); }
+/* A search hit's chips sit on the first line of a title that wraps. */
+.result > .row { align-items: baseline; }
 .result:last-child { border-bottom: none; }
 .result .snip { color: var(--muted); font-size: 13px; }
 .claim { border-top: 1px solid var(--line); padding: 16px 0; }
@@ -420,7 +422,8 @@ details summary:hover { color: var(--accent); }
 .thread .msg { margin-bottom: 16px; }
 .thread .q { background: var(--accent); color: var(--accent-text); border-radius: var(--radius) var(--radius) 4px var(--radius); padding: 10px 15px; margin-left: 15%; box-shadow: var(--shadow-sm); white-space: pre-wrap; }
 .run { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; box-shadow: var(--shadow-sm); }
-.run .head { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 8px; }
+/* A long question wraps over many lines; its state stays on the first line instead of the middle. */
+.run .head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
 /* A link pasted into the question (a Slack, Confluence or GitHub address) breaks at the line end instead of widening the page. */
 .run .head .title { min-width: 0; overflow-wrap: anywhere; }
 .run .head > .row { flex: none; flex-wrap: nowrap; white-space: nowrap; }
@@ -502,7 +505,7 @@ details summary:hover { color: var(--accent); }
 /* The box scrolls; its rows keep their height. Shrunk to fit it, a wrapped row was one line high and its words ran over the next rows. */
 .picks > * { flex: none; }
 .picks > .pick { overflow-wrap: anywhere; }
-.pick { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; }
+.pick { display: flex; gap: 8px; align-items: baseline; font-weight: 400; margin: 0; }
 .pick.seg { display: inline-flex; gap: 6px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
 .pick.seg:has(input:checked) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .pick.seg.disabled { opacity: .55; cursor: not-allowed; }
@@ -594,12 +597,12 @@ table.list td.num { margin: 0; font-size: inherit; }
 .plan-table .plan-id code { display: inline-block; max-width: 100%; vertical-align: top; line-height: 1.55; }
 .plan-table td:first-child, .plan-table th:first-child { padding-right: 0; }
 .plan-table input[type=checkbox] { width: 16px; height: 16px; margin: 2px 0 0; }
-.plan-table .state-box { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; vertical-align: top; }
+.plan-table .state-box { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; max-width: 100%; vertical-align: top; }
 .plan-table tr.held > td { background: color-mix(in srgb, var(--warn-soft) 45%, transparent); }
 /* 수정 필요 is a short badge; the reason, in the model's own words, takes a line of its own under it. */
 .plan-table .state-reason { flex: 1 0 100%; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .plan-table .type-note { display: block; font-size: 12px; line-height: 1.4; margin: 2px 0 0; }
-.hold-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.hold-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
 /* A proposal under its item, part of it: no line between the item's row and the proposal's, the held tint carried
    on, the line only after both. The box starts under the id column (past the check box) with 12px above and below,
    its own border inside the row. One heading line ('수정 제안', what was fixed, the problem only when the row does not say it), the
@@ -617,7 +620,7 @@ table.list td.num { margin: 0; font-size: inherit; }
 .fix-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.6; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); }
 .fix-text del { background: var(--bad-soft); color: var(--bad); text-decoration: line-through; }
 .fix-text ins { background: var(--ok-soft); color: var(--ok); text-decoration: none; }
-.fix-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 10px; }
+.fix-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; margin-top: 10px; }
 /* '노트' and the path start on one line; the path wraps inside its own box, only after a slash (<wbr>), and splits a
    name only when one name alone is wider than the box. */
 .fix-foot .fix-path { display: inline-flex; align-items: baseline; gap: 6px; margin: 0; min-width: 0; }
@@ -784,7 +787,7 @@ table.pkg-info details ul { margin-top: 4px; }
   table.pkg-info.impact th { width: 70%; white-space: normal; }
   /* Slack 보낼 곳 (no header row): the name on the first line, its kind and target next, the row's buttons below at full width. */
   .table-scroll > table.dest-list, .table-scroll > table.dest-list > tbody { display: block; }
-  .table-scroll > table.dest-list > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .table-scroll > table.dest-list > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
   .table-scroll > table.dest-list > tbody > tr > td { display: block; padding: 0; border: none; min-width: 0; font-size: 13px; line-height: 1.5; }
   .table-scroll > table.dest-list > tbody > tr > td.dest-name { flex: 1 0 100%; font-size: 15px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
   .table-scroll > table.dest-list > tbody > tr > td.num { display: none; }

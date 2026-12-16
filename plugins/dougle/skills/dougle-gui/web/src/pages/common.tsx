@@ -40,7 +40,7 @@ export function FlowGuide({ active }: { active: string }) {
       {edge('connect', '연결하기')}
       <div className="node"><b>내 지식</b><small>내 PC에만 저장</small></div>
       <div className="edges">{edge('publish', '공유하기')}{edge('fetch', '가져오기', true)}</div>
-      <div className="node"><b>팀 지식 저장소</b><small>GitHub, 팀원과 함께 씀</small></div>
+      <div className="node"><b>팀 지식 저장소</b><small>GitHub, 팀원과 함께 사용</small></div>
     </div>
   );
 }

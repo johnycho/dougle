@@ -162,7 +162,7 @@ def whoami(claude: str | None = None) -> dict:
 
 # Last Slack connect window: "running", then "ok" (connected and closed), "closed" (the person quit claude) or "error".
 slack_state = {"connect": None}
-_SLACK_HINT = "Slack 연결: /mcp 를 입력하고 Slack 을 골라 연결(또는 다시 인증)해 주세요. 연결되면 이 창은 자동으로 닫힙니다."
+_SLACK_HINT = "Slack 연결: /mcp 를 입력하고 Slack 을 선택해 연결(또는 다시 인증)해 주세요. 연결되면 이 창은 자동으로 닫힙니다."
 
 
 def _applescript_text(value: str) -> str:

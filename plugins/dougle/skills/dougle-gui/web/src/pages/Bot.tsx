@@ -33,9 +33,12 @@ function BotStateChip({ s }: { s: Any }) {
 function TokenGuide({ commands }: { commands: string[] | null }) {
   return (
     <>
-      <div className="notice warn">이 화면에서는 토큰을 받지 않습니다. <strong>Mac 터미널</strong>에서 아래 명령을 실행하고, macOS 가 묻는 보이지 않는 입력창에 xoxb 봇 토큰과 xapp 앱 토큰을 각각 직접 입력해 주세요. 토큰을 명령 뒤에 붙이거나 대화창·이 화면에 붙여 넣지 마세요.</div>
+      <div className="notice warn">이 화면에서는 토큰을 받지 않습니다.<ul>
+        <li><strong>Mac 터미널</strong>에서 아래 명령을 실행합니다.</li>
+        <li>macOS 가 토큰을 물으면 xoxb 봇 토큰과 xapp 앱 토큰을 하나씩 직접 입력합니다. 입력한 글자는 화면에 보이지 않습니다.</li>
+        <li>토큰을 명령 뒤에 붙이거나, 대화창이나 이 화면에 붙여 넣지 마세요.</li></ul></div>
       <pre>{(commands && commands.length ? commands : KEYCHAIN_COMMANDS).join('\n')}</pre>
-      <p className="hint">다시 등록할 때는 설치한 dougle-bot 스킬 폴더의 <code>scripts/bot.sh secrets set bot</code> (또는 <code>app</code>)을 터미널에서 실행하면 토큰 종류까지 확인합니다. 등록한 뒤 이 화면에서 "점검"을 누르면 등록 여부를 보여 줍니다.</p>
+      <p className="hint">다시 등록할 때는 설치한 dougle-bot 스킬 폴더에서 <code>scripts/bot.sh secrets set bot</code> (또는 <code>app</code>)을 터미널로 실행해 주세요. 토큰 종류까지 확인합니다.<br />등록한 뒤 이 화면에서 "점검"을 누르면 등록됐는지 보여 줍니다.</p>
     </>
   );
 }
@@ -69,7 +72,7 @@ function BotPanel({ initial }: { initial: Any }) {
         : <Notice cls="ok">답변 방식을 변경했습니다. 다음 시작부터 적용됩니다.{stopped}</Notice>;
     };
     if (!running) return botAction(name, body, ok);
-    if (!confirm(`봇이 실행 중입니다. ${what}은 봇이 멈춰 있을 때만 할 수 있습니다.\n지금 중지하고 진행할까요? 진행 중인 문의 처리는 마무리하며 종료하고, 재시작은 직접 눌러야 합니다.`)) return;
+    if (!confirm(`봇이 실행 중입니다. ${what}은 봇을 중지한 상태에서만 할 수 있습니다.\n지금 중지하고 진행할까요?\n\n- 진행 중인 문의는 처리를 마친 뒤 종료합니다.\n- 다시 시작하려면 "시작"을 직접 눌러야 합니다.`)) return;
     return botAction(name, { ...body, stop_first: true }, ok);
   };
   // Start, then follow the startup checks for up to START_WAIT_SECONDS, as the bot skill does.
@@ -124,7 +127,8 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   const refresh = <div className="row"><button type="button" className="with-icon refresh-btn" data-bot="refresh" title="재확인" aria-label="재확인" disabled={busy} onClick={() => actions.refreshBot('')}><RefreshIcon />재확인</button></div>;
   // The GUI finds the bot runner of the same plugin; a runtime it has not prepared yet reports runtime_installed false.
   if (!b.installed || (b.status && b.status.runtime_installed === false)) {
-    return <>{head}<p>Slack 봇 실행 환경이 아직 없습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 을 실행하면 실행 환경 준비, Slack 앱 토큰 등록(터미널에서 키체인으로), 채널 등록을 차례로 안내합니다. 준비한 뒤 아래 버튼을 눌러 주세요.</p>{noteBox}{refresh}</>;
+    return <>{head}<p>Slack 봇 실행 환경이 아직 없습니다. Claude Code 에서 <code>/dougle:dougle-bot</code> 을 실행하면 아래 순서로 안내합니다.</p>
+      <ol><li>실행 환경 준비</li><li>Slack 앱 토큰 등록(터미널에서 키체인에 저장)</li><li>채널 등록</li></ol><p>준비를 마친 뒤 아래 "재확인"을 눌러 주세요.</p>{noteBox}{refresh}</>;
   }
   if (b.error) return <>{head}<div className="notice bad">{`상태를 읽지 못했습니다. ${message(b.error)}`}</div>{noteBox}{refresh}</>;
   const s = b.status;
@@ -161,7 +165,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
   if (failures) rows.push(['최근 실패·확인 필요', <>{`${failures}건 `}<span className="hint">아래 전체 상태에서 오류 코드를 볼 수 있습니다.</span></>]);
   if (s.heartbeat && s.running) rows.push(['마지막 신호', tok(new Date(s.heartbeat * 1000).toLocaleTimeString('ko-KR', { hour12: false }))]);
   const stop = async () => {
-    if (!confirm('봇을 중지할까요?\n진행 중인 문의 처리를 마무리하며 종료합니다. 이미 Slack 에 보낸 요청은 되돌리지 않습니다.\n중지된 동안 올라온 새 멘션은 재시작해도 가져오지 않습니다. 설정·토큰·기록은 그대로 둡니다.')) return;
+    if (!confirm('봇을 중지할까요?\n\n- 진행 중인 문의는 처리를 마친 뒤 종료합니다.\n- 이미 Slack 에 보낸 요청은 취소하지 않습니다.\n- 중지된 동안 들어온 새 멘션은 다시 시작해도 가져오지 않습니다.\n- 설정·토큰·기록은 그대로 둡니다.')) return;
     await actions.botAction('stop', {}, r => r.result.state === 'stopped' ? <Notice cls="ok">중지했습니다.</Notice>
       : <Notice cls="warn">진행 중 작업을 마무리하는 중입니다. 잠시 뒤 상태를 재확인해 주세요.</Notice>);
   };
@@ -183,7 +187,7 @@ function BotContent({ data, note, busy, actions }: { data: Any; note: ReactNode;
           <div className="row"><button type="button" data-bot="repair" disabled={busy} aria-expanded={repair} onClick={() => setRepair(!repair)}>연결 복구 후 시작</button><button type="button" data-bot="unverified" disabled={busy} onClick={() => {
             if (confirm('미확인 자료 연결을 둔 채 이번 한 번만 시작할까요? 그 연결이 필요한 질문은 개발자 확인으로 넘어갈 수 있습니다. 이 선택은 다음 시작에 남지 않습니다.')) actions.botStart(true);
           }}>미확인 연결을 둔 채 시작</button></div>
-          <div id="repair-guide">{repair ? <p className="hint">봇이 쓰는 Claude 명령과 작업 폴더에서 Claude 를 열어 <code>/mcp</code>로 표시된 연결을 복구하거나, 해당 서비스의 기존 로그인 화면에서 다시 로그인해 주세요. 복구한 뒤 "시작"을 누르면 처음부터 다시 점검합니다.</p> : null}</div></div>
+          <div id="repair-guide">{repair ? <p className="hint">봇이 쓰는 Claude 명령으로 봇의 작업 폴더에서 Claude 를 실행한 뒤 <code>/mcp</code>에서 표시된 연결을 복구하거나, 그 서비스의 로그인 화면에서 다시 로그인해 주세요.<br />복구한 뒤 "시작"을 누르면 처음부터 다시 점검합니다.</p> : null}</div></div>
       ) : null}
       <ListTable className="pkg-info"><tbody>{rows.map(([k, v]) => <tr key={k}><th>{tok(k)}</th><td>{v}</td></tr>)}</tbody></ListTable>
       <div className="row tools">
@@ -246,7 +250,7 @@ function SlackConnectorNotice() {
   useEffect(() => { check(); }, []);
   return (
     <div id="slack-connector">{state && state !== 'ok' && state !== 'unknown' ? (
-      <div className="notice warn">{`Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 ${state === 'not_logged_in' ? '로그인되지 않았습니다' : '없습니다'}. 문의 채널 모니터링과, 봇이 답변할 때 Slack 스레드를 읽는 데 필요합니다. Claude Code 에서 `}<code>/mcp</code> 로 Slack 을 연결한 뒤 <button type="button" className="mini" data-connector-recheck="" onClick={check}>재확인</button> 을 눌러 주세요.</div>
+      <div className="notice warn">{`Claude CLI 의 Slack 연결(claude.ai Slack 커넥터)이 ${state === 'not_logged_in' ? '로그인되지 않았습니다' : '없습니다'}.`}<br />{'문의 채널 모니터링과, 봇이 답변할 때 Slack 스레드를 읽는 데 필요합니다.'}<br />{'Claude Code 에서 '}<code>/mcp</code> 로 Slack 을 연결한 뒤 <button type="button" className="mini" data-connector-recheck="" onClick={check}>재확인</button> 을 눌러 주세요.</div>
     ) : null}</div>
   );
 }
@@ -340,7 +344,7 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
   return (
     <>
       <h2 style={{ marginTop: 0 }}>Slack으로 보낼 곳</h2>
-      <p className="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 전송"을 누르면 여기서 고른 곳으로 내 Slack 연결(Claude 의 Slack 커넥터)로 내 계정이 보냅니다.</p>
+      <p className="hint" title="목록은 이 PC 의 ~/.dougle-gui/slack-destinations.json 에 저장합니다.">질문하기 답변 아래 "Slack으로 전송"을 누르면 여기서 고른 곳에 내 계정으로 보냅니다. 보낼 때는 내 Slack 연결(Claude 의 Slack 커넥터)을 씁니다.</p>
       {list.length ? <ListTable className="dest-list"><tbody>{list.map((d, i) => (
         <tr key={d.id} data-id={d.id}>
           <td className="num hint">{i + 1}</td>
@@ -371,7 +375,7 @@ function DestContent({ state, note, draw }: { state: DestinationsState; note: Re
                 <input type="text" data-target="" placeholder={v.target} autoComplete="off" style={{ flex: '2 1 240px', minWidth: 0 }} value={l.target} onChange={ev => setLine(k, i, 'target', ev.target.value)} /><span className="chip warn" data-taken="" hidden={!taken[k][i]}>이미 등록됨</span></div>
             ))}</div>
             {v.self ? null : <button type="button" className="mini" data-more={k} style={{ marginTop: 6 }} onClick={() => { setLines(all => ({ ...all, [k]: [...all[k], { name: '', target: '' }] })); setFocusKind(k); }}>{`+ ${v.type === 'channel' ? '채널' : '사람'} 더 추가`}</button>}
-            <p className="hint" style={{ margin: '4px 0 0' }}>{v.type === 'channel' ? '내 계정이 들어가 있는 채널에만 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>
+            <p className="hint" style={{ margin: '4px 0 0' }}>{v.type === 'channel' ? '내 계정이 참여한 채널에만 보낼 수 있습니다. 채널 링크는 채널 이름 → "링크 복사"로 얻습니다.' : '멤버 ID는 Slack 프로필 → ⋮(더 보기) → "멤버 ID 복사"로 얻습니다.'}</p></div>
         ))}
         <div className="actions"><button className="primary" disabled={!kinds.length || anyTaken}>추가</button></div>
       </form>

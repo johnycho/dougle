@@ -93,7 +93,7 @@ describe('잘림 없음', () => {
       send({ kind: 'approval', id: 'a1', tool: 'Bash', detail: COMMAND, at: 1796800001 });
       send({ kind: 'result', text: '끝', at: 1796800002, denials: [{ tool: 'Bash', detail: COMMAND }, { tool: 'WebFetch', detail: 'https://wiki.example/' + 'y'.repeat(400) }] });
     });
-    const items = [...document.querySelectorAll('.run > .denials > .notice.warn > ul > li')];
+    const items = [...document.querySelectorAll('.run > .denials > .notice.warn > ul:not(.hint-list) > li')];
     expect(items.map(li => li.textContent)).toEqual([`Bash ${COMMAND}`, `WebFetch https://wiki.example/${'y'.repeat(400)}`]);
     expect(document.querySelector('.approval pre')?.textContent).toBe(COMMAND);
     // The whole command stays (no cut), and the CSS lets it break anywhere instead of overflowing.

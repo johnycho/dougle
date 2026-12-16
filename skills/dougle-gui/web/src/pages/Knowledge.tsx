@@ -47,7 +47,7 @@ function Search() {
             const href = hit.type === 'source' ? `#/source/${encodeURIComponent(hit.key)}` : `#/topic/${encodeURIComponent(hit.key)}${hit.claim ? '/' + encodeURIComponent(hit.claim) : ''}`;
             const kind = ({ topic: '토픽', claim: 'claim', source: '소스' } as Record<string, string>)[hit.type];
             return <div className="result" key={i}><div className="row"><span className="chip">{kind}</span><a href={href}>{hit.title}</a>{hit.freshness ? <FreshChip value={hit.freshness} /> : null}</div><div className="snip">{hit.snippet}</div></div>;
-          }) : <p className="empty">일치하는 지식이 없습니다. 질문하기에서 원본을 찾아보게 할 수 있습니다.</p>}</div>
+          }) : <p className="empty">일치하는 지식이 없습니다. 질문하기를 쓰면 원본 자료에서 찾아봅니다.</p>}</div>
       )}</div>
     </>
   );

@@ -13,7 +13,7 @@ function SimpleConfirm({ confirm }: { confirm: Confirm }) {
   const [errors, setErrors] = useState<Err[]>([]);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="panel confirm"><div className="notice warn">위 준비 결과에서 올라갈 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요. 확인을 누르면 같은 세션에서 원격 저장소에 올립니다.</div>
+    <div className="panel confirm"><div className="notice warn">위 준비 결과에서 게시될 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요.<br />"이 내용으로 게시"를 누르면 같은 세션에서 원격 저장소에 게시합니다.</div>
       <div className="actions"><button className="primary" disabled={busy}
         onClick={() => { setBusy(true); confirm({}, e => { setErrors(l => [...l, e]); setBusy(false); }); }}>이 내용으로 게시</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
