@@ -141,6 +141,39 @@ def test_parallel_auto_delivery_claim_posts_once(auto, monkeypatch):
     assert len([c for c in auto.slack.calls if c[0] == "post"]) == 1
 
 
+def test_lane_that_loses_the_delivery_claim_posts_the_next_ready_answer(auto, monkeypatch):
+    """Two lanes that finish together can pick the same oldest answer; the loser must not leave the next one waiting."""
+    original = auto.worker.publish_ready
+    monkeypatch.setattr(auto.worker, "publish_ready", lambda: False)
+    auto.engine.results = [EngineResult(SESSION, answer(), 0.01, SKILLS, READS),
+                           EngineResult(SESSION[:-1] + "0", answer(), 0.01, SKILLS, READS)]
+    first = receive(auto.store, auto.cfg, event(ts="1001.000001"), "UBOT")
+    second = receive(auto.store, auto.cfg, event(ts="1002.000001"), "UBOT")
+    auto.slack.messages[("CTEST", "1002.000001")] = [
+        {"ts": "1002.000001", "user": "UASKER", "text": "<@UBOT> 입고는 언제 저장하나요?"}
+    ]
+    auto.worker.run_once()
+    auto.worker.run_once()
+    assert [auto.store.inquiry(i)["status"] for i in (first, second)] == ["awaiting_approval"] * 2
+    monkeypatch.setattr(auto.worker, "publish_ready", original)
+    pick = auto.store.pending_auto_reply
+    calls = []
+
+    def other_lane_claims_first():
+        row = pick()
+        if not calls:
+            # The other lane claims the same answer between this lane's pick and its claim.
+            assert auto.store.claim_auto_reply(row["id"], auto.store.inquiry(row["id"])["current_draft_id"])
+        calls.append(row["id"] if row else None)
+        return row
+
+    monkeypatch.setattr(auto.store, "pending_auto_reply", other_lane_claims_first)
+    assert auto.worker.publish_ready() is True
+    assert calls == [first, second]
+    assert auto.store.inquiry(second)["status"] == "posted"
+    assert len([c for c in auto.slack.calls if c[0] == "post"]) == 1
+
+
 def test_old_review_draft_does_not_auto_post_after_upgrade(app):
     ident = receive(app.store, app.cfg, event(), "UBOT")
     app.worker.run_once()

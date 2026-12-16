@@ -233,7 +233,7 @@ class Actions:
             inquiry = self.store.inquiry(ident)
             draft = self.store.current(inquiry)
             if not draft or not self.store.claim_auto_reply(ident, draft["id"]):
-                return
+                return False
             try:
                 self._post(inquiry, draft, "system", automatic=True)
             except BotError as exc:
@@ -241,6 +241,7 @@ class Actions:
             except Exception:
                 self.store.fail_auto_reply(ident, "automatic_reply_failed")
             self.worker.notify(ident)
+            return True
 
     def _post(self, inquiry, draft, user, *, automatic=False):
         with self.lock:
