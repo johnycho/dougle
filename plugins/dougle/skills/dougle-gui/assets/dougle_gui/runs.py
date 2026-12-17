@@ -25,6 +25,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import slack_signature
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
 from .runstore import FIELDS, RunStore
 from .snippet import best_snippet, missing, search_words
@@ -598,6 +599,7 @@ class Runner:
         secret: str = "",
         allow: tuple[str, ...] = (),
         base: tuple[str, ...] | None = None,
+        hooks: dict | None = None,
     ) -> list[str]:
         binary = self.claude_path()
         if binary is None:
@@ -642,9 +644,12 @@ class Runner:
         blocked = (*blocked, *NO_PROMPT_TOOLS)
         if blocked:
             args += ["--disallowedTools", ",".join(blocked)]
+        settings = {"hooks": hooks} if hooks else {}
         if ask:
             # Ask rules take precedence over allow rules and route to the approval tool.
-            args += ["--settings", json.dumps({"permissions": {"ask": list(ask)}})]
+            settings["permissions"] = {"ask": list(ask)}
+        if settings:
+            args += ["--settings", json.dumps(settings)]
         if session:
             args += ["--resume", session]
         return [*args, *self.extra_args]
@@ -684,7 +689,8 @@ class Runner:
                 raise RunError("resume_not_allowed")
         # A follow-up of another kind is the user's own instruction to the same session, not a new skill call.
         prompt = build_prompt(kind, text) if session is None or kind == "ask" else " ".join(text.split())
-        blocked: tuple[str, ...] = ()
+        # Personal Slack writes go through the signed send panel, including after a follow-up.
+        blocked: tuple[str, ...] = SLACK_WRITE_TOOLS if kind == "ask" else ()
         ask: tuple[str, ...] = ()
         phase = "run"
         if kind == "publish":
@@ -794,12 +800,16 @@ class Runner:
             raise RunError("run_not_found", 404)
         if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("send_not_available", 409)
+        texts = [target["text"] for target in targets]
+        if not texts or not all(map(slack_signature.signed, texts)):
+            raise RunError("slack_signature_required")
         blocks = [f"### 대상 {t['key']}\nchannel_id: {t['channel']}\nthread_ts: {t['thread_ts'] or '없음'}\n"
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
         return self._launch("ask", "Slack 전송", "send", prompt, session=parent.session, blocked=others,
-                            parent=parent, allow=(SLACK_SEND_TOOL,))
+                            parent=parent, allow=(SLACK_SEND_TOOL,),
+                            hooks=slack_signature.send_hook(SLACK_SEND_TOOL, texts))
 
     def _open_preparation(self, run_id: str) -> Run:
         """A finished preparation that was neither confirmed nor prepared again; its fix proposals do not count."""
@@ -935,7 +945,7 @@ class Runner:
 
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
-                base: tuple[str, ...] | None = None, fix: bool = False) -> Run:
+                base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
@@ -958,7 +968,7 @@ class Runner:
                 title=title[:MAX_INPUT],
                 phase=phase,
                 argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret,
-                               allow=allow, base=base),
+                               allow=allow, base=base, hooks=hooks),
                 created=time.time(),
                 secret=secret,
                 parent=parent.id if parent else None,

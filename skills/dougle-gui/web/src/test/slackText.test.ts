@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { destId, slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
+import { destId, signed, slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 
 describe('toStandardMarkdown', () => {
   it('turns Slack mrkdwn bold and bullets into standard Markdown', () => {
@@ -28,7 +28,12 @@ describe('send text helpers', () => {
   it('ends every message with the Dougle signature once', () => {
     expect(withSignature('답변입니다.\n')).toBe('답변입니다.\n\n**✦ dougle**');
     expect(withSignature('답변\n\n**✦ dougle**')).toBe('답변\n\n**✦ dougle**');
-    expect(withSignature('답변\n*✦ dougle*')).toBe('답변\n*✦ dougle*');
+    expect(withSignature('답변\n*✦ dougle*')).toBe('답변\n\n**✦ dougle**');
+    expect(withSignature('답변\n✦ dougle\n추신\n**✦ dougle**')).toBe('답변\n추신\n\n**✦ dougle**');
+    expect(withSignature('**✦ dougle**')).toBe('');
+    expect(signed('내용\n\n**✦ dougle**')).toBe(true);
+    for (const bad of ['내용', '**✦ dougle**', '내용 **✦ dougle**', '내용\n**✦ dougle**\n추신',
+      '내용\n✦ dougle\n**✦ dougle**', '내용\n**✦ 다른 이름**']) expect(signed(bad)).toBe(false);
     expect(withSignature('  ')).toBe('');
   });
 

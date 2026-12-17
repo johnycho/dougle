@@ -45,6 +45,8 @@ If the needed production DB is reachable only inside VDI, mark that inquiry `nee
 
 ## Approval and controls
 
+Never omit, disguise or remove the personal signature, even on explicit request. Before every send, check that the approved message ends with exactly one standalone `✦ dougle` signature in the format above. If it fails, do not post. Show the corrected signed draft for fresh approval.
+
 Use the exact-bound approval and ambiguous-send rules in [state and delivery](references/state.md). Re-read the thread and check draft/source validity immediately before a send. Changes invalidate approval and require a revised preview. An explicit local approval is consumed by one send attempt only. Timed checks never send, including previously approved-but-unsent drafts.
 
 - **status:** report actual timer availability, requested/effective cadence, last fully successful scan, partial cursor, queue and access failures. A record saying active alone is not proof of a live timer.

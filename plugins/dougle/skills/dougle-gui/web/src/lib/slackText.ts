@@ -13,10 +13,17 @@ export function withoutSources(text: string): string {
 
 // Every message sent from the panel ends with the Dougle signature line, the answer as it is included.
 export const SIGNATURE = '**✦ dougle**';
+const signatureLine = (line: string) => [SIGNATURE, '*✦ dougle*', '✦ dougle'].includes(line.trim());
+
+export function signed(text: string): boolean {
+  const lines = text.trim().split('\n');
+  return lines.pop() === SIGNATURE && lines.some(line => line.trim()) && !lines.some(signatureLine);
+}
+
 export function withSignature(text: string): string {
-  const body = text.trim();
-  if (/(^|\n)[*_\s]*✦ dougle[*_\s]*$/.test(body)) return body;
-  return body ? `${body}\n\n${SIGNATURE}` : body;
+  if (signed(text)) return text.trim();
+  const body = text.split('\n').filter(line => !signatureLine(line)).join('\n').trim();
+  return body ? `${body}\n\n${SIGNATURE}` : '';
 }
 
 // A thread reply sits under the question already, so the original link on the first line is left out.

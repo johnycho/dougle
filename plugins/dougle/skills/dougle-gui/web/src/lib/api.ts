@@ -114,6 +114,7 @@ export const ERRORS: Record<string, string> = {
   already_sent: '이미 이 대상에 보냈습니다. 재전송하려면 "그래도 재전송"을 선택해 주세요.',
   delivery_uncertain: 'Slack 에 게시됐는지 확인하지 못했습니다. 중복 게시를 막기 위해 자동으로 재전송하지 않습니다. Slack 에서 확인한 뒤 필요하면 "재전송"으로 보내 주세요.',
   delivery_id_conflict: '이전 시도에서 일부가 이미 게시됐습니다. 같은 내용으로 재전송하면 남은 부분만 이어서 보냅니다. 고친 내용으로 보내려면 "재전송"을 선택해 주세요.',
+  slack_signature_required: '답변 마지막 줄에 ✦ dougle 서명이 한 번 있어야 전송할 수 있습니다.',
   empty_message: '보낼 내용이 비어 있습니다.',
   invalid_text: '보낼 내용에 쓸 수 없는 문자가 있습니다.',
   message_too_long: '내용이 너무 깁니다(약 28,000자까지, 8개 메시지로 나눠 보냄). 줄여서 재시도해 주세요.',

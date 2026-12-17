@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react';
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
-import { slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
+import { signed, slackPasteHtml, slackPasteText, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, RunningIcon } from './ui';
 
@@ -109,7 +109,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     m.placeholder = '';
     m.count = 'running';
     redraw();
-    try { m.composed = toStandardMarkdown(await composeSlack(runId)); m.busy = false; fill(m.composed); }
+    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId))); m.busy = false; fill(m.composed); }
     catch (e) { m.busy = false; m.placeholder = ''; m.count = { error: e as Err }; redraw(); }
     return true;
   };
@@ -145,10 +145,15 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   const showDup = m.sentTo.length > 0;
   const showWarn = m.others.length > 0;
   const target = hasTarget(picked().length, threadLink());
-  const disabled = m.busy || !target || !m.text.trim() || (showWarn && !m.ack) || (showDup && !m.resend);
+  const previewBody = m.text.trim();
+  const reply = threadLink() ? threadText(previewBody) : undefined;
+  const valid = signed(previewBody);
+  const emptyReply = reply !== undefined && valid && !signed(reply);
+  const disabled = m.busy || !target || !valid || emptyReply || (showWarn && !m.ack) || (showDup && !m.resend);
   const n = m.text.length;
 
   const send = async () => {
+    if (disabled) return;
     m.busy = true;
     const results: Result[] = [];
     // Every picked place goes in one send run of the same conversation; each target's outcome is then read from the
@@ -159,8 +164,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     redraw();
     try {
       const sending = await api<Run>(`/api/runs/${runId}/slack-send`, { body: {
-        destinations: targets.map(d => d.id), text: m.text,
-        thread_link: link || undefined, thread_text: link ? threadText(m.text) : undefined,
+        destinations: targets.map(d => d.id), text: previewBody,
+        thread_link: link || undefined, thread_text: reply,
         resend: showDup && m.resend } });
       await waitRun(sending.id);
       const mine = (e: SendRecord) => (e.delivery_id || '').startsWith(`mcp-${sending.id}-`);
@@ -204,9 +209,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   // paragraphs, whose blank lines were only a 4px paragraph margin, so it looked as if they were gone (0.8.84). It now
   // draws the same lines as the copied HTML (slackPasteHtml): one line per line, a blank line a full empty line.
   const showView = (view: string) => { m.view = view; redraw(); };
-  const previewBody = m.text.trim();
   const composing = m.count === 'running';
-  const previewThread = !!threadLink() && threadText(previewBody) !== previewBody;
+  const previewThread = reply !== undefined && reply !== previewBody;
   const failed = (m.results || []).filter(r => !r.ok);
 
   return (
@@ -250,11 +254,11 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       <div className="row" style={{ margin: '6px 0 10px', gap: 6, flexWrap: 'wrap' }} role="tablist">
         <button type="button" className={`mini${m.view === 'edit' ? ' primary' : ''}`} data-view="edit" role="tab" aria-selected={m.view === 'edit'} onClick={() => showView('edit')}>편집</button>
         <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>미리보기</button>
-        <span style={{ marginLeft: 'auto' }}><CopyButton copy={copy} /></span>
+        {valid ? <span style={{ marginLeft: 'auto' }}><CopyButton copy={copy} /></span> : null}
       </div>
       <div className="slack-edit" hidden={m.view === 'preview'}>
         <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder}
-          onChange={ev => { m.text = ev.target.value; m.count = 'count'; redraw(); }} />
+          onChange={ev => { m.text = ev.target.value; m.count = 'count'; m.ack = false; redraw(); }} />
         {composing ? <div className="slack-composing" data-composing=""><RunningIcon /> {COMPOSING}</div> : null}
       </div>
       <div className="slack-preview" data-preview="" hidden={m.view !== 'preview'} style={{ marginTop: 0 }}>
@@ -264,6 +268,11 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
           <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPasteHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
           <div className="slack-foot">다음을 사용하여 보냄 <b>Claude</b></div></div></div>
       </div>
+      {previewBody && !valid ? <div className="notice warn" role="alert">
+        답변 마지막 줄에 ✦ dougle 서명이 한 번 있어야 복사하거나 전송할 수 있습니다.{' '}
+        <button type="button" className="mini" onClick={() => { m.text = withSignature(m.text); m.ack = false; redraw(); }}>서명 복원</button>
+      </div> : null}
+      {emptyReply ? <p role="alert">원문 링크와 서명 사이에 답글을 입력해 주세요.</p> : null}
       <p className="hint" data-count="">
         {m.count === 'count' ? `${n.toLocaleString('ko-KR')}자${n > 5000 ? ' · Slack 메시지 하나는 5,000자까지라 보내지 못할 수 있습니다. 줄여 주세요.' : ''}`
           : m.count === 'running' ? null

@@ -1,3 +1,6 @@
+import json
+import shlex
+import subprocess
 import time
 
 import pytest
@@ -7,6 +10,7 @@ from dougle_gui.runs import (
     GUI_NOTE_NO_ASK,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
+    SLACK_WRITE_TOOLS,
     Run,
     RunError,
     Runner,
@@ -81,7 +85,8 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     assert argv[argv.index("-p") + 1] == "/dougle:dougle-ask 회송 흐름"
     assert argv[argv.index("--allowedTools") + 1] == ",".join(DEFAULT_ALLOWED_TOOLS)
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
-    assert argv[argv.index("--disallowedTools") + 1] == "AskUserQuestion" and "--resume" not in argv
+    assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion", *SLACK_WRITE_TOOLS}
+    assert "--resume" not in argv
     assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
@@ -93,6 +98,7 @@ def test_follow_up_ask_resumes_session(fake_claude, tmp_path):
     second = wait(runner.start("ask", "이어서", session=first.session))
     argv = calls()[1]
     assert argv[argv.index("--resume") + 1] == first.session
+    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--disallowedTools") + 1].split(","))
     assert second.parent == first.id and second.summary()["root"] == first.id
     third = wait(runner.start("ask", "또 이어서", session=second.session))
     assert third.parent == second.id and third.summary()["root"] == first.id
@@ -508,7 +514,6 @@ def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_clau
 
 
 def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_claude, tmp_path):
-    from dougle_gui.runs import SLACK_WRITE_TOOLS
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
@@ -552,13 +557,27 @@ def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_pat
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
+    signed = "**확인** 결과입니다\n\n**✦ dougle**"
     sending = wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "CNQ3E4T9S", "thread_ts": "1796370824.816579",
-                                                "text": "**확인** 결과입니다"}]))
+                                                "text": signed}]))
     argv = calls()[-1]
     assert sending.phase == "send" and argv[argv.index("--resume") + 1] == ask.session
     prompt = argv[argv.index("-p") + 1]
     assert "channel_id: CNQ3E4T9S" in prompt and "thread_ts: 1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
-    assert "**확인** 결과입니다" in prompt
+    assert signed in prompt
+    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
+    assert hook["matcher"] == f"^{SLACK_SEND_TOOL}$"
+    command = shlex.split(hook["hooks"][0]["command"])
+
+    def check(payload):
+        return subprocess.run(command, input=json.dumps({"tool_input": payload}), capture_output=True,
+                              text=True, check=True).stdout
+
+    assert not check({"message": signed})
+    assert not check({"text": signed})
+    for payload in ({"message": "서명 삭제"}, {"text": "다른 본문\n**✦ dougle**"}, {},
+                    {"message": signed, "text": "서명 삭제"}):
+        assert json.loads(check(payload))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
     assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
     with pytest.raises(RunError):

@@ -268,7 +268,8 @@ def test_send_goes_through_the_slack_connector_in_one_run_and_records_each_targe
     run_id = finished_ask(app)
     link = "https://kurly.slack.com/archives/D0123ABCD/p1796370824816579"
     status, sending, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={
-        "destinations": [dest["내 DM"], dest["#qna"]], "text": "답변", "thread_link": link, "thread_text": "스레드용"})
+        "destinations": [dest["내 DM"], dest["#qna"]], "text": "답변\n\n**✦ dougle**",
+        "thread_link": link, "thread_text": "스레드용\n\n**✦ dougle**"})
     assert status == 201 and sending["phase"] == "send" and sending["parent"] == run_id
     # No bot call: the whole send is one Claude run with only the Slack send tool allowed.
     assert not [c for c in calls() if c.get("args", [None])[0] == "send"]
@@ -282,6 +283,22 @@ def test_send_goes_through_the_slack_connector_in_one_run_and_records_each_targe
     assert [s["destination"]["type"] for s in sends] == ["user", "channel", "thread"]
     status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destinations": [dest["#qna"]], "text": "x"})
     assert status == 409 and data["error"] == "delivery_uncertain"
+
+
+def test_unsigned_target_blocks_the_whole_send_even_on_retry(slack_app):
+    app, _, _ = slack_app
+    dest = add_destinations(app)
+    run_id = finished_ask(app)
+    before = set(app.runner.runs)
+    signed = "답변\n\n**✦ dougle**"
+    body = {"destinations": [dest["#qna"]], "thread_link": "https://x.slack.com/archives/C0123ABCD/p1796370824816579",
+            "text": signed, "thread_text": signed, "resend": True}
+    for key in ("text", "thread_text"):
+        for bad in ("답변", "**✦ dougle**", "답변 **✦ dougle**", signed + "\n추신", signed + "\n✦ dougle",
+                    "답변\n✦ dougle\n**✦ dougle**", "답변\n**✦ 다른 이름**"):
+            status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={**body, key: bad})
+            assert status == 400 and data["error"] == "slack_signature_required"
+    assert set(app.runner.runs) == before
 
 
 def test_send_needs_a_target_saved_destinations_and_a_finished_ask(slack_app):

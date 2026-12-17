@@ -6,10 +6,10 @@ import { stubFetch } from './fetchStub';
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const RUN = 'aaaaaaaaaaaa';
 const COMPOSED = '*기존과 달라진 점*\n• *저장 방식:* 한 번에\n\n*✦ dougle*';
-const panel = async (destinations: object) => {
+const panel = async (destinations: object, result = COMPOSED) => {
   const calls = stubFetch({
     '/api/slack/destinations': destinations,
-    [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done', result: COMPOSED },
+    [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'done', result },
   });
   await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText={'답변 [1]\n\n**출처**\n1. a'} onClose={() => {}} onFail={() => {}} />); });
   return calls;
@@ -59,6 +59,32 @@ describe('Slack send panel targets', () => {
     fireEvent.click(q('input[name=dest][value=d2]'));
     expect(send().disabled).toBe(true);
     expect(q('[data-target-hint]').textContent).toBe('보낼 곳을 고르거나 스레드 링크를 넣어 주세요.');
+  });
+
+  it('signs generated text and blocks unsigned edits until the signature is restored', async () => {
+    const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, '답변');
+    const edit = q<HTMLTextAreaElement>('textarea[name=text]');
+    expect(edit.value).toBe('답변\n\n**✦ dougle**');
+    fireEvent.change(edit, { target: { value: '수정한 답변' } });
+    expect(send().disabled).toBe(true);
+    expect(q('[data-copy]')).toBeNull();
+    fireEvent.click(send());
+    expect(calls.some(c => c.url.endsWith('/slack-send'))).toBe(false);
+    fireEvent.click(screen.getByText('서명 복원'));
+    expect(edit.value).toBe('수정한 답변\n\n**✦ dougle**');
+    expect(send().disabled).toBe(false);
+    expect(q('[data-copy]')).not.toBeNull();
+  });
+
+  it('checks the thread body after removing the question link', async () => {
+    await panel({ default: null, destinations: [] });
+    const link = 'https://x.slack.com/archives/C1/p1700000000000000';
+    fireEvent.click(q('input[name=use-thread]'));
+    fireEvent.change(q('input[name=thread]'), { target: { value: link } });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: link + '\n\n**✦ dougle**' } });
+    fireEvent.click(q('input[name=ack]'));
+    expect(send().disabled).toBe(true);
+    expect(screen.getByText(/원문 링크와 서명 사이/)).toBeTruthy();
   });
 
   it('sends the answer as it is without its sources, signed, in raw mode', async () => {
@@ -154,11 +180,11 @@ describe('Slack send panel copy', () => {
     vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(async () => {}), writeText: vi.fn() } });
     await panel({ default: null, destinations: [] });
-    fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n\n1. 번호' } });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n\n1. 번호\n\n**✦ dougle**' } });
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(items).toHaveLength(1);
-    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n\\\n1\\. 번호');
-    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br>&nbsp;<br>1. 번호</div>');
+    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n\\\n1\\. 번호\\\n\\\n**✦ dougle**');
+    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br>&nbsp;<br>1. 번호<br>&nbsp;<br><strong>✦ dougle</strong></div>');
   });
 });
 
