@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.92 Preview 배포
+
+2026-12-17 사용자 요청으로 main `b08dfe8`(PR #66 머지)에서 [0.8.92 Preview](https://github.com/thisisnew/dougle/releases/tag/v0.8.92-skills-preview.1)를 공개했습니다. 0.8.63~0.8.92(도메인 리뷰 스킬 세 개, 원격 코드 근거, 개인 Slack 답글 서명, GUI 매거진 보기·Slack 붙여넣기 등)를 묶었습니다. 마켓플레이스 설치본은 main 반영 때마다 이미 갱신됐습니다. ZIP은 0.8.62와 같은 방식(`plugins/dougle/`을 `Dougle/`로, `docs/skills/install.md`를 `Dougle/INSTALL.md`로, git 파일 모드, 고정 시각, deflate 9)으로 만든 179파일(960,871바이트)입니다. 같은 빌더가 `c6be941`에서 0.8.62 ZIP을 바이트 그대로 다시 만드는 것을 먼저 확인했고, 0.8.92 ZIP도 다시 만들어 바이트가 같습니다. 필수 검사, 플러그인 검증 두 경로, GUI 빌드 재현, 배포 사본·봇 런타임 체크섬 일치, main CI(Python 3.12/3.13), 인증·익명 다운로드의 ZIP·체크섬 바이트 일치를 확인했습니다. 실제 브라우저 GUI 확인, 실제 모델로 리뷰·답변 행동을 평가하는 일, 회사 PC 설치본 갱신은 하지 않았습니다. [패키지 검증](docs/skills/package-verification.json) · [릴리스](docs/skills/public-release.json) · [0.8.62 기록](docs/skills/package-verification-0.8.62.json) · [0.8.30 기록](docs/skills/package-verification-0.8.30.json)
+
 ## 0.8.92: 개인 Slack 답글 서명 필수
 
 2026-12-17 사용자 승인입니다. 김동현님이 `feat/token-consistency-redesign` 브랜치에 올린 커밋(`6f3f589`, 버전 미반영)을 main 위로 옮기고 버전을 올렸습니다.
@@ -337,7 +341,7 @@
 - 복사 버튼은 누른 뒤 "복사됨" 글자를 보여 주지 않습니다. 1.5초 동안 아이콘이 체크(실패면 X)로 바뀌고 aria-label·title이 "복사됨"(실패 "복사 실패")이 되었다가 돌아옵니다. 버튼 크기·위치는 그대로입니다.
 - 터미널 도구 버튼, 사이드바 접기·계정 전환, 작업 기록 필터 칩, 승인 대기 알림처럼 자리에 맞춘 작은 컨트롤은 `.icon-btn`이 아니어서 그대로 두었습니다. 입력칸 옆 버튼(검색, 가져올 수 있는 지식 패키지 보기)은 입력칸 높이에 맞춰 늘어납니다.
 
-## 0.8.67: 매거진 작성 제거, GUI 매거진은 Confluence 보기 (미배포)
+## 0.8.67: 매거진 작성 제거, GUI 매거진은 Confluence 보기
 
 2026-12-11 사용자 결정 두 가지입니다.
 1. 매거진 작성 전체(주제 선정, 조사 지시, 구성, HTML 형식, 문장 규칙)는 inbound-rules 자동화가 맡고, Dougle은 내용 조사와 사실 검증(`dougle-ask`)만 합니다.
@@ -372,7 +376,7 @@
 - vitest는 목록, 새로 고침, 연결 안 됨 안내, 보기, 예전 주소, 실패 안내를 확인했습니다.
 - 실제 Confluence 읽기는 키체인 토큰이 없어 확인하지 않았습니다. 그 대신 호 1·2 사본을 주는 가짜 Confluence로 390px 표시를 확인했습니다.
 
-## 0.8.66: 휴대폰 글자 자동 확대, 매거진 그림 새 탭, 표 안내 줄 제거 (미배포)
+## 0.8.66: 휴대폰 글자 자동 확대, 매거진 그림 새 탭, 표 안내 줄 제거
 
 2026-12-11 사용자 실기기 보고 세 건입니다.
 1. **터미널 글자 확대:** 진행 과정 터미널의 줄바꿈 버튼을 누르면 글자가 크게 커지고, 다시 눌러도 작아지지 않았습니다. GUI의 `html`에 `text-size-adjust`가 없어 iOS Safari의 글자 자동 확대(text autosizing)가 켜져 있었습니다. 줄바꿈을 끄면(`white-space: pre`, `width: max-content`) 화면보다 넓은 블록이 생기고, Safari가 그 글자를 키운 뒤 값을 유지한 것으로 판단했습니다. `app.css`의 `html`에 `-webkit-text-size-adjust: 100%; text-size-adjust: 100%`를 넣었습니다. 상속되는 속성이라 가로 스크롤 표, `pre`, 넓은 결과 영역에도 함께 적용됩니다. 뷰포트 메타(`width=device-width, initial-scale=1, viewport-fit=cover`)는 그대로라 핀치 줌은 됩니다. 이 확대는 iOS 빌드에만 있습니다. Playwright WebKit 2070(macOS)은 이 속성 자체를 모르고(`CSS.supports` false), 줄바꿈 전·후·재전환에서 글자 상자가 15×9px/12px로 수정 전후 모두 같아 재현되지 않았습니다. Chromium은 `100%`로 적용합니다. 그래서 테스트로 규칙과 뷰포트를 고정했습니다.
@@ -385,23 +389,27 @@
 
 실제 아이폰 기기 확인은 하지 않았습니다.
 
-## 0.8.65: 매거진 그림 누르기, 아이폰 (미배포)
+## 0.8.65: 매거진 그림 누르기, 아이폰
 
 2026-12-11 사용자 보고: 실제 휴대폰에서 매거진 그림을 눌러도 커지지 않았습니다. 원인은 WebKit 동작입니다. 호를 띄우는 iframe은 `sandbox`에 `allow-scripts`가 없는데, WebKit은 이런 문서 안의 노드에 GUI(부모)가 단 리스너를 실행하지 않습니다. iOS의 모든 브라우저가 WebKit이라 아이폰에서는 모두 동작하지 않았습니다. Playwright WebKit 2070(Safari 18)에서 확인한 결과는 다음과 같습니다. 부모가 프레임 `document`·`body`에 단 click 리스너는 합성 click에도 0회 실행됐고(Chromium 1회), 탭 확대는 34개 그림 중 0개였습니다. 0.8.63의 `enableZoom`(프레임 문서에 click 위임)은 Chromium에서만 동작한 것입니다. 정적 파일은 모두 `Cache-Control: no-store`라 휴대폰 캐시 문제는 아닙니다. 그림의 원래 폭이 작아 확대하지 않는 조건(`toggleZoom`의 0.9배)도 1·2호 그림에는 해당하지 않았습니다. 수정: `fitZoom`이 그림마다 숨긴 checkbox(`.dougle-zoom`, `aria-label` "그림 크게 보기")를 앞에 두고 그림을 그 `<label class="dougle-zoom-hit">`로 감쌉니다. 탭은 브라우저 기본 동작으로 상자를 켜고 끄며, 그림 크기는 `PHONE_CSS`가 상자 상태에 따라 정합니다. 커진 그림은 `width: clamp(150%, var(--dougle-natural, 200%), 300%)`로, `--dougle-natural`은 그림의 원래 폭입니다(캡처는 디코딩 뒤 높이 맞춤 때 채움). label은 `overflow-x:auto`라 그림 칸 안에서 좌우로 스크롤합니다. 프레임 안에 리스너가 없고, 높이는 부모의 ResizeObserver가 맞춥니다(WebKit에서도 동작 확인). 링크 안의 그림은 건드리지 않습니다. 사용자 요구로 그림 아래 "눌러서 크게 보기"/"다시 누르면…" 안내 줄과 별도 버튼은 두지 않았습니다. 프레임 밖 전체 화면 오버레이는 프레임 안 탭을 GUI가 받아야 하는데 WebKit에서 받을 수 없고(`allow-scripts`+`allow-same-origin`은 sandbox를 무력화), 프레임 안의 `position:fixed`는 내용 높이만큼 큰 프레임 기준이라 쓰지 않았습니다. 대신 누른 지점을 손가락 아래에 두던 스크롤 맞춤(Chromium만 동작)은 없어지고, 커진 그림은 왼쪽부터 보입니다. 측정(390×844 터치, 1·2호 그림 34개): WebKit 확대·복귀 0 → 34, Chromium 34 → 34, 안내 줄 34 → 0, 높이 맞춤 34/34. 탭하지 않은 그림은 390px·1280px 모두 위치·크기가 같고, 390px 프레임은 안내 줄이 빠진 만큼 짧아졌습니다(1호 18,748 → 18,342px). 실제 아이폰 기기 확인은 하지 않았습니다.
 
-## 0.8.64: 휴대폰 표 칸 폭 (미배포)
+## 0.8.64: 휴대폰 표 칸 폭
 
 2026-12-11 0.8.63을 390×844로 보면 매거진 표의 첫 열이 39~74px로 좁아져 "🏭 입고지", "📦 일별 CAPA"가 단어마다 줄을 바꿨습니다(셀은 이미 `keep-all`). 같은 기준(짧은 라벨의 단어마다 줄바꿈, 20자 이하 단어 잘림, 페이지 너비)으로 GUI의 모든 표 형태를 실제 데이터 사본(임시 HOME, 지식 31개·소스 59개·작업 기록 105건·호 2개, 207개 화면)으로 측정했습니다. 그 결과 단어마다 줄바꿈된 칸이 143개(매거진 33, 주제 41, 작업 결과 69), 20자 이하 단어 잘림이 1,153개였고, 목록 표(휴대폰 카드)와 `pkg-info` 표에는 없었습니다. 판단: 라벨 | 설명 표를 카드로 바꾸면 SKU·UNIT 같은 비교 표와 섞여 일관성이 깨지고 표의 훑어보기도 잃으므로 표를 유지하고, 열 최소 폭과 표 안 가로 스크롤로 해결했습니다. `lib/tables.ts`의 `markColumns`는 모든 칸이 5자 이하인 열에 `data-dougle-narrow`를 붙이고, `markWide`는 상자보다 넓은 표에 `data-dougle-wide`와 표 위 안내 줄(`.dougle-table-hint`)을 넣거나 뺍니다. `Markdown`은 그리기·창 크기 변경 때, `IssueFrame`은 불러올 때와 높이 맞춤 때 `fitTables`를 부릅니다. CSS(`.md`와 `PHONE_CSS`, 640px 이하)는 표 `display:block; overflow-x:auto`, 칸 `min-width: 7em; keep-all; overflow-wrap: break-word`, 첫 열 6em, 짧은 값 열 `min-width: 0; nowrap`입니다. 휴대폰에서 `.nowrap`을 풀던 규칙을 없앴고, 매거진 칸에도 `keepTokens`를 적용합니다. `tokenParts`는 괄호·가운뎃점으로 이은 20자 이하 낱말도 `nowrap`으로 둡니다. 측정 후: 단어마다 줄바꿈 143 → 0, 20자 이하 잘림 1,153 → 46(긴 설명 칸 안의 21~30자 식별자 경계 등), 표 안 가로 스크롤 0 → 49, 207개 화면 모두 페이지 너비 390px. 매거진 호 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)에 "Tables on a phone" 규칙, `class="num"` 허용, 스타일 템플릿의 휴대폰 `@media` 규칙, 확인 목록 한 줄을 넣고 스킬 10단계에도 적었습니다. 기존 1·2호 파일은 고치지 않았습니다(GUI CSS로 해결). 실제 휴대폰 기기와 모델로 새 호를 만드는 평가는 하지 않았습니다.
 
-## 0.8.63: GUI 휴대폰 표시 2건 (미배포)
+## 0.8.63: GUI 휴대폰 표시 2건
 
 2026-12-11 설치본 0.8.62를 390×844 모바일 뷰포트로 모든 화면에서 측정했을 때, 작업 기록 상세 하나만 넘쳤습니다(`.run > .denials > .notice.warn > ul > li`의 공백 없는 긴 명령, 문서 너비 5,286px). `.run`, `.notice`, `.approval`, `.hint`에 `overflow-wrap: anywhere`와 `min-width: 0`을 주고, 알림 목록·인라인 `code`·실행 못 한 도구 줄에는 `word-break: break-word`까지 줘서 카드 안에서 줄을 바꿉니다. 승인 카드 `pre`의 `break-all`은 그대로입니다. 매거진 보기는 iframe을 불러올 때 GUI가 `style#dougle-phone`(`PHONE_CSS`)을 넣습니다. `@media (max-width:640px)`는 틀 자신의 너비로 판단하므로 넓은 화면의 호 디자인은 그대로이고, `text-size-adjust:100%`, 본문 15px/1.6, h1 1.45em·h2 1.2em, `article` 여백 16px 12px 28px, 표 `display:block; overflow-x:auto`, 그림 `width:100%`를 씁니다. 색은 정하지 않아 호의 라이트·다크를 따릅니다. 그림을 누르면(`toggleZoom`) 원래 너비를 칸 너비의 1.5~3배 범위로 잡아 그림 칸 안에서 좌우 스크롤로 보여 주고, 다시 누르면 돌아갑니다. 링크 안의 그림은 건드리지 않습니다. `fitFrame`은 `scrollHeight` 대신 문서 상자 높이를 재서 내용이 줄어들 때도 틀이 줄어듭니다(jsdom처럼 상자가 0이면 예전 방식). 임시 HOME에 실제 기록 사본을 둔 헤드리스 Chrome(390px, 모바일) 측정 결과, 작업 상세는 5,286 → 390px, 매거진은 본문 16px/28px → 15px/24px, h1 30.4 → 21.75px, 그림 318 → 334px, 틀 높이 22,112 → 16,696px였습니다. 누르면 682px로 커지고 다시 누르면 돌아가며 높이도 다시 맞춰지고, 13개 화면 모두 문서 너비 390px였습니다. 실제 휴대폰 기기 확인은 하지 않았습니다.
 
-## 0.8.62: 매거진 작성 규칙 전 항목 점검 (미배포)
+## 0.8.62 Preview 배포
+
+2026-12-11 사용자 요청으로 main `c6be941`(PR #35 머지)에서 [0.8.62 Preview](https://github.com/thisisnew/dougle/releases/tag/v0.8.62-skills-preview.1)를 공개했습니다. 0.8.30 이후 첫 GitHub 릴리스이며 0.8.31~0.8.62(GUI 스킬, 정리하기, 공유 비교, 매거진)를 묶었습니다. 마켓플레이스 설치본은 main 반영 때마다 이미 갱신됐습니다. ZIP은 `plugins/dougle/`을 `Dougle/`로, `docs/skills/install.md`를 `Dougle/INSTALL.md`로 넣은 169파일(879,208바이트)이고, git 파일 모드와 고정 시각으로 만들어 다시 만들어도 바이트가 같습니다. 필수 검사, GUI 빌드 재현, 배포 사본 일치, main CI(Python 3.12/3.13), 인증·익명 다운로드의 ZIP·체크섬 바이트 일치를 확인했습니다. 실제 브라우저 GUI 확인, 실제 모델로 매거진 호를 만드는 평가, 회사 PC 설치본 갱신은 하지 않았습니다. [패키지 검증](docs/skills/package-verification-0.8.62.json) · [릴리스](docs/skills/public-release-0.8.62.json) · [0.8.30 기록](docs/skills/package-verification-0.8.30.json)
+
+## 0.8.62: 매거진 작성 규칙 전 항목 점검
 
 2026-12-11 사용자 결정으로 매거진 문장 규칙은 스킬에 따로 두지 않고 `style_sources`(원격 작성 규칙)를 단일 기준으로 합니다. 이 PR에서 잠시 넣었던 별도 Reading flow 목록은 뺐고, 빠져 있던 항목(이유 없는 괄호 참조, 소개하지 않은 예시 값, 절 제목과 예시 불일치, 예시 결론 누락)은 원격 규칙(phrasing-style #39~42)에 들어갔습니다. 11단계 검증에 작성 규칙 전 항목 판단 점검(규칙 문서를 새로 받아 번호 체크리스트 처음~끝, 낱말 목록, 작성 가이드 문장 규칙을 하나씩 대조, 기계 스캔은 보조, `checked`에 포함)을 두고, 설명마다 이유를 본문에 적되 출처 번호·링크·섹션은 넣지 않는 규칙을 호 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)에 넣었습니다. 모델로 새 호를 만드는 평가는 하지 않았습니다.
 
-## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기 (미배포)
+## 0.8.61: 매거진 작성 중인 호, 터미널 기본 크기
 
 2026-12-11 외부 단계(실습·다듬기·게시)를 붙여 쓰는 사용자를 위해 `magazine/config.json`의 `publish`(`immediate` 기본 | `external`)를 추가했습니다. `external`이면 스킬이 index 항목에 `"state":"draft"`를 넣고 마지막 JSON 줄에도 남깁니다. 외부 도구는 게시를 마치면 그 항목의 `state`만 `"published"`로 바꿔 index를 원자적으로 교체합니다(index 규약(0.8.67에서 제거된 `dougle-magazine` 스킬 문서)). GUI `GET /api/magazine`은 게시된 호(`state` 없음·`published`)만 `issues`에 넣고 작성 중인 호는 `drafts`(날짜·호수·제목·파일)로 따로 줍니다(그 밖의 값도 draft로 취급). 목록 위 "작성 중 N건"에서 미리 보기로 열고, 상세 주소와 API는 그대로 열립니다. `today_exists`·실행 409·호수·주제 중복은 draft를 포함합니다. 진행 과정 터미널 기본 크기는 120열 × 30줄(줄 간격 1.4)이고, 로그는 `aspect-ratio: 12 / 7`로 좁은 화면에서도 비율을 유지합니다(손으로 높이를 정하면 해제). 터미널 위아래 간격은 `--gap`(16px, `.panel`과 같은 값)이고, 작업 결과 `.run .answer`는 `max-height`·내부 스크롤·끝 따라가기를 없애 전부 펼칩니다(실행 중 아래 따라가기는 터미널만). 작업 상세가 중간으로 열리던 원인인 창 따라가기(`followBottom`/`followRun`: 작업 상세·질문하기·연결·가져오기·공유·정리)와 공유 검토 패널의 `scrollIntoView`를 없앴고, `App`이 주소가 바뀔 때마다(첫 화면·새로고침 포함, `history.scrollRestoration = 'manual'`) 맨 위로 올립니다. 화면 아래의 승인·질문 카드는 `PendingCards`(MutationObserver·scroll·resize로 위치 확인)가 내용 영역(`#view`) 가운데 하단 고정 버튼으로 알리고 누르면 첫 카드로 이동·포커스합니다. 실제 브라우저 확인과 외부 도구 연동은 하지 않았습니다.
 
@@ -415,7 +423,7 @@
 
 GUI 매거진 보기는 `srcdoc` 대신 `GET /api/magazine/<날짜>`(토큰은 `?token=`)를 `src`로 불러와 호 안의 `#…` 링크가 같은 문서로 이동합니다. 틀은 높이 맞춤으로 자체 스크롤이 없으므로 부모가 틀의 hash를 읽어(hashchange와 250ms 확인) GUI 화면을 대상 위치로 스크롤하고 hash를 지워 같은 링크를 다시 눌러도 동작합니다. 서버 CSP는 `sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'`이고 스크립트는 계속 막습니다. 실제 브라우저에서의 링크 스크롤과 실제 Claude로 새 형식의 호를 만드는 평가는 하지 않았습니다(jsdom 테스트만). GUI 표시도 정리했습니다. 작업 기록 목록은 열 폭을 고정해(`table-layout: fixed`) 타입 필터나 쪽을 바꿔도 "전체"와 같은 폭을 유지하고, 제목·긴 링크·식별자를 자르지 않고 줄바꿈해 가로 스크롤이 생기지 않습니다. 작업 제목은 200자에서 자르지 않고 입력 전체(최대 4,000자)를 저장해 목록과 상세에 모두 보여 줍니다. 휴대폰 카드 제목의 3줄 제한, 지식 토픽 카드 설명의 2줄 제한, 넓은 화면 진행 과정 줄의 가로 스크롤, 봇 화면 진행 중 문의의 5건 제한도 없앴습니다. 매거진 목록·보기 화면 머리·끝난 실행의 링크는 날짜만이 아니라 "날짜 · 호수 · 제목"(예: `2026-12-11 · 1호 · 재고실사: …`)으로 호를 부릅니다. 작업의 진행 과정은 라이트·다크 테마 모두 검은 터미널 창(시각·`$`는 흐리게, 도구·오류·건너뜀·허용·종료는 색으로 구분, 긴 줄은 줄바꿈)으로 보이고, Slack 보내기 영역의 "Slack 미리보기" 탭은 "미리보기"로, "Slack에 붙여 넣기용 복사" 버튼은 복사 아이콘 버튼(성공하면 체크와 "복사됨", 실패하면 "복사 실패"를 1.8초 보여 줌)으로 바꿨습니다.
 
-## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴 (미배포)
+## 0.8.58: 매거진 스킬과 GUI 매거진 메뉴
 
 2026-12-11 `dougle-magazine` 스킬을 추가했습니다. 날짜(생략 시 오늘)마다 `~/.dougle/magazine/index.json`의 기존 호와 topic key·제목이 겹치지 않는 주제를 골라, dougle-ask 조사·근거·최신성 규약으로 확인한 내용만 단일 HTML(`<date>.html`, 형식(0.8.67에서 제거된 `dougle-magazine` 스킬 문서))로 쓰고 index를 임시 파일 후 `mv`로 교체합니다. `config.json`의 `style_sources`는 매번 새로 받아야 하며 하나라도 실패하면 호를 만들지 않습니다. 근거가 있을 때만 화면과 서버(화면 → API → 테이블 흐름·내부 API 스펙), 시스템 연계 스펙(HTTP·메시지·배치·DB 연동, 가상 예시 JSON), 개발 구현 관점(테이블·상태 흐름·ERD·키가 맞물리는 가상 예시 데이터)을 넣습니다. 모든 내용은 Dougle 경로(공통 저장소와 등록 소스)로만 조사하고, 초안 뒤 별도 검증 단계에서 사실 문장·표 행·스펙 필드·관계도 연결을 근거와 대조해 `verified: {checked, removed}`를 마지막 JSON과 index에 남깁니다. 외부 도구가 나중에 끼워 넣는 `section.walkthrough`(data: PNG/JPEG 스크린샷)를 허용 형식으로 두었고 스킬은 이를 만들지 않습니다.
 

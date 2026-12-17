@@ -1,0 +1,23 @@
+{
+  "tag": "v0.8.62-skills-preview.1",
+  "source": "c6be941199e90cf4985c669b355c34f65d0558b4",
+  "ci": "https://github.com/thisisnew/dougle/actions/runs/48723509392",
+  "ciStatus": "PASS Python 3.12 and 3.13",
+  "authenticatedDownload": "PASS ZIP/checksum byte-for-byte",
+  "anonymousDownload": "PASS ZIP/checksum byte-for-byte",
+  "assets": [
+    {
+      "name": "Dougle_Skills_0.8.62.zip",
+      "bytes": 879208,
+      "sha256": "3e1676b2c876bf97c13a99ab3ae4a8dc4fa3ef0cc7f7d7725094d7ea1e9b6a75",
+      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.62-skills-preview.1/Dougle_Skills_0.8.62.zip"
+    },
+    {
+      "name": "Dougle_Skills_0.8.62_SHA256SUMS",
+      "bytes": 91,
+      "sha256": "8ca63c62664c82eb671f7fee2236e28f5b5c4f7e3a65b648652acb79e0d49d18",
+      "url": "https://github.com/thisisnew/dougle/releases/download/v0.8.62-skills-preview.1/Dougle_Skills_0.8.62_SHA256SUMS"
+    }
+  ],
+  "companyAcceptance": "NOT_RUN; GUI in a real browser and magazine issues from a real model are not evaluated"
+}
