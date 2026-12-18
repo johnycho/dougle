@@ -6,6 +6,7 @@ import argparse
 import errno
 import signal
 import sys
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -13,11 +14,18 @@ from . import __version__
 from . import tailnet as tailscale
 from .runs import DEFAULT_ALLOWED_TOOLS, Runner, drop_orca_env
 from .runstore import RunStore
+from .selfupdate import PACKAGE, install_folder, moved_path, prune_old_installs, running_from_plugin
 from .server import App, serve, url, wait_forever
 from .store import Store
 from .token import TokenError, load_or_create
 
 DEFAULT_PORT = 8765
+
+
+def _prune_old_installs() -> None:
+    removed = prune_old_installs(Path.home())
+    if removed:
+        print(f"예전 버전 설치 폴더 {len(removed)}개를 정리했습니다: {', '.join(removed)}", flush=True)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -73,6 +81,9 @@ def cli(argv: list[str] | None = None) -> int:
         except (OSError, TokenError) as exc:
             print(f"접속 토큰을 준비하지 못했습니다: {exc}", file=sys.stderr)
             return 1
+    # A GUI restarted by an older version may still point --bot-bin into that version's install folder.
+    if running_from_plugin(Path.home()):
+        args.bot_bin = moved_path(args.bot_bin, install_folder(PACKAGE))
     app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval,
               home=args.home, remote_hosts=tailnet.hosts if tailnet else (),
               remote_path=tailscale.PATH if tailnet else "")
@@ -105,6 +116,8 @@ def cli(argv: list[str] | None = None) -> int:
     if token:
         print("이 주소는 즐겨찾기해 두고 계속 쓸 수 있습니다. 다른 사람에게 공유하지 마세요.", flush=True)
     print("종료하려면 Ctrl+C 를 누르세요.", flush=True)
+    # Running from a plugin install, remove the version folders an update left behind (not one still in use).
+    threading.Thread(target=_prune_old_installs, daemon=True).start()
     if runner.claude_path() is None:
         print("경고: Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.", file=sys.stderr)
     if not args.no_browser:

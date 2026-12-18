@@ -2,7 +2,15 @@ import threading
 
 import pytest
 
-from dougle_gui.selfupdate import GuiUpdateError, GuiUpdates, plugin_assets, restart_args, running_from_plugin
+from dougle_gui.selfupdate import (
+    GuiUpdateError,
+    GuiUpdates,
+    install_folder,
+    plugin_assets,
+    prune_old_installs,
+    restart_args,
+    running_from_plugin,
+)
 
 from .helpers import request
 
@@ -110,3 +118,40 @@ def test_gui_restart_endpoint(server):
             409, {"error": "gui_update_runs_active", "detail": ""})
     finally:
         app.runner.cancel(run.id)
+
+
+def test_prune_old_installs_removes_the_other_versions_but_one_a_process_runs_from(tmp_path):
+    old, _ = install(tmp_path, "0.8.30")
+    busy, _ = install(tmp_path, "0.8.31")
+    current, package = install(tmp_path, "0.8.32")
+    (current.parent / "notes").mkdir()
+    def commands():
+        return [f"bash {busy}/skills/dougle-bot/scripts/bot.sh run"]
+
+    assert prune_old_installs(tmp_path, package, commands) == ["0.8.30"]
+    assert not old.exists() and busy.exists() and current.exists() and (current.parent / "notes").exists()
+
+
+def test_prune_old_installs_does_nothing_outside_a_plugin_install(tmp_path):
+    old, _ = install(tmp_path, "0.8.30")
+    checkout = tmp_path / "src" / "dougle_gui"
+    checkout.mkdir(parents=True)
+    assert prune_old_installs(tmp_path, checkout, lambda: []) == []
+    assert old.exists()
+
+
+def test_restart_moves_a_bot_bin_inside_any_old_install_to_the_new_one(tmp_path):
+    oldest, _ = install(tmp_path, "0.8.29")
+    old, old_package = install(tmp_path, "0.8.30")
+    new, new_package = install(tmp_path, "0.8.31")
+    for folder in (oldest, old, new):
+        bot = folder / "skills" / "dougle-bot" / "scripts"
+        bot.mkdir(parents=True)
+        (bot / "bot.sh").write_text("", encoding="utf-8")
+    assert install_folder(old_package) == old
+    for given in (old, oldest):
+        args = restart_args(["--bot-bin", str(given / "skills/dougle-bot/scripts/bot.sh"), "--port", "8765"], 8765,
+                            install_folder(new_package))
+        assert args[:2] == ["--bot-bin", str(new / "skills/dougle-bot/scripts/bot.sh")]
+    # a bot outside the plugin cache stays as given
+    assert restart_args(["--bot-bin", "/usr/local/bin/dougle-bot"], 1, new)[:2] == ["--bot-bin", "/usr/local/bin/dougle-bot"]

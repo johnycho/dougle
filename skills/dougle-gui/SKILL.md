@@ -60,7 +60,7 @@ A `claude` found outside PATH (for example `~/.claude/local/claude`) counts as o
 
 ## Updates
 
-The GUI runs from the plugin's install folder. Its sidebar checks the marketplace for a newer plugin version every minute. Updating there updates the plugin (all Dougle skills) and restarts the GUI on the new folder; skills use the new version from their next run. After a `claude plugin update` in a terminal, the sidebar offers a GUI restart instead.
+The GUI runs from the plugin's install folder. Its sidebar checks the marketplace for a newer plugin version every minute. Updating there updates the plugin (all Dougle skills) and restarts the GUI on the new folder; skills use the new version from their next run. After a `claude plugin update` in a terminal, the sidebar offers a GUI restart instead. Once the GUI starts from an install folder, it removes the plugin's other version folders in the cache, keeping one that a running process (such as the Slack bot) still uses; a Claude session opened before the update may then fail to read a Dougle skill until it is restarted.
 
 ## Boundaries
 
