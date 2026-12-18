@@ -1,5 +1,14 @@
 # 작업 인계
 
+## 0.8.93: GUI 하위 프로그램에 Orca 환경변수를 넘기지 않음
+
+2026-12-18 요청입니다.
+- **현상:** Orca 터미널(예: codex 창)에서 GUI를 띄우면 GUI가 그 창의 `ORCA_PANE_KEY`·`ORCA_TAB_ID`·`ORCA_AGENT_HOOK_*` 등을 물려받습니다. GUI가 실행한 claude가 이 값을 그대로 받으면 Orca의 claude 훅이 그 실행을 원래 창의 세션으로 보고해, codex 창이 claude로 바뀌어 보이고 마지막 요청이 GUI 실행 내용으로 덮였습니다.
+- **수정:**
+  - `main.cli`가 시작할 때 `os.environ`에서 `ORCA_`로 시작하는 키를 모두 지웁니다(`runs.drop_orca_env`). claude·gh·dougle-bot·osascript 실행과 자체 업데이트 재시작(`os.execve`)이 모두 `os.environ`을 복사하므로 한곳에서 막힙니다.
+  - 환경을 따로 만들어 넘기는 유일한 곳인 `Runner.start`(claude 실행)도 `ORCA_` 키를 빼고 만듭니다. 명령줄 진입점 없이 `Runner`를 쓰는 경우까지 막기 위해서입니다.
+- **확인:** `test_main.py`(시작 후 `ORCA_` 키가 없고 다른 변수는 남음)와 `test_runs.py`(claude에 넘기는 env에 `ORCA_` 키가 없음) 시험을 추가했습니다. 실제 Orca 창에서 GUI를 띄워 보는 확인은 하지 않았습니다.
+
 ## 0.8.92 Preview 배포
 
 2026-12-17 사용자 요청으로 main `b08dfe8`(PR #66 머지)에서 [0.8.92 Preview](https://github.com/thisisnew/dougle/releases/tag/v0.8.92-skills-preview.1)를 공개했습니다. 0.8.63~0.8.92(도메인 리뷰 스킬 세 개, 원격 코드 근거, 개인 Slack 답글 서명, GUI 매거진 보기·Slack 붙여넣기 등)를 묶었습니다. 마켓플레이스 설치본은 main 반영 때마다 이미 갱신됐습니다. ZIP은 0.8.62와 같은 방식(`plugins/dougle/`을 `Dougle/`로, `docs/skills/install.md`를 `Dougle/INSTALL.md`로, git 파일 모드, 고정 시각, deflate 9)으로 만든 179파일(960,871바이트)입니다. 같은 빌더가 `c6be941`에서 0.8.62 ZIP을 바이트 그대로 다시 만드는 것을 먼저 확인했고, 0.8.92 ZIP도 다시 만들어 바이트가 같습니다. 필수 검사, 플러그인 검증 두 경로, GUI 빌드 재현, 배포 사본·봇 런타임 체크섬 일치, main CI(Python 3.12/3.13), 인증·익명 다운로드의 ZIP·체크섬 바이트 일치를 확인했습니다. 실제 브라우저 GUI 확인, 실제 모델로 리뷰·답변 행동을 평가하는 일, 회사 PC 설치본 갱신은 하지 않았습니다. [패키지 검증](docs/skills/package-verification.json) · [릴리스](docs/skills/public-release.json) · [0.8.62 기록](docs/skills/package-verification-0.8.62.json) · [0.8.30 기록](docs/skills/package-verification-0.8.30.json)
