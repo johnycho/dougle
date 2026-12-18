@@ -629,3 +629,23 @@ def test_the_runs_route_searches_with_q(server):
     assert "snippet" not in request(app, "GET", "/api/runs")[1][0]
     assert {r["id"] for r in request(app, "GET", "/api/runs")[1]} == {one.id, two.id}
     assert request(app, "GET", "/api/runs?q=" + "x" * 5000)[1] == []
+
+
+def test_a_run_does_not_pass_on_orca_terminal_variables(monkeypatch, tmp_path):
+    from dougle_gui import runs
+
+    # A Runner used without the command line entry point still leaves Orca's terminal variables out of claude's env.
+    monkeypatch.setenv("ORCA_PANE_KEY", "tab-1:pane-2")
+    monkeypatch.setenv("ORCA_AGENT_HOOK_ENDPOINT", "http://127.0.0.1:4567")
+    monkeypatch.setenv("DOUGLE_KEEP_ME", "1")
+    seen = {}
+
+    def popen(argv, **kwargs):
+        seen.update(kwargs["env"])
+        raise OSError("not started")
+
+    monkeypatch.setattr(runs.subprocess, "Popen", popen)
+    with pytest.raises(RunError):
+        Runner(claude_bin="claude", workdir=tmp_path).start("ask", "회송 흐름")
+    assert seen and not [key for key in seen if key.startswith("ORCA_")]
+    assert seen["DOUGLE_KEEP_ME"] == "1" and "MCP_TOOL_TIMEOUT" in seen

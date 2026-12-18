@@ -218,6 +218,19 @@ FIX_APPLY_TEXT = (
 )
 
 
+# Variables an Orca terminal gives its own agent (ORCA_PANE_KEY, ORCA_AGENT_HOOK_*, ...). The claude the GUI starts
+# would otherwise report its run to Orca as that terminal's session and replace the agent and last request it shows.
+ORCA_ENV_PREFIX = "ORCA_"
+
+
+def drop_orca_env(environ=os.environ) -> list[str]:
+    """Remove every ORCA_ variable, so no process the GUI starts belongs to the terminal that started the GUI."""
+    dropped = [key for key in environ if key.startswith(ORCA_ENV_PREFIX)]
+    for key in dropped:
+        del environ[key]
+    return dropped
+
+
 def _proposal(item) -> dict | None:
     """A fix proposal (from a fix run's file or a plan item's `proposal`) reduced to its fields, or None if malformed.
 
@@ -976,7 +989,9 @@ class Runner:
                 source=source,
             )
             # The approval tool call waits for a person; keep Claude from timing it out first.
-            env = {**os.environ, "MCP_TOOL_TIMEOUT": str(int((self.approval_timeout + 60) * 1000))}
+            # Also leave out Orca's terminal variables here, for a Runner started without the command line entry point.
+            env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
+            env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
             try:
                 run.process = subprocess.Popen(
                     run.argv,
