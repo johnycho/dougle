@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__
 from . import tailnet as tailscale
-from .runs import DEFAULT_ALLOWED_TOOLS, Runner
+from .runs import DEFAULT_ALLOWED_TOOLS, Runner, drop_orca_env
 from .runstore import RunStore
 from .server import App, serve, url, wait_forever
 from .store import Store
@@ -50,6 +50,8 @@ def parser() -> argparse.ArgumentParser:
 
 def cli(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
+    # Every child (claude, gh, dougle-bot, a self-update restart) copies os.environ, so clearing it here covers them all.
+    drop_orca_env()
     runner = Runner(
         claude_bin=args.claude_bin,
         allowed_tools=tuple(dict.fromkeys([*DEFAULT_ALLOWED_TOOLS, *args.allow_tool])),

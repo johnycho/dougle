@@ -32,3 +32,18 @@ def test_a_refused_serve_falls_back_to_this_pc(monkeypatch, tmp_path, capsys):
                        serve=_raise("tailscale_serve_failed"), unserve=lambda: turned_off.append(True))
     assert code == 0 and turned_off
     assert "(Tailscale 없음): tailscale_serve_failed" in out and "pc.tail1.ts.net" not in out
+
+
+def test_the_gui_forgets_the_orca_terminal_it_was_started_from(monkeypatch, tmp_path, capsys):
+    import os
+
+    # Started from an Orca terminal, the claude runs the GUI starts must not report to that terminal's session.
+    for key in [key for key in os.environ if key.startswith("ORCA_")]:
+        monkeypatch.setenv(key, os.environ[key])  # restored after the test
+    monkeypatch.setenv("ORCA_PANE_KEY", "tab-1:pane-2")
+    monkeypatch.setenv("ORCA_AGENT_HOOK_PORT", "4567")
+    monkeypatch.setenv("DOUGLE_KEEP_ME", "1")
+    code, _ = _start(monkeypatch, tmp_path, capsys, discover=_raise("tailscale_missing"))
+    assert code == 0
+    assert not [key for key in os.environ if key.startswith("ORCA_")]
+    assert os.environ["DOUGLE_KEEP_ME"] == "1"
