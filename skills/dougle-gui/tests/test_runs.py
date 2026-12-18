@@ -631,7 +631,7 @@ def test_the_runs_route_searches_with_q(server):
     assert request(app, "GET", "/api/runs?q=" + "x" * 5000)[1] == []
 
 
-def test_a_run_does_not_pass_on_orca_terminal_variables(monkeypatch, tmp_path):
+def test_a_run_does_not_pass_on_orca_terminal_variables(monkeypatch, fake_claude, tmp_path):
     from dougle_gui import runs
 
     # A Runner used without the command line entry point still leaves Orca's terminal variables out of claude's env.
@@ -646,6 +646,6 @@ def test_a_run_does_not_pass_on_orca_terminal_variables(monkeypatch, tmp_path):
 
     monkeypatch.setattr(runs.subprocess, "Popen", popen)
     with pytest.raises(RunError):
-        Runner(claude_bin="claude", workdir=tmp_path).start("ask", "회송 흐름")
+        Runner(claude_bin=str(fake_claude[0]), workdir=tmp_path).start("ask", "회송 흐름")
     assert seen and not [key for key in seen if key.startswith("ORCA_")]
     assert seen["DOUGLE_KEEP_ME"] == "1" and "MCP_TOOL_TIMEOUT" in seen
