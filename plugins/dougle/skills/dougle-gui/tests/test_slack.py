@@ -314,6 +314,19 @@ def test_send_needs_a_target_saved_destinations_and_a_finished_ask(slack_app):
     assert request(app, "POST", "/api/runs/000000000000/slack-send", body={"destinations": [dest["#qna"]], "text": "x"})[0] == 404
 
 
+def test_an_ask_started_over_the_api_may_send_and_its_sends_show_on_the_run(slack_app):
+    from dougle_gui.runs import SLACK_WRITE_TOOLS
+    app, _, _ = slack_app
+    status, run, _ = request(app, "POST", "/api/runs", body={"kind": "ask", "input": "SENDS_TOO 회송 흐름",
+                                                             "source": "3qna"})
+    assert status == 201
+    argv = app.runner.runs[run["id"]].argv
+    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--allowedTools") + 1].split(","))
+    sends = wait_sends(app, run["id"], 2)
+    assert sends[0]["kind"] == "slack_send" and sends[0]["permalink"].startswith("https://kurly.slack.com/")
+    assert sends[1]["kind"] == "slack_send_uncertain"
+
+
 def test_send_links_are_read_from_the_runs_json_answer():
     from dougle_gui.server import send_links
     ok = "https://kurly.slack.com/archives/CQNA0001/p1796370824816579"

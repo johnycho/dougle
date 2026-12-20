@@ -97,6 +97,18 @@ out({{"type": "user", "message": {{"content": [
     {{"type": "tool_result", "is_error": True, "content": "denied"}}]}}}})
 print("warning line", file=sys.stderr, flush=True)
 out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "답변 초안"}}]}}}})
+if "SENDS_TOO" in prompt:
+    # Three send calls: one sent with its link, one refused by the hook, one whose result has no link.
+    send = "mcp__claude_ai_Slack__slack_send_message"
+    for i, channel in enumerate(("UME00001", "CQNA0001", "UME00001")):
+        out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": f"toolu_{{i}}", "name": send,
+             "input": {{"channel_id": channel, "message": "답\\n\\n**✦ dougle**"}}}}]}}}})
+    out({{"type": "user", "message": {{"content": [
+        {{"type": "tool_result", "tool_use_id": "toolu_0",
+          "content": [{{"type": "text", "text": "Message sent: https://kurly.slack.com/archives/D0123ABCD/p1796370824816579"}}]}},
+        {{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": True,
+          "content": "PreToolUse:mcp hook error: denied this tool"}},
+        {{"type": "tool_result", "tool_use_id": "toolu_2", "content": "ok"}}]}}}})
 if "FAIL" in prompt:
     out({{"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "",
          "session_id": "11111111-2222-3333-4444-555555555555"}})

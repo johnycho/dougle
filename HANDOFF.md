@@ -1,5 +1,17 @@
 # 작업 인계
 
+## 0.8.95: GUI 질문 실행에서 Slack 쓰기 도구를 막지 않음
+
+2026-12-20 요청입니다.
+- **현상:** 0.8.92 부터 GUI 질문(ask) 실행은 Slack 쓰기 도구를 모두 막고, 개인 계정 전송은 답변 정리(compose) → 전송(send, 서명·미리보기 hook) 단계로만 했습니다. 그래서 3qna 채널 문의 중계(`inbound-rules/tools/dougle-relay/relay.py`)가 질문 → 정리 → 전송을 1분 점검마다 한 단계씩 밟게 되어 주인 DM 이 늦어졌습니다.
+- **결정:** 주인이 예전처럼 질문 실행 한 번에 DM 전송까지 되도록, 옵션 없이 모든 질문 실행에서 Slack 쓰기 도구를 허용하기로 했습니다(채널 제한·서명 hook 을 두는 안과 옵트인 안은 주인이 고르지 않았습니다).
+- **수정:**
+  - 질문 실행과 후속 질문(`kind=ask`, phase `run`)은 `SLACK_WRITE_TOOLS` 를 `--disallowedTools` 에서 빼고 `--allowedTools` 에 넣습니다. 승인 카드 없이 바로 쓸 수 있습니다. 다른 종류(connect·fetch·publish·remove)는 이전처럼 Slack 쓰기 도구를 받지 않습니다.
+  - 질문 프롬프트 끝에 `SLACK_WRITE_NOTE`(요청이 보내라고 한 경우에만, 요청이 정한 곳에만, 개인 계정 답변 규칙·마지막 줄 `**✦ dougle**`)를 붙입니다. 서명은 안내일 뿐 hook 으로 검사하지 않습니다.
+  - 질문 실행이 `slack_send_message` 로 보낸 메시지는 도구 결과의 메시지 링크를 읽어 그 실행의 `slack_send` 이벤트로 남깁니다(실행 요약의 `sends`). 거절·인증 오류 결과는 보내지 않은 것으로 보고 빼며, 링크 없는 결과는 `slack_send_uncertain` 으로 남깁니다. 다른 Slack 쓰기 도구(초안·예약·캔버스·반응)는 기록하지 않습니다.
+  - 유지: 답변 정리(compose) 단계는 Slack 쓰기 도구를 계속 막습니다. 보내기 패널의 전송(send) 단계는 `slack_send_message` 하나와 서명·미리보기 hook 을 그대로 씁니다.
+- **확인:** `test_runs.py`·`test_slack.py`·`test_server.py` 를 바꾸고 더했습니다(질문 실행 허용·다른 종류 차단·compose 차단·send hook 유지·보낸 링크 기록·거절 제외·링크 없음 불확실). 가짜 claude 로만 확인했고 실제 Slack 전송은 하지 않았습니다. relay.py 는 GUI 배포 뒤 따로 바꿉니다.
+
 ## 0.8.94: GUI 가 업데이트 뒤 예전 버전 설치 폴더를 정리함
 
 2026-12-18 요청입니다.

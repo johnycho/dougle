@@ -10,6 +10,7 @@ from dougle_gui.runs import (
     GUI_NOTE_NO_ASK,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
+    SLACK_WRITE_NOTE,
     SLACK_WRITE_TOOLS,
     Run,
     RunError,
@@ -82,10 +83,11 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
         assert expected in kinds
     assert any(e["kind"] == "stderr" for e in run.events)
     argv = calls()[0]
-    assert argv[argv.index("-p") + 1] == "/dougle:dougle-ask 회송 흐름"
-    assert argv[argv.index("--allowedTools") + 1] == ",".join(DEFAULT_ALLOWED_TOOLS)
+    assert argv[argv.index("-p") + 1] == f"/dougle:dougle-ask 회송 흐름\n\n{SLACK_WRITE_NOTE}"
+    # An ask may write to Slack itself.
+    assert argv[argv.index("--allowedTools") + 1] == ",".join((*DEFAULT_ALLOWED_TOOLS, *SLACK_WRITE_TOOLS))
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
-    assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion", *SLACK_WRITE_TOOLS}
+    assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
     assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
@@ -98,7 +100,8 @@ def test_follow_up_ask_resumes_session(fake_claude, tmp_path):
     second = wait(runner.start("ask", "이어서", session=first.session))
     argv = calls()[1]
     assert argv[argv.index("--resume") + 1] == first.session
-    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--disallowedTools") + 1].split(","))
+    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--allowedTools") + 1].split(","))
+    assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--disallowedTools") + 1].split(","))
     assert second.parent == first.id and second.summary()["root"] == first.id
     third = wait(runner.start("ask", "또 이어서", session=second.session))
     assert third.parent == second.id and third.summary()["root"] == first.id
@@ -582,6 +585,59 @@ def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_pat
     assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
     with pytest.raises(RunError):
         runner.send_slack(sending.id, [])
+
+
+def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_claude, tmp_path):
+    from dougle_gui.runs import SLACK_SEND_TOOL
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    ask = wait(runner.start("ask", "회송 조건"))
+    assert "**✦ dougle**" in calls()[-1][calls()[-1].index("-p") + 1]
+    # Other kinds never get the Slack write tools.
+    wait(runner.start("connect", "/work/rts"))
+    argv = calls()[-1]
+    assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--allowedTools") + 1].split(","))
+    assert SLACK_WRITE_NOTE not in argv[argv.index("-p") + 1]
+    # The compose step only writes the text; the send step keeps only the send tool behind its signature hook.
+    wait(runner.compose_slack(ask.id))
+    argv = calls()[-1]
+    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--disallowedTools") + 1].split(","))
+    assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--allowedTools") + 1].split(","))
+    wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "C0123ABCD", "thread_ts": None,
+                                     "text": "답\n\n**✦ dougle**"}]))
+    argv = calls()[-1]
+    assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",") and "--settings" in argv
+    assert set(SLACK_WRITE_TOOLS) - {SLACK_SEND_TOOL} <= set(argv[argv.index("--disallowedTools") + 1].split(","))
+
+
+def test_the_messages_an_ask_sent_are_recorded_with_their_links(fake_claude, tmp_path):
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    run = wait(runner.start("ask", "SENDS_TOO 회송"))
+    sends = run.summary()["sends"]
+    # The refused call sent nothing and is left out; the result without a link might have sent and stays uncertain.
+    assert [s["kind"] for s in sends] == ["slack_send", "slack_send_uncertain"]
+    assert sends[0]["permalink"] == "https://kurly.slack.com/archives/D0123ABCD/p1796370824816579"
+    assert sends[0]["channel"] == "UME00001" and sends[0]["destination"]["type"] == "user"
+    assert sends[1]["error"] == "no_link"
+    # Another kind never records a send, whatever its tools did.
+    assert not wait(runner.start("connect", "SENDS_TOO /work")).summary()["sends"]
+
+
+def test_slack_sends_pairs_each_send_call_with_its_result():
+    from dougle_gui.runs import SLACK_SEND_TOOL, slack_sends
+    calls = {}
+    use = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "a", "name": SLACK_SEND_TOOL, "input": {"channel_id": "C1AB", "thread_ts": "1.2"}},
+        {"type": "tool_use", "id": "b", "name": "Read", "input": {}}]}}
+    assert slack_sends(json.dumps(use), calls) == [] and set(calls) == {"a"}
+    link = "https://x.slack.com/archives/C1AB/p1796370824816579?thread_ts=1.2"
+    result = {"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "b", "content": link},
+        {"type": "tool_result", "tool_use_id": "a", "content": json.dumps({"permalink": link})}]}}
+    assert slack_sends(json.dumps(result), calls) == [
+        {"id": "a", "channel": "C1AB", "thread_ts": "1.2", "permalink": link}]
+    assert slack_sends("not json", calls) == []
 
 
 def test_the_history_search_keeps_whole_jobs_any_run_of_which_holds_every_word():

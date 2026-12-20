@@ -139,6 +139,12 @@ SLACK_SEND_TEXT = (
     "마세요. 목록 밖의 곳에는 보내지 마세요. 한 대상이 실패해도 나머지는 보냅니다. 끝나면 설명 없이 JSON 객체 하나로만 "
     "답하세요: {{\"<대상 키>\": \"<보낸 메시지 링크>\" 또는 null}}."
 )
+# An ask run may use every Slack write tool, so an automation can answer and DM in one run. Nothing else checks those
+# writes, so the note asks for the personal-account rules; the messages it sends are recorded on the run.
+SLACK_WRITE_NOTE = (
+    "이 실행에서는 요청이 Slack에 보내라고 한 경우 Slack 쓰기 도구를 쓸 수 있습니다. 요청이 정한 곳에만 보내고, 개인 계정으로 "
+    "보내는 메시지는 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 **✦ dougle** 서명)을 따르세요."
+)
 PLAN_FORMAT = "dougle-publish-plan/v1"
 PLAN_GROUPS = ("add", "remove", "kept")
 MAX_PLAN_ITEMS = 2000
@@ -492,6 +498,48 @@ def translate(line: str) -> list[dict]:
     return events
 
 
+_SENT_LINK = re.compile(r"https://[a-z0-9-]+\.slack\.com/archives/[A-Z0-9]+/p\d{16}[^\s\"'<>)\]]*")
+# An error result that says the call was refused means nothing went out; anything else without a link might have.
+_NOT_SENT = re.compile(r"hook|denied|permission|not allowed|거절|거부|invalid|not_in_channel|channel_not_found|"
+                       r"no such tool|needs authentication", re.I)
+
+
+def slack_sends(line: str, calls: dict[str, dict]) -> list[dict]:
+    """Send tool calls of one stream-json line: a call is remembered by its id, and its result gives the outcome.
+
+    An outcome is {"id", "channel", "thread_ts", "permalink"} for a sent message, or with "error" instead of a link
+    when the result has none (a result that says it was refused is left out: nothing was sent)."""
+    try:
+        data = json.loads(line)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict) or data.get("type") not in ("assistant", "user"):
+        return []
+    outcomes = []
+    for part in (data.get("message") or {}).get("content") or []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "tool_use" and part.get("name") == SLACK_SEND_TOOL:
+            given = part.get("input") if isinstance(part.get("input"), dict) else {}
+            calls[str(part.get("id") or len(calls))] = {
+                "channel": str(given.get("channel_id") or ""),
+                "thread_ts": given.get("thread_ts") if isinstance(given.get("thread_ts"), str) else None}
+        elif part.get("type") == "tool_result" and str(part.get("tool_use_id") or "") in calls:
+            call = calls[str(part["tool_use_id"])]
+            content = part.get("content")
+            text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
+            link = _SENT_LINK.search(text.replace("\\/", "/"))
+            outcome = {"id": str(part["tool_use_id"]), **call}
+            if part.get("is_error") or not link:
+                if part.get("is_error") and _NOT_SENT.search(text):
+                    continue
+                outcome["error"] = "tool_error" if part.get("is_error") else "no_link"
+            else:
+                outcome["permalink"] = link.group(0)
+            outcomes.append(outcome)
+    return outcomes
+
+
 def restore(data: dict) -> Run:
     """A run read back from its record. Its process is gone: a run that was going is `interrupted`, and an
     approval card it was waiting on is closed as denied, so nothing on the page waits for an answer."""
@@ -702,10 +750,13 @@ class Runner:
                 raise RunError("resume_not_allowed")
         # A follow-up of another kind is the user's own instruction to the same session, not a new skill call.
         prompt = build_prompt(kind, text) if session is None or kind == "ask" else " ".join(text.split())
-        # Personal Slack writes go through the signed send panel, including after a follow-up.
-        blocked: tuple[str, ...] = SLACK_WRITE_TOOLS if kind == "ask" else ()
+        blocked: tuple[str, ...] = ()
         ask: tuple[str, ...] = ()
         phase = "run"
+        if kind == "ask":
+            # An ask, a follow-up included, may write to Slack itself (an automation answers and DMs in one run).
+            return self._launch(kind, title or text, phase, f"{prompt}\n\n{SLACK_WRITE_NOTE}", session=session,
+                                blocked=blocked, parent=parent, source=source, allow=SLACK_WRITE_TOOLS)
         if kind == "publish":
             # Every publish run started here, a follow-up after a confirmation included, is only a preparation;
             # remote writes happen only through confirm_publish.
@@ -1038,7 +1089,13 @@ class Runner:
                     noticed.add(name)
                     run.emit(connector_needed(name, down.get(name, "failed")))
 
+        # An ask's own Slack messages; the send step's are recorded on its ask by the server instead.
+        records_sends = run.kind == "ask" and run.phase == "run"
+        calls: dict[str, dict] = {}
         for line in run.process.stdout:
+            if records_sends:
+                for outcome in slack_sends(line, calls):
+                    self._record_send(run, outcome, len(calls))
             for event in translate(line):
                 if event["kind"] == "connectors":
                     down = event["down"]
@@ -1069,6 +1126,21 @@ class Runner:
                 run.status = "done" if run.outcome == "done" and code == 0 else "failed"
         run.finished = time.time()
         run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
+        self.store.save(run)
+
+    def _record_send(self, run: Run, outcome: dict, count: int) -> None:
+        """A message the run sent by itself, recorded like the send panel's: a link, or uncertain when none came back."""
+        channel = outcome["channel"]
+        destination = {"id": f"ask-{channel}-{outcome.get('thread_ts') or 'message'}", "name": channel,
+                       "type": "thread" if outcome.get("thread_ts") else "user" if channel[:1] in "UW" else "channel",
+                       "target": channel}
+        record = {"destination": destination, "thread_ts": outcome.get("thread_ts"), "sources": False, "resend": False,
+                  "delivery_id": f"ask-{run.id}-{outcome['id'][-12:] or count}"}
+        if outcome.get("permalink"):
+            run.emit({"kind": "slack_send", **record, "channel": outcome["channel"], "parts": 1,
+                      "permalink": outcome["permalink"], "duplicate": False})
+        else:
+            run.emit({"kind": "slack_send_uncertain", **record, "error": outcome.get("error") or "no_link"})
         self.store.save(run)
 
     def cancel(self, run_id: str) -> Run:

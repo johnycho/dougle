@@ -78,7 +78,7 @@ def test_run_lifecycle_over_http_and_sse(server):
     detail = request(app, "GET", f"/api/runs/{run['id']}")[1]
     assert detail["status"] == "done" and detail["result"] == "최종 답변입니다."
     assert request(app, "GET", "/api/runs")[1][0]["id"] == run["id"]
-    assert calls()[0][calls()[0].index("-p") + 1] == "/dougle:dougle-ask 회송 흐름"
+    assert calls()[0][calls()[0].index("-p") + 1].startswith("/dougle:dougle-ask 회송 흐름\n\n")
 
 
 def test_run_request_validation(server):
