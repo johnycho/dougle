@@ -29,11 +29,12 @@ const posts = (calls: { url: string; method: string }[], url: string) => calls.f
 
 describe('agent status', () => {
   it.each([
-    ['claude', 'opus', 'Opus (자동)'],
+    ['claude', 'claude-fable-5-2', 'Fable 5.2'],
+    ['claude', 'opus', '버전 선택'],
     ['claude', 'claude-opus-5-5', 'Opus 5.5'],
     ['claude', 'claude-sonnet-4-20250514', 'Sonnet 4'],
     ['claude', 'claude-3-5-haiku-20241022', 'Haiku 3.5'],
-    ['claude', 'custom-opus-5-5', 'custom-opus-5-5'],
+    ['claude', 'custom-opus-5-5', '버전 선택'],
     ['codex', 'opus', 'opus'],
   ])('shows %s model %s in both tables', async (agent, model, label) => {
     stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent, agent_status: { ...WHO.claude, model } } });
@@ -45,7 +46,7 @@ describe('agent status', () => {
       expect(table.previousElementSibling?.textContent).toBe('Agent');
       expect(table.nextElementSibling).toBeNull();
       expect(table.querySelector('.agent-model')?.textContent).toBe(label);
-      expect(table.querySelector('.agent-model')?.getAttribute('title')).toBe(model);
+      expect(table.querySelector('.agent-model')?.getAttribute('title')).toBe(label === '버전 선택' ? label : model);
     });
   });
 
@@ -69,7 +70,7 @@ describe('agent status', () => {
   });
 
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
-    const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
+    const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { claude: ['claude-opus-5-5'], codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
     const saved = { ...initial, agent: 'codex', slack: 'configured', models: { codex: 'gpt-test' },
       agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test' } };
@@ -77,7 +78,8 @@ describe('agent status', () => {
     const stale = later<typeof config>();
     let requests = 0;
     stubFetch({ ...BASE, '/api/config': () => ++requests === 1 ? config : stale.promise,
-      '/api/agent-settings': body => (body as {agent?: string})?.agent === 'codex' ? saved : initial });
+      '/api/agent-settings': body => (body as {agent?: string})?.agent === 'codex' ? saved : body
+        ? { ...initial, models: { claude: 'claude-opus-5-5' }, agent_status: { ...WHO.claude, model: 'claude-opus-5-5' } } : initial });
 
     const { container } = render(<StatusFoot />);
     await flush();
@@ -91,7 +93,7 @@ describe('agent status', () => {
     expect(card.previousElementSibling?.id).toBe('plugin');
     expect(card.nextElementSibling?.querySelector('#env-store')).toBeTruthy();
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Claude v2.0.0');
-    expect(row.querySelector('.agent-model')?.textContent).toBe('CLI 기본 모델');
+    expect(row.querySelector('.agent-model')?.textContent).toBe('버전 선택');
     expect(row.getAttribute('title')).toBe(WHO.claude.path);
 
     fireEvent.keyDown(summary, { key: 'Enter' });
@@ -125,8 +127,12 @@ describe('agent status', () => {
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     fireEvent.change(agent, { target: { value: 'claude' } });
+    expect(form.getByRole('button', { name: '저장' })).toHaveProperty('disabled', true);
+    fireEvent.change(model, { target: { value: 'claude-opus-5-5' } });
     fireEvent.click(form.getByRole('button', { name: '저장' }));
     await flush();
+    expect(row.querySelector('.agent-model')?.textContent).toBe('Opus 5.5');
+    expect(disclosure.querySelector('.agent-model')?.textContent).toBe('Opus 5.5');
     expect(slack.textContent).toBe('Slack연결됨');
     expect(button('slack-connect').textContent).toBe('재연결');
     fireEvent.keyDown(model, { key: 'Escape' });
@@ -244,5 +250,32 @@ describe('Slack 연결 button', () => {
     await flush();
     expect(posts(calls, '/api/slack/connect')).toBe(1);
     expect(button('slack-connect').disabled).toBe(false);
+  });
+});
+
+describe('Dougle 업데이트', () => {
+  it.each(['claude', 'codex'])('confirms both targets once for %s', async agent => {
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirm);
+    const state = { installed: '1.0.0', latest: '1.0.1', plan: 'checked', update_available: true,
+      targets: { Claude: { installed: '1.0.0', update_available: true }, Codex: { installed: '1.0.1' } } };
+    const calls = stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent }, '/api/plugin': state,
+      '/api/plugin/update': { targets: { Claude: { installed: '1.0.0', result: '실패' }, Codex: { installed: '1.0.1', result: '최신' } } } });
+    const { container } = render(<StatusFoot />);
+    await flush();
+    expect(container.querySelectorAll('#plugin button')).toHaveLength(1);
+    expect(button('plugin-action').textContent).toBe('업데이트');
+    expect(container.querySelector('#plugin')?.textContent).toContain('Codexv1.0.1 · 최신');
+    fireEvent.click(button('plugin-action'));
+    await flush();
+    expect(posts(calls, '/api/plugin/update')).toBe(0);
+    fireEvent.click(button('plugin-action'));
+    fireEvent.click(button('plugin-action'));
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1][0]).toMatch(/Claude.*1.0.0.*1.0.1\nCodex/);
+    expect(posts(calls, '/api/plugin/update')).toBe(1);
+    expect(calls.find(c => c.url === '/api/plugin/update')?.body).toEqual({ plan: 'checked' });
+    expect(alert).toHaveBeenCalledWith(expect.stringMatching(/Claude.*실패\nCodex.*최신/));
   });
 });

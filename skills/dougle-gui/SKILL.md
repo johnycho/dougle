@@ -60,7 +60,9 @@ A selected CLI found outside PATH counts as ok; `start` passes it to the GUI. Se
 
 ## Updates
 
-Codex shows the bundled version and requires updating from the original installation source. Never invoke Claude to perform an update for a Codex session. In Claude plugin installations the GUI can update the marketplace plugin and restart on its new folder.
+Claude model settings offer explicit version IDs only. Keep stored aliases and defaults unchanged until the user selects and saves a version. Actual access depends on the account. Codex keeps its CLI default and local choices.
+
+The single 업데이트 button checks installed Claude user marketplace and Codex skill copies independently of the selected agent. After one confirmation, update eligible copies from the official thisisnew/dougle main distribution only. Git and authenticated gh are required for updates. Only a Claude installation uses Claude plugin commands. Never overwrite personal copies. Report each result and restart once at the same address only if the running installation changed.
 
 ## Boundaries
 

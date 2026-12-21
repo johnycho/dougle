@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
 import { AGENT_LABELS, AgentSettings, modelLabel, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
 import { CheckingText, RunningIcon } from './ui';
@@ -10,7 +10,23 @@ interface Who {
   gh?: string | null; gh_accounts?: string[]; aws?: Aws | null; aws_login?: string; slack?: string;
 }
 interface Config { approvals?: boolean; auto_approve?: boolean; store: string; agent?: Agent; agent_status?: AgentStatus }
-interface PluginState { installed?: string | null; latest?: string | null; update_available?: boolean; restart_needed?: boolean }
+interface Target { installed?: string | null; update_available?: boolean; result?: string }
+interface PluginState extends Target {
+  restart_needed?: boolean; latest?: string | null; plan: string; targets?: Record<string, Target>; restarting?: boolean; instance?: string;
+}
+
+function targetRows(st: PluginState) {
+  return Object.entries(st.targets ?? {}).map(([name, row]) => {
+    const label = row.installed ? 'v' + row.installed : '버전 미확인';
+    const status = row.result || (!st.latest ? '최신 버전 미확인' : row.update_available ? '→ v' + st.latest
+      : row.installed === st.latest ? '최신' : '유지');
+    return [name, label + ' · ' + status];
+  });
+}
+
+function report(st: PluginState) {
+  return targetRows(st).map(row => row.join(' ')).join('\n') || '업데이트할 설치본이 없습니다.';
+}
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 const SLACK_STATE: Record<string, [string, string]> = { setup: ['warn', '전송 설정 필요'], configured: ['ok', '전송 설정됨'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
@@ -57,13 +73,13 @@ export function StatusFoot() {
   // What the one-line summary shows of the plugin; kept across redraws of the card.
   const [plugin, setPlugin] = useState<{ installed: boolean; version?: string | null; update?: string | null; restart?: boolean }>({ installed: true });
   const [pluginCard, setPluginCard] = useState<PluginState | null>(null);
-  const [pluginButton, setPluginButton] = useState<ReactNode>(null);
+  const [pluginButton, setPluginButton] = useState<string | null>(null);
   const [pluginDisabled, setPluginDisabled] = useState(false);
   const [overview, setOverview] = useState<string | null>(null);
   const [awsBusy, setAwsBusy] = useState(false);
   const [slackBusy, setSlackBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginSeen: '', restarting: false, loaded: false,
+  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginSeen: '', loaded: false,
     awsPoll: 0 as ReturnType<typeof setInterval> | 0, slackPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
   const panelRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -89,7 +105,7 @@ export function StatusFoot() {
     try { st = await api<PluginState>('/api/plugin'); } catch (_) { return; }
     setPlugin({ installed: !!st.installed, version: st.installed, update: st.update_available ? st.latest : null, restart: st.restart_needed });
     // The card is drawn again only when what it shows changed, so its button does not lose focus every minute.
-    const seen = JSON.stringify([st.installed, st.latest, st.update_available, st.restart_needed]);
+    const seen = JSON.stringify(st);
     if (seen === r.pluginSeen || r.pluginBusy) return;
     r.pluginSeen = seen;
     setPluginCard(st);
@@ -214,9 +230,9 @@ export function StatusFoot() {
   const cli = cfg.agent_status;
   const agentTone = !cli ? 'warn' : !cli.path ? 'bad' : cli.version ? 'ok' : 'warn';
   const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
-  const model = cfg.agent_status?.model || 'CLI 기본 모델';
+  const model = cfg.agent_status?.model || (agent === 'codex' ? 'CLI 기본 모델' : '');
   const name = agent === 'claude' ? 'Claude' : AGENT_LABELS[agent];
-  const displayModel = modelLabel(agent, model);
+  const displayModel = modelLabel(agent, model) || '버전 선택';
   const settingsLabel = `Agent 설정, ${name} ${cliVersion}, 모델 ${displayModel}`;
   const agentLabel = <><i className={`dot ${agentTone}`} /><span className="k">Agent</span></>;
   const agentCells = (
@@ -225,7 +241,7 @@ export function StatusFoot() {
         <b>{name}</b> <span className="agent-version">{cliVersion}</span>
       </span>
       <span className="agent-model-row">
-        <span>모델</span><span className="v agent-model" title={model}>{displayModel}</span>
+        <span>모델</span><span className="v agent-model" title={displayModel === '버전 선택' ? displayModel : model}>{displayModel}</span>
       </span>
     </>
   );
@@ -319,49 +335,42 @@ export function StatusFoot() {
   };
 
   // Plugin version with an always-present button: a click checks the marketplace again and updates when newer.
-  // The GUI runs from the plugin's install folder, so an update restarts it there; the page waits for the new
-  // server and reloads itself.
-  const awaitRestart = (version?: string | null) => {
-    r.restarting = true;
-    setPluginButton(<><RunningIcon /> 재시작 중…</>);
-    const started = Date.now();
-    const poll = setInterval(async () => {
-      let after: PluginState;
-      try { after = await api<PluginState>('/api/plugin'); } catch (_) { return; }
-      if ((!after.restart_needed && after.installed === version) || Date.now() - started > 60000) { clearInterval(poll); location.reload(); }
-    }, 1500);
-  };
-  const pluginAction = async (st: PluginState) => {
-    if (agent === 'codex') return alert(message('plugin_update_manual'));
+  const pluginAction = async () => {
+    if (r.pluginBusy) return;
     r.pluginBusy = true;
     setPluginDisabled(true);
+    setPluginButton('확인 중…');
     try {
-      if (st.restart_needed && !st.update_available) {
-        if (!confirm('GUI 를 새 버전으로 재시작할까요? 실행 중인 작업이 없을 때만 진행합니다.')) return;
-        await api('/api/gui/restart', { body: {} });
-        return awaitRestart(st.installed);
-      }
-      setPluginButton(<CheckingText />);
       const now = await api<PluginState>('/api/plugin?fresh=1');
-      if (!now.update_available) {
-        alert(now.latest ? `최신 버전(${now.installed})입니다.` : '최신 버전을 확인하지 못했습니다. gh 로그인과 네트워크를 확인해 주세요.');
-        return;
+      setPluginCard(now);
+      if (!now.update_available && !now.restart_needed) return alert(report(now));
+      const question = now.update_available ? '새 버전이 있는 설치본을 업데이트할까요? 실행 중인 GUI가 바뀌면 같은 주소에서 다시 시작합니다.'
+        : '이미 업데이트된 Claude 설치본에서 GUI를 다시 시작할까요?';
+      if (!confirm(report(now) + '\n\n' + question)) return;
+      setPluginButton('업데이트 중…');
+      const after = await api<PluginState>('/api/plugin/update', { body: { plan: now.plan } });
+      if (!after.restarting) return alert(report(after));
+      setPluginButton('재시작 중…');
+      const until = Date.now() + 60000;
+      while (Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        try {
+          const next = await api<PluginState>('/api/gui/instance');
+          if (next.instance && next.instance !== after.instance) {
+            alert(report(after) + '\nGUI를 다시 시작했습니다.');
+            location.reload();
+            return;
+          }
+        } catch { /* The listening socket is being replaced. */ }
       }
-      if (!confirm(`dougle ${now.installed} → ${now.latest} 로 업데이트할까요? 스킬은 다음 작업부터 새 버전을 쓰고, GUI 는 바로 재시작합니다.`)) return;
-      setPluginButton(<><RunningIcon /> 업데이트 중…</>);
-      const after = await api<PluginState & { restarting?: boolean }>('/api/plugin/update', { body: {} });
-      if (after.restarting) return awaitRestart(after.installed);
-      alert(`dougle ${after.installed} 로 업데이트했습니다.`);
+      alert(report(after) + '\nGUI 재시작을 확인하지 못했습니다. 실행 상태를 확인해 주세요.');
     } catch (e) { alert(message(errorCode(e as Err))); }
     finally {
-      if (!r.restarting) { r.pluginBusy = false; r.pluginSeen = ''; setPluginButton(null); setPluginDisabled(false); pluginBadge(); }
+      r.pluginBusy = false; r.pluginSeen = ''; setPluginButton(null); setPluginDisabled(false); pluginBadge();
     }
   };
   const st = pluginCard;
-  const pluginLabel = agent === 'codex' ? '설치 안내' : st ? (st.update_available ? `v${st.latest} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트') : '';
-  const pluginTip = agent === 'codex' ? message('plugin_update_manual') : st && st.restart_needed && !st.update_available
-    ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 재시작하면 화면에도 적용됩니다.`
-    : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
+
 
   const toggle = () => setOpen(!open);
   return (
@@ -430,7 +439,15 @@ export function StatusFoot() {
           </div>
         ) : null}
         <div className="foot-card" id="plugin">{st ? (
-          <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? st.installed === 'local' ? '로컬' : 'v' + st.installed : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
+          <>
+            <div className="kv"><span className="k">Dougle</span>
+              <span className="v" role="status">{pluginButton || (st.targets && !targetRows(st).length ? '설치 안 됨' : '')}</span>
+              <button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" disabled={pluginDisabled}
+                onClick={pluginAction}>업데이트</button>
+            </div>
+            {targetRows(st).map(([name, value]) => <div className="kv" key={name}><span className="k">{name}</span>
+              <span className="v" title={value}>{value}</span></div>)}
+          </>
         ) : <div className="kv" title="Dougle 버전 (스킬과 GUI)"><span className="k">Dougle</span><span className="v"><CheckingText /></span></div>}</div>
         <div className="foot-card" id="env">
           <AgentSettings onUpdate={updateAgent} onOpenChange={setSettingsOpen} label={settingsLabel}>

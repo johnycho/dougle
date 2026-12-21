@@ -7,6 +7,11 @@ import tempfile
 from pathlib import Path
 
 AGENTS = ("claude", "codex")
+# https://platform.claude.com/docs/en/models/overview — API IDs, not an account entitlement check.
+CLAUDE_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2")
+_FAMILY = r"(?:opus|sonnet|haiku|fable)"
+_VERSION = r"[0-9]{1,2}(?:[-.][0-9]{1,2})?"
+CLAUDE_VERSIONED = re.compile(rf"claude-(?:{_FAMILY}-{_VERSION}|{_VERSION}-{_FAMILY})(?:-[0-9]{{8}})?")
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 
 
@@ -39,7 +44,7 @@ def save(path: Path | None, agent: str | None, models: dict[str, str]) -> None:
 
 
 def model_options() -> dict[str, list[str]]:
-    options: dict[str, list[str]] = {"claude": ["sonnet", "opus", "haiku"], "codex": []}
+    options: dict[str, list[str]] = {"claude": list(CLAUDE_MODELS), "codex": []}
     codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
     try:
         cache = json.loads((codex_home / "models_cache.json").read_text(encoding="utf-8"))

@@ -144,7 +144,8 @@ sys.stdin.read()
 
 
 @pytest.fixture
-def codex_app(tmp_path, fake_claude, store_root):
+def codex_app(tmp_path, fake_claude, store_root, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
     binary = tmp_path / "fake-codex"
     binary.write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_CODEX), encoding="utf-8")
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
@@ -191,23 +192,24 @@ def test_agent_and_model_preferences_apply_to_new_runs_and_keep_followups(codex_
     wait(original, lambda: original.closed)
     assert original.status == "done" and original.model == "gpt-test-codex"
 
-    assert request(app, "POST", path, body={"agent": "claude", "model": "sonnet"})[0] == 200
+    assert request(app, "POST", path, body={"agent": "claude", "model": "claude-sonnet-5-5"})[0] == 200
     assert request(app, "GET", "/api/config")[1]["agent"] == "claude"
     new = start(app, "새 질문")
     wait(new, lambda: new.closed)
-    assert new.engine == "claude" and new.model == "sonnet"
+    assert new.engine == "claude" and new.model == "claude-sonnet-5-5"
     args = claude_calls()[-1]
-    assert args[args.index("--model") + 1] == "sonnet"
+    assert args[args.index("--model") + 1] == "claude-sonnet-5-5"
 
     followup = start(app, "후속 질문", original.session)
     wait(followup, lambda: followup.closed)
     assert followup.status == "done" and followup.engine == "codex" and followup.model == original.model
     restored = Runner(preferences_path=app.runner.preferences_path, store=app.runner.store)
-    assert restored.agent.name == "claude" and restored.models == {"claude": "sonnet", "codex": "gpt-test-codex"}
+    assert restored.agent.name == "claude" and restored.models == {"claude": "claude-sonnet-5-5", "codex": "gpt-test-codex"}
     assert restored.runs[original.id].model == original.model
-    assert request(app, "POST", path, body={"agent": "claude", "model": ""})[1]["models"] == {
-        "codex": "gpt-test-codex",
-    }
+    for invalid in ("", "sonnet", "opus", "default", "claude-opus-99-1", "custom"):
+        assert request(app, "POST", path, body={"agent": "claude", "model": invalid})[:2] == (
+            400, {"error": "invalid_model"})
+    assert app.runner.models == restored.models
 
 
 def test_pinned_agent_and_active_run_protect_configuration(codex_app, monkeypatch):
@@ -238,11 +240,12 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
 
     settings = "/api/agent-settings"
     assert request(app, "GET", settings)[1]["agent_status"] == codex
-    status, saved, _ = request(app, "POST", settings, body={"agent": "claude", "model": "sonnet"})
+    status, saved, _ = request(app, "POST", settings, body={"agent": "claude", "model": "claude-sonnet-5-5"})
     assert status == 200 and saved["agent"] == "claude"
-    assert saved["agent_status"] == claude | {"model": "sonnet"}
+    assert saved["agent_status"] == claude | {"model": "claude-sonnet-5-5"}
     assert request(app, "GET", "/api/config")[1]["agent_status"] == saved["agent_status"]
-    assert request(app, "POST", settings, body={"agent": "claude", "model": ""})[1]["agent_status"] == claude
+    assert request(app, "POST", settings, body={"agent": "claude", "model": ""})[0] == 400
+    assert request(app, "GET", settings)[1]["agent_status"] == saved["agent_status"]
 
 
 @pytest.mark.parametrize("failure", ["missing", "unrecognized", "nonzero", "timeout"])
@@ -406,10 +409,9 @@ def test_codex_publish_requires_approval_and_isolation(codex_app, monkeypatch):
     app.runner.approval_url = None
     with pytest.raises(RunError, match="codex_publish_setup"):
         app.runner.start("publish", "승인 비활성")
-    assert request(app, "POST", "/api/plugin/update", body={})[:2] == (409, {"error": "plugin_update_manual"})
+    assert request(app, "POST", "/api/plugin/update", body={})[1]["error"] == "plugin_update_changed"
     assert request(app, "POST", "/api/slack/connect", body={})[:2] == (409, {"error": "slack_sender_setup"})
-    assert request(app, "GET", "/api/plugin")[1]["installed"]
-    assert request(app, "POST", "/api/gui/restart", body={})[:2] == (409, {"error": "plugin_update_manual"})
+    assert request(app, "GET", "/api/plugin")[1]["targets"] == {}
     assert not calls()
 
 
@@ -480,7 +482,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch):
 def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, phase, failure):
     app, calls, log = qna_app
     app.runner.set_agent_preferences("codex", "test-codex")
-    app.runner.set_agent_preferences("claude", "sonnet")
+    app.runner.set_agent_preferences("claude", "claude-sonnet-5-5")
     monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "test-codex")
     monkeypatch.setenv("FAKE_QNA_PHASE", phase)
     monkeypatch.setenv("FAKE_QNA_FAILURE", failure)
@@ -493,7 +495,7 @@ def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, phase, failure):
     assert compose.engine == send.engine == "codex" and compose.model == send.model == "test-codex"
     assert compose.parent == send.parent == ask.id and compose.unattended
     assert (compose.session == ask.session) == (phase == "run")
-    assert app.runner.agent_selection() == ("claude", "sonnet") and app.runner.qna_agent is None
+    assert app.runner.agent_selection() == ("claude", "claude-sonnet-5-5") and app.runner.qna_agent is None
     assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
     assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     assert len(calls()) == (2 if phase == "compose" else 1)
@@ -723,7 +725,7 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     monkeypatch.setattr(account, "open_slack_connect", lambda *args: connects.append(args) or False)
     settings = "/api/agent-settings"
     connect = "/api/slack/connect"
-    saved = request(app, "POST", settings, body={"agent": "claude", "model": "sonnet"})[1]
+    saved = request(app, "POST", settings, body={"agent": "claude", "model": "claude-sonnet-5-5"})[1]
     assert saved["slack"] == "ok"
     assert request(app, "POST", connect, body={"connected": True})[0] == 200
     me = app.destinations.list()["destinations"][0]
@@ -732,7 +734,7 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     sent = request(app, "POST", url, body=data)[1]
     run = app.runner.runs[sent["id"]]
     wait(run, lambda: run.closed)
-    assert run.status == "done" and run.engine == "claude" and run.model == "sonnet"
+    assert run.status == "done" and run.engine == "claude" and run.model == "claude-sonnet-5-5"
     assert "--no-session-persistence" in calls()[-1]
     # No tool receipt for this message. Even a configured browser sender must not take over.
     other = app.destinations.list()["destinations"][1]
@@ -828,7 +830,7 @@ def test_codex_github_rejects_unreviewed_scope_before_approval():
 
 def test_codex_cli_only_and_claude_only_keep_their_own_models(codex_app, monkeypatch):
     app, calls = codex_app
-    for agent, other, model in (("codex", "claude", "gpt-test"), ("claude", "codex", "sonnet")):
+    for agent, other, model in (("codex", "claude", "gpt-test"), ("claude", "codex", "claude-sonnet-5-5")):
         with monkeypatch.context() as patch:
             patch.setattr(app.runner.adapters[other], "executable", lambda: None)
             app.runner.set_agent_preferences(agent, model)
@@ -842,7 +844,7 @@ def test_codex_cli_only_and_claude_only_keep_their_own_models(codex_app, monkeyp
                 assert not calls()
             else:
                 for args in calls():
-                    assert args[args.index("--model") + 1] == "sonnet"
+                    assert args[args.index("--model") + 1] == "claude-sonnet-5-5"
 
 
 def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
@@ -875,3 +877,23 @@ def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
         release.set()
     wait(run, lambda: run.closed)
     assert run.status == "done" and not self_log.exists() and not calls() and len(log.read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("saved", ["opus", "claude-3-5-sonnet-20241022"])
+def test_claude_options_preserve_saved_preferences(codex_app, saved):
+    app, _ = codex_app
+    path = app.runner.preferences_path
+    path.parent.mkdir(exist_ok=True, parents=True)
+    raw = json.dumps({"agent": "claude", "models": {"claude": saved}})
+    path.write_text(raw)
+    runner = Runner(claude_bin=app.runner.claude_bin, preferences_path=path)
+    settings = runner.agent_preferences()
+    assert settings["model_options"]["claude"] == [
+        "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+    assert settings["models"]["claude"] == saved and path.read_text() == raw
+    if saved == "opus":
+        with pytest.raises(RunError, match="invalid_model"):
+            runner.set_agent_preferences("claude", saved)
+        assert path.read_text() == raw
+    else:
+        assert runner.set_agent_preferences("claude", saved)["models"]["claude"] == saved

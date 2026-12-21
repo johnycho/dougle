@@ -707,6 +707,7 @@ class Runner:
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
         self.slot = threading.Condition(self.lock)
+        self.updating = False
         self.qna_thread: threading.Thread | None = None
         self.qna_agent: str | None = None
         self.store = store or RunStore(None)
@@ -740,10 +741,13 @@ class Runner:
         if not isinstance(model, str) or (model and not agent_settings.MODEL_ID.fullmatch(model)):
             raise RunError("invalid_model")
         with self.lock:
-            if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
+            if self.updating or self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
             if self.agent_locked and name != self.agent.name:
                 raise RunError("agent_locked", 409)
+            if name == "claude" and model not in agent_settings.CLAUDE_MODELS:
+                if model != self.models.get(name) or not agent_settings.CLAUDE_VERSIONED.fullmatch(model):
+                    raise RunError("invalid_model")
             adapter = self.adapters[name]
             if adapter.executable() is None:
                 raise RunError(f"{name}_not_found", 503)
@@ -860,7 +864,7 @@ class Runner:
     def qna_flow(self, agent: str):
         """Keep the single GUI execution slot between stages without changing user preferences."""
         with self.slot:
-            if not self.slot.wait_for(lambda: self.active() is None and self.qna_thread is None, QNA_WAIT_SECONDS):
+            if not self.slot.wait_for(lambda: not self.updating and self.active() is None and self.qna_thread is None, QNA_WAIT_SECONDS):
                 raise RunError("qna_wait_timeout", 503)
             self.qna_thread = threading.current_thread()
             self.qna_agent = agent
@@ -1083,7 +1087,7 @@ class Runner:
         run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 이미지 전송", phase="send", argv=[],
                   created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine)
         with self.slot:
-            if self.active() or self.qna_thread:
+            if self.updating or self.active() or self.qna_thread:
                 raise RunError("another_run_active", 409)
             self._reserve_delivery(parent, run.id, [target], resend)
             self.runs[run.id] = run
@@ -1320,7 +1324,7 @@ class Runner:
                 targets: list[dict] | None = None, resend: bool = False,
                 manual_home: Path | None = None) -> Run:
         with self.lock:
-            if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
+            if self.updating or self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)

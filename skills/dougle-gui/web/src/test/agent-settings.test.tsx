@@ -12,7 +12,7 @@ function modelSelect() {
 
 const initial = {
   agent: 'claude', models: { claude: 'sonnet', codex: 'gpt-test' },
-  model_options: { claude: ['sonnet'], codex: ['gpt-test', 'gpt-new'] },
+  model_options: { claude: ['sonnet', 'claude-opus-5-5', 'claude-fable-5-2'], codex: ['gpt-test', 'gpt-new'] },
   available: { claude: true, codex: true }, agent_locked: false,
 };
 
@@ -27,8 +27,9 @@ it('loads saved models per agent and submits the selected model', async () => {
   const agent = await screen.findByRole('combobox', { name: 'Agent' });
   const model = modelSelect();
   expect(container.querySelector('input, datalist')).toBeNull();
-  expect(Array.from(model.options, option => option.text)).toEqual(['CLI 기본 모델', 'Sonnet (자동)']);
-  expect(model.value).toBe('sonnet');
+  expect(Array.from(model.options, option => option.text)).toEqual(['버전 선택', 'Opus 5.5', 'Fable 5.2']);
+  expect(model.value).toBe('');
+  expect(screen.getByRole('button', { name: '저장' })).toHaveProperty('disabled', true);
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
   expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test', 'gpt-new']);
@@ -48,16 +49,17 @@ it('keeps the pinned agent and shows a save failure without publishing a new sel
   const agent = await screen.findByRole('combobox', { name: 'Agent' });
   expect(agent).toHaveProperty('disabled', true);
   expect(screen.getByRole('option', { name: 'Codex · CLI 없음' })).toHaveProperty('disabled', true);
+  fireEvent.change(modelSelect(), { target: { value: 'claude-opus-5-5' } });
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByRole('status')).toBeNull();
   expect(modelSelect().disabled).toBe(false);
-  fireEvent.change(modelSelect(), { target: { value: '' } });
+  fireEvent.change(modelSelect(), { target: { value: 'claude-fable-5-2' } });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(onUpdate).toHaveBeenCalledTimes(1);
 });
 
-it('offers only the default with no models and disables saving for a missing CLI', async () => {
+it('offers no selectable version with no models and disables saving for a missing CLI', async () => {
   vi.mocked(api).mockResolvedValueOnce({ ...initial, models: {}, model_options: { claude: [] },
     available: { claude: false, codex: true } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
@@ -71,27 +73,27 @@ it('offers only the default with no models and disables saving for a missing CLI
   expect(Array.from(modelSelect().options, option => option.value)).toEqual(['']);
 });
 
-it('keeps unlisted saved IDs per agent, reloads on reopen and saves an empty default', async () => {
-  const saved = { ...initial, model_options: { claude: ['opus'], codex: [] } };
+it('keeps unlisted saved IDs per agent, reloads on reopen and saves the selected version', async () => {
+  const saved = { ...initial, models: { ...initial.models, claude: 'claude-3-5-sonnet-20241022' } };
   vi.mocked(api).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved)
-    .mockResolvedValueOnce({ ...saved, models: { codex: 'gpt-test' } });
+    .mockResolvedValueOnce({ ...saved, models: { ...saved.models, claude: 'claude-opus-5-5' } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
   const details = container.querySelector('details')!;
   details.open = true;
   const agent = await screen.findByRole('combobox', { name: 'Agent' });
   const model = modelSelect();
-  expect(model.value).toBe('sonnet');
-  expect(Array.from(model.options, option => option.value)).toEqual(['', 'opus', 'sonnet']);
+  expect(model.value).toBe('claude-3-5-sonnet-20241022');
+  expect(Array.from(model.options, option => option.value)).toEqual(['claude-opus-5-5', 'claude-fable-5-2', 'claude-3-5-sonnet-20241022']);
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
-  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test']);
+  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test', 'gpt-new']);
   fireEvent.keyDown(model, { key: 'Escape' });
   fireEvent.click(details.querySelector('summary')!);
-  await waitFor(() => expect(model.value).toBe('sonnet'));
+  await waitFor(() => expect(model.value).toBe('claude-3-5-sonnet-20241022'));
   expect(api).toHaveBeenCalledTimes(2);
-  fireEvent.change(model, { target: { value: '' } });
+  fireEvent.change(model, { target: { value: 'claude-opus-5-5' } });
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   await screen.findByRole('status');
-  expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'claude', model: '' } });
-  expect(Array.from(model.options, option => option.value)).toEqual(['', 'opus']);
+  expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'claude', model: 'claude-opus-5-5' } });
+  expect(Array.from(model.options, option => option.value)).toEqual(['claude-opus-5-5', 'claude-fable-5-2']);
 });

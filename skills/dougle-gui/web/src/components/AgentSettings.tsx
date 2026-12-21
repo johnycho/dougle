@@ -5,16 +5,18 @@ export type Agent = 'claude' | 'codex';
 export const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
 export function modelLabel(agent: Agent, id: string) {
   if (agent !== 'claude') return id;
-  const alias = /^(opus|sonnet|haiku)$/.exec(id);
-  const versioned = /^claude-(opus|sonnet|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?:-\d{8})?$/.exec(id);
-  const legacy = /^claude-(\d{1,2})(?:[-.](\d{1,2}))?-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id);
-  const family = alias?.[1] || versioned?.[1] || legacy?.[3];
-  if (!family) return id;
+  const versioned = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:[-.](\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  const legacy = /^claude-(\d{1,2})(?:[-.](\d{1,2}))?-(opus|sonnet|haiku|fable)(?:-\d{8})?$/.exec(id);
+  const family = versioned?.[1] || legacy?.[3];
+  if (!family) return '';
   const name = family[0].toUpperCase() + family.slice(1);
-  if (alias) return name + ' (자동)';
   const major = versioned?.[2] || legacy?.[1];
   const minor = versioned?.[3] || legacy?.[2];
   return name + ' ' + major + (minor ? '.' + minor : '');
+}
+
+function selectable(agent: Agent, id = '') {
+  return modelLabel(agent, id) ? id : '';
 }
 
 export interface AgentStatus {
@@ -54,7 +56,7 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
   function update(settings: Preferences) {
     setSaved(settings);
     setAgent(settings.agent);
-    setModel(settings.models[settings.agent] || '');
+    setModel(selectable(settings.agent, settings.models[settings.agent]));
     onUpdate(settings);
   }
 
@@ -68,9 +70,14 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
     finally { setBusy(false); }
   }
 
+  const options = new Set((saved?.model_options?.[agent] || []).filter(id => selectable(agent, id)));
+  const savedModel = selectable(agent, saved?.models[agent]);
+  if (savedModel) options.add(savedModel);
+  const needsVersion = agent === 'claude' && !options.has(model);
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || needsVersion) return;
     setBusy(true);
     setError('');
     setConfirmation('');
@@ -81,10 +88,6 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
     finally { setBusy(false); }
   }
 
-  const options = new Set(saved?.model_options?.[agent]);
-  const savedModel = saved?.models[agent];
-  if (savedModel) options.add(savedModel);
-  options.delete('');
   return (
     <details ref={details} id="agent-settings" className="agent-settings" onToggle={ev => {
       onOpenChange?.(ev.currentTarget.open);
@@ -105,7 +108,7 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
             <select value={agent} disabled={busy || saved.agent_locked} onChange={ev => {
               const selected = ev.target.value as Agent;
               setAgent(selected);
-              setModel(saved.models[selected] || '');
+              setModel(selectable(selected, saved.models[selected]));
               setError('');
               setConfirmation('');
             }}>
@@ -118,13 +121,15 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
           </label>
           {saved.agent_locked && <small>실행 옵션으로 고정된 에이전트입니다.</small>}
           <label>모델
-            <select value={model} disabled={busy} title={model || 'CLI 기본 모델'}
+            <select value={model} disabled={busy} title={model || (agent === 'claude' ? '버전 선택' : 'CLI 기본 모델')}
               onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}>
-              <option value="">CLI 기본 모델</option>
+              {agent === 'codex' ? <option value="">CLI 기본 모델</option>
+                : needsVersion && <option value="" hidden disabled>버전 선택</option>}
               {Array.from(options, id => <option key={id} value={id}>{modelLabel(agent, id)}</option>)}
             </select>
           </label>
-          <button type="submit" className="mini primary" disabled={busy || !saved.available[agent]}>저장</button>
+          {agent === 'claude' && <small>사용 가능한 모델은 계정에 따라 다릅니다.</small>}
+          <button type="submit" className="mini primary" disabled={busy || needsVersion || !saved.available[agent]}>저장</button>
         </form>
       ) : busy ? <small>설정을 확인하고 있습니다…</small> : null}
       {error && <small role="alert">{error}</small>}

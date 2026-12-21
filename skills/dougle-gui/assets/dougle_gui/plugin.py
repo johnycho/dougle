@@ -1,26 +1,34 @@
-"""The installed Dougle plugin version and whether its marketplace has a newer one.
-
-Every run starts a new agent process, so skills pick up an update on the next run; the GUI itself runs from the
-install folder and restarts onto the new one (see `selfupdate`). The installed version and folder come from
-Claude's `installed_plugins.json`. The latest version is read with `gh` from the marketplace's GitHub repository
-(marketplace.json -> plugin.json) at most once a minute, so a released version shows up within a minute.
-"""
+"""Inspect both installations independently of the selected agent."""
 
 from __future__ import annotations
 
+import hashlib
 import json
-import re
+import os
+import shutil
 import subprocess
+import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
 
-PLUGIN = "dougle"
+from .distribution import (
+    BUNDLE,
+    GUI,
+    REPO,
+    VERSION,
+    Distribution,
+    codex_paths,
+    replace_codex,
+    require,
+    tree,
+    version,
+)
+
 MARKETPLACE = "dougle-marketplace"
-PLUGIN_KEY = f"{PLUGIN}@{MARKETPLACE}"
-REMOTE_SECONDS = 60
-GH_TIMEOUT = 20
-UPDATE_TIMEOUT = 300
+PLUGIN_KEY = f"dougle@{MARKETPLACE}"
+FAILURES = (OSError, ValueError, AttributeError, TypeError, RuntimeError, KeyError, subprocess.SubprocessError, tarfile.TarError)
 
 
 class PluginError(Exception):
@@ -31,108 +39,156 @@ class PluginError(Exception):
         self.detail = detail
 
 
-def _version_key(text: str) -> tuple:
-    return tuple(int(part) if part.isdigit() else 0 for part in re.split(r"[.-]", text or "0"))
-
-
 class Plugin:
     def __init__(self, claude_bin: str = "claude", gh_bin: str = "gh", home: Path | None = None):
         self.claude_bin = claude_bin
         self.gh_bin = gh_bin
-        self.home = home or Path.home()
-        self.remote: tuple[float, str | None] = (0.0, None)
+        self.home = (home or Path.home()).resolve()
+        self.plugins = self.home / ".claude/plugins"
+        self.remote = (0.0, None)
         self.lock = threading.Lock()
+        self.direct = {}
 
-    def _plugins_dir(self) -> Path:
-        return self.home / ".claude" / "plugins"
-
-    def _install(self) -> dict:
-        """The user-scope install record, which is what runs started from the home directory load."""
-        try:
-            data = json.loads((self._plugins_dir() / "installed_plugins.json").read_text(encoding="utf-8"))
-            entries = (data.get("plugins") or {}).get(PLUGIN_KEY) or []
-        except (OSError, ValueError, AttributeError):
-            return {}
-        entries = [e for e in entries if isinstance(e, dict) and e.get("version")]
-        user = [e for e in entries if e.get("scope") == "user"]
-        return max(user or entries, key=lambda e: _version_key(str(e["version"])), default={})
-
-    def installed(self) -> str | None:
-        version = self._install().get("version")
-        return str(version) if version else None
-
-    def install_path(self) -> str | None:
-        path = self._install().get("installPath")
-        return str(path) if path else None
-
-    def _repo(self) -> str | None:
-        try:
-            data = json.loads((self._plugins_dir() / "known_marketplaces.json").read_text(encoding="utf-8"))
-            source = (data.get(MARKETPLACE) or {}).get("source") or {}
-        except (OSError, ValueError, AttributeError):
+    def claude(self):
+        file = self.plugins / "installed_plugins.json"
+        if not file.exists():
             return None
-        repo = source.get("repo") if source.get("source") == "github" else None
-        return repo if isinstance(repo, str) and re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo) else None
-
-    def _raw(self, repo: str, path: str) -> str | None:
-        try:
-            done = subprocess.run([self.gh_bin, "api", f"repos/{repo}/contents/{path}",
-                                   "-H", "Accept: application/vnd.github.raw"],
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=GH_TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired):
+        entries = json.loads(file.read_bytes())["plugins"].get(PLUGIN_KEY, [])
+        users = [entry for entry in entries if entry.get("scope") == "user"]
+        if not users:
             return None
-        return done.stdout if done.returncode == 0 else None
+        require(len(users) == 1)
+        record = users[0]
+        label = record.get("version")
+        require(isinstance(label, str) and VERSION.fullmatch(label))
+        folder = self.plugins / "cache" / MARKETPLACE / "dougle" / label
+        require(folder.resolve() == folder and record.get("installPath") == str(folder))
+        require(version(json.loads((folder / ".claude-plugin/plugin.json").read_bytes())) == label)
+        marketplace = json.loads((self.plugins / "known_marketplaces.json").read_bytes())[MARKETPLACE]
+        source = marketplace["source"]
+        location = self.plugins / "marketplaces" / MARKETPLACE
+        require(marketplace.get("installLocation", str(location)) == str(location) and location.resolve() == location)
+        require(source.get("source") == "github" and source.get("repo") == REPO and source.get("ref") in (None, "main"))
+        require(Path(os.getenv("CLAUDE_CONFIG_DIR") or self.home / ".claude").resolve() == self.plugins.parent)
+        return label, folder
 
-    def latest(self, fresh: bool = False) -> str | None:
-        """Version on the marketplace's default branch, cached for a minute unless `fresh`."""
-        with self.lock:
-            at, version = self.remote
-        if not fresh and time.time() - at < REMOTE_SECONDS:
-            return version
-        version = None
-        repo = self._repo()
+    def install_path(self):
         try:
-            market = json.loads(self._raw(repo, ".claude-plugin/marketplace.json") or "{}") if repo else {}
-            entry = next((p for p in market.get("plugins") or [] if p.get("name") == PLUGIN), None)
-            source = str((entry or {}).get("source") or "").removeprefix("./").strip("/")
-            if entry is not None and isinstance(entry.get("source"), str):
-                path = f"{source}/.claude-plugin/plugin.json" if source else ".claude-plugin/plugin.json"
-                version = json.loads(self._raw(repo, path) or "{}").get("version")
-        except (ValueError, AttributeError):
-            version = None
+            install = self.claude()
+            return str(install[1]) if install else None
+        except FAILURES:
+            return None
+
+    def latest(self, fresh):
         with self.lock:
-            self.remote = (time.time(), version)
-        return version
-
-    @staticmethod
-    def bundled_state() -> dict:
-        """Read the active bundle independently of the Claude plugin manager."""
-        bundle = Path(__file__).resolve().parents[4]
-        manifest = bundle / ".codex-plugin" / "plugin.json"
-        if not manifest.is_file():
-            manifest = bundle / "plugins" / "dougle" / ".codex-plugin" / "plugin.json"
-        try:
-            version = json.loads(manifest.read_text(encoding="utf-8")).get("version")
-        except (OSError, ValueError, AttributeError):
-            version = None
-        return {"installed": version or "local", "latest": None, "update_available": False, "restart_needed": False}
-
-    def state(self, fresh: bool = False) -> dict:
-        installed = self.installed()
-        latest = self.latest(fresh)
-        return {"installed": installed, "latest": latest,
-                "update_available": bool(installed and latest and _version_key(latest) > _version_key(installed))}
-
-    def update(self) -> str:
-        """Refresh the marketplace, then update the plugin; a command needing confirmation is left to the person."""
-        output = []
-        for args in (["plugin", "marketplace", "update", MARKETPLACE], ["plugin", "update", PLUGIN_KEY]):
+            at, value = self.remote
+            if not fresh and time.monotonic() - at < 60 and at:
+                return value
             try:
-                done = subprocess.run([self.claude_bin, *args], cwd=self.home, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=UPDATE_TIMEOUT)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                raise PluginError("plugin_update_failed", 502, str(exc)) from exc
-            if done.returncode != 0:
-                raise PluginError("plugin_update_failed", 502, (done.stderr or done.stdout).strip()[-800:])
-            output.append(done.stdout.strip())
-        return "\n".join(output)[-800:]
+                done = subprocess.run([self.gh_bin, "api", "--hostname", "github.com",
+                                       f"repos/{REPO}/contents/{BUNDLE}/.codex-plugin/plugin.json?ref=main",
+                                       "-H", "Accept: application/vnd.github.raw+json"],
+                                      cwd=self.home, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=20)
+                value = version(json.loads(done.stdout))
+            except FAILURES:
+                value = None
+            self.remote = time.monotonic(), value
+            return value
+
+    def state(self, fresh=False):
+        targets = {}
+        for host in ("Claude", "Codex"):
+            try:
+                if host == "Claude":
+                    install = self.claude()
+                    if not install:
+                        continue
+                    label, _ = install
+                else:
+                    entry = self.home / ".agents/skills" / GUI
+                    if not entry.exists() and not entry.is_symlink():
+                        continue
+                    paths, label = codex_paths(self.home)
+                    if not label:
+                        key = tuple((name, tree(path)) for name, path in paths.items())
+                        label = self.direct.get(key)
+                        if not label and (latest := self.latest(fresh)):
+                            fresh = False
+                            with tempfile.TemporaryDirectory() as tmp:
+                                label = Distribution(Path(tmp), latest).identify(paths)
+                            self.direct[key] = label
+                targets[host] = {"installed": label}
+            except FAILURES:
+                targets[host] = {"installed": None, "result": "보호됨 · 설치 출처나 파일을 확인해 주세요."}
+        latest = self.latest(fresh) if targets else None
+        for row in targets.values():
+            installed = row["installed"]
+            row["update_available"] = bool(installed and latest and
+                                           tuple(map(int, installed.split("."))) < tuple(map(int, latest.split("."))))
+        plan = hashlib.sha256(json.dumps([targets, latest], sort_keys=True).encode()).hexdigest()
+        return {"targets": targets, "latest": latest, "plan": plan,
+                "installed": next((t["installed"] for t in targets.values() if t["installed"]), None),
+                "update_available": any(t["update_available"] for t in targets.values())}
+
+    def update_claude(self, release, installed, latest, backup):
+        label, folder = self.claude()
+        require(label == installed)
+        destination = folder.parent / latest
+        require(not destination.is_symlink())
+        if destination.exists():
+            require(tree(destination, allow_cache=False) == tree(release.bundle))
+        paths = {p.name: p for p in (folder / "skills").iterdir()}
+        require(GUI in paths and (folder / "skills").resolve() == folder / "skills")
+        release.identify(paths, label)
+        shutil.copytree(folder, backup / label, symlinks=True)
+        for args in (["plugin", "marketplace", "update", MARKETPLACE], ["plugin", "update", PLUGIN_KEY]):
+            require(self.claude() == (label, folder))
+            subprocess.run([self.claude_bin, *args], cwd=self.home, stdin=subprocess.DEVNULL,
+                           capture_output=True, check=True, timeout=300)
+        current, new = self.claude()
+        require(current == latest and tree(new / "skills", allow_cache=False) == tree(release.bundle / "skills"))
+        return new / "skills" / GUI / "assets"
+
+    def update(self, plan, root, package, external=False):
+        state = self.state(fresh=True)
+        if plan != state["plan"] or not (state["update_available"] or external) or not state["latest"]:
+            raise PluginError("plugin_update_changed")
+        restart = None
+        latest = state["latest"]
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                release = Distribution(Path(tmp), latest)
+            except FAILURES:
+                raise PluginError("plugin_update_failed", 502) from None
+            for host, row in state["targets"].items():
+                if not row["update_available"]:
+                    continue
+                try:
+                    backup = Path(tempfile.mkdtemp(dir=root, prefix=host + "-"))
+                    if host == "Claude":
+                        old = Path(self.install_path()) / "skills" / GUI / "assets"
+                        assets = self.update_claude(release, row["installed"], latest, backup)
+                    else:
+                        paths, label = codex_paths(self.home)
+                        require(not label or label == row["installed"])
+                        release.identify(paths, row["installed"])
+                        old = paths[GUI] / "assets"
+                        assets = replace_codex(self.home, paths, release, latest, backup)
+                        if not label:
+                            self.direct[tuple((name, tree(path)) for name, path in codex_paths(self.home)[0].items())] = latest
+                    if package == old / "dougle_gui":
+                        restart = assets
+                    row.update(installed=latest, result="업데이트 완료", update_available=False)
+                except FAILURES:
+                    row["result"] = "실패 · 설치 파일과 백업을 확인해 주세요."
+            if external and "Claude" in state["targets"]:
+                row = state["targets"]["Claude"]
+                try:
+                    current, folder = self.claude()
+                    require(current == latest and tree(folder / "skills", allow_cache=False) == tree(release.bundle / "skills"))
+                    restart = folder / "skills" / GUI / "assets"
+                except FAILURES:
+                    row["result"] = "GUI 재시작 보류 · 배포본을 확인해 주세요."
+        state["update_available"] = any(t["update_available"] for t in state["targets"].values())
+        state["installed"] = next((t["installed"] for t in state["targets"].values() if t["installed"]), None)
+        return state, restart

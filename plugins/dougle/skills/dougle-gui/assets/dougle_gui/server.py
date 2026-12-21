@@ -338,11 +338,10 @@ def make_handler(app: App):
                 return self._json(200, account.login_state)
             if path == "/api/slack/connect":
                 return self._json(200, account.slack_state if app.runner.agent_selection()[0] == "claude" else {"connect": None})
+            if path == "/api/gui/instance":
+                return self._json(200, {"instance": app.gui.instance})
             if path == "/api/plugin":
-                if app.runner.agent_selection()[0] == "codex":
-                    return self._json(200, Plugin.bundled_state())
-                return self._json(200, app.plugin.state(fresh=(query.get("fresh") or [""])[0] == "1")
-                                  | app.gui.state())
+                return self._json(200, app.gui.status(fresh=(query.get("fresh") or [""])[0] == "1"))
             if path == "/api/overview":
                 return self._json(200, store.overview())
             if path == "/api/index":
@@ -552,25 +551,7 @@ def make_handler(app: App):
                         already = account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
                     return self._json(200, {"already": already} | account.slack_state)
                 if url.path == "/api/plugin/update":
-                    if app.runner.active() is not None:
-                        raise RunError("plugin_update_runs_active", 409)
-                    if app.runner.agent_selection()[0] != "claude":
-                        raise RunError("plugin_update_manual", 409)
-                    output = app.plugin.update()
-                    state = app.plugin.state(fresh=True) | app.gui.state() | {"output": output}
-                    # The GUI runs from the install folder, so it restarts onto the new one right away.
-                    if state["restart_needed"]:
-                        app.gui.schedule_restart(app.port)
-                        state["restarting"] = True
-                    return self._json(200, state)
-                if url.path == "/api/gui/restart":
-                    if app.runner.agent_selection()[0] == "codex":
-                        raise RunError("plugin_update_manual", 409)
-                    # The restart would cut a running skill off and lose its progress stream.
-                    if app.runner.active() is not None:
-                        raise GuiUpdateError("gui_update_runs_active")
-                    app.gui.schedule_restart(app.port)
-                    return self._json(200, {"restarting": True})
+                    return self._json(200, app.gui.apply(app.runner, app.port, data, app.file_token))
                 raise RunError("not_found", 404)
             except (RunError, AccountError) as exc:
                 self._error(exc.status, exc.code)

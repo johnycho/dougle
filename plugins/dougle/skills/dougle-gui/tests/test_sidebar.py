@@ -134,19 +134,9 @@ def test_plugin_state_reads_install_and_marketplace(tmp_path):
         {"scope": "local", "version": "0.4.2"}, {"scope": "user", "version": "0.8.30"}]}}), encoding="utf-8")
     (plugins / "known_marketplaces.json").write_text(json.dumps(
         {"dougle-marketplace": {"source": {"source": "github", "repo": "example/dougle"}}}), encoding="utf-8")
-    gh = _write_exe(tmp_path / "gh", """\
-        #!{python}
-        import json, sys
-        path = sys.argv[2]
-        if path.endswith("marketplace.json"):
-            print(json.dumps({{"plugins": [{{"name": "dougle", "source": "./plugins/dougle"}}]}}))
-        elif path == "repos/example/dougle/contents/plugins/dougle/.claude-plugin/plugin.json":
-            print(json.dumps({{"version": "0.9.1"}}))
-        else:
-            sys.exit(1)
-        """)
-    state = Plugin(gh_bin=str(gh), home=tmp_path).state()
-    assert state == {"installed": "0.8.30", "latest": "0.9.1", "update_available": True}
+    state = Plugin(gh_bin=str(tmp_path / "missing"), home=tmp_path).state()
+    assert not state["update_available"]
+    assert "보호됨" in state["targets"]["Claude"]["result"]
 
 
 def test_slack_connector_reads_the_cli_status(tmp_path):
