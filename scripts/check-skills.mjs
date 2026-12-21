@@ -26,10 +26,10 @@ async function files(dir) {
  }
  return out
 }
-for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
+for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language','dougle-humanize-korean']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?120:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?16:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
+ check(all.length===(name==='dougle-gui'?120:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-humanize-korean'?3:name==='dougle-ask'?16:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
  for(const p of all) {
   const isViewAsset = name==='dougle-ask' && ['session.mjs','scene.mjs','view.mjs','client.mjs','view.css'].some(file=>p===resolve(dir,'assets',file))
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
@@ -76,6 +76,11 @@ for (const name of ['dougle-connect','dougle-fetch','dougle-publish','dougle-rem
  const text=await readFile(resolve(root,`skills/${name}/SKILL.md`),'utf8')
  check(text.includes('host integration contract') || text.includes('호스트 연결 계약'),'direct skill reuses host contract')
 }
+const editor=await readFile(resolve(root,'skills/dougle-humanize-korean/SKILL.md'),'utf8')
+check(editor.includes('user-invocable: false') && ask.includes('dougle:dougle-humanize-korean') &&
+      ask.includes('../dougle-humanize-korean/SKILL.md'), 'automatic Korean editing on both hosts')
+const rules=await readFile(resolve(root,'skills/dougle-humanize-korean/references/quick-rules.md'))
+check(createHash('sha256').update(rules).digest('hex')==='a4e41dad3a7cd341ac7119912257d6a679efe297aa7374feb71dff6e807997eb', 'upstream humanize-korean rules intact')
 const plain=await readFile(resolve(root,'skills/plain-language/SKILL.md'),'utf8')
 check(plain.includes('user-invocable: false'),'plain-language hidden from user commands')
 check(!plain.includes('disable-model-invocation:'),'plain-language model callable')
@@ -97,6 +102,6 @@ for (const [name, words] of [
 // The magazine is written by an outside automation and read from Confluence: no magazine skill is distributed, and the
 // GUI starts no magazine run.
 check(!(await readdir(resolve(root,'skills'))).includes('dougle-magazine'),'no magazine skill')
-const expected=['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language'].sort()
+const expected=['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language','dougle-humanize-korean'].sort()
 for(const base of ['skills','plugins/dougle/skills']) check(JSON.stringify((await readdir(resolve(root,base))).sort())===JSON.stringify(expected),'only current skills distributed')
 console.log(JSON.stringify({status:'PASS',structuralChecks:checks,semanticModelEvaluation:false}))

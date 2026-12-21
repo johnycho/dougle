@@ -14,7 +14,7 @@ const loaded = []
 try {
   const installed = resolve(temp, 'catalog')
   await mkdir(installed)
-  for (const name of ['dougle-ask', 'dougle-connect', 'dougle-publish', 'dougle-schedule', 'i-have-adhd', 'plain-language']) {
+  for (const name of ['dougle-ask', 'dougle-connect', 'dougle-publish', 'dougle-schedule', 'i-have-adhd', 'plain-language', 'dougle-humanize-korean']) {
     const source = resolve(root, 'skills', name)
     const destination = resolve(installed, name)
     await cp(source, destination, {recursive: true, filter: path => !path.includes('/.venv/') && !path.includes('/node_modules/')})
@@ -49,8 +49,11 @@ try {
     assert.equal(result.ok, true)
     assert.ok(loaded.at(-1).references.some(text => text.includes('# Host integration contract')))
   }
-  for (const name of ['i-have-adhd', 'plain-language']) {
+  for (const name of ['i-have-adhd', 'plain-language', 'dougle-humanize-korean']) {
     assert.equal((await loadSkill(name)).ok, true)
+    if (name === 'dougle-humanize-korean') {
+      assert.ok(loaded.at(-1).references.some(text => text.includes('자체검증 체크리스트')))
+    }
     assert.ok(loaded.at(-1).entry.includes(`name: ${name}`))
   }
 
