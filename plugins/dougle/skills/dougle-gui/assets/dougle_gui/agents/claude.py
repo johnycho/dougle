@@ -1,0 +1,72 @@
+"""Claude Code implementation of the Dougle GUI agent contract."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from pathlib import Path
+
+from .base import AgentEvent, AgentRun
+
+
+class ClaudeAdapter:
+    name = "claude"
+
+    def __init__(self, binary: str = "claude"):
+        self.binary = binary
+
+    def executable(self) -> str | None:
+        if "/" in self.binary:
+            path = Path(self.binary).expanduser()
+            return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+        return shutil.which(self.binary)
+
+    def start(self, prompt: str, *, session: str | None, workdir: str, env: dict[str, str],
+              settings: dict) -> AgentRun:
+        binary = self.executable()
+        if binary is None:
+            raise FileNotFoundError(self.binary)
+        argv = [binary, "-p", prompt, "--output-format", "stream-json", "--verbose",
+                "--allowedTools", ",".join(settings["allowed"]),
+                "--append-system-prompt", settings["system_prompt"]]
+        if settings.get("delivery"):
+            argv += ["--tools", "ToolSearch", "--no-session-persistence", "--permission-mode", "default"]
+        if settings.get("mcp_config") is not None:
+            argv += ["--mcp-config", json.dumps(settings["mcp_config"]),
+                     "--permission-prompt-tool", settings["permission_tool"]]
+        if settings.get("blocked"):
+            argv += ["--disallowedTools", ",".join(settings["blocked"])]
+        if settings.get("hooks") or settings.get("ask"):
+            config = {"hooks": settings.get("hooks")} if settings.get("hooks") else {}
+            if settings.get("ask"):
+                config["permissions"] = {"ask": settings["ask"]}
+            argv += ["--settings", json.dumps(config)]
+        if session:
+            argv += ["--resume", session]
+        if model := settings.get("model"):
+            argv += ["--model", model]
+        argv.extend(settings.get("extra_args", ()))
+        return AgentRun(argv, env)
+
+    def parse_event(self, line: str) -> list[AgentEvent]:
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            return [AgentEvent("log", {"text": line[:500]})] if line.strip() else []
+        if not isinstance(data, dict):
+            return []
+        return [AgentEvent(data.get("type", "unknown"), data)]
+
+    def resume_session(self, event: AgentEvent) -> str | None:
+        data = event.data
+        return data.get("session_id") if event.kind == "system" and data.get("subtype") == "init" else None
+
+    def result(self, event: AgentEvent) -> dict | None:
+        if event.kind != "result":
+            return None
+        data = event.data
+        return {"ok": not data.get("is_error") and data.get("subtype") == "success",
+                "text": data.get("result") or "", "session": data.get("session_id"),
+                "cost": data.get("total_cost_usd"), "turns": data.get("num_turns"),
+                "denials": data.get("permission_denials") or []}

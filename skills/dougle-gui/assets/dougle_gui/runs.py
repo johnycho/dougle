@@ -1,11 +1,8 @@
-"""Run Dougle skills through the user's Claude CLI and stream their progress.
+"""Run Dougle skills through a supported local agent CLI and stream progress.
 
-The GUI does not answer, connect or publish by itself. Each action starts one
-`claude -p` call that invokes the matching Dougle skill, so every rule of the
-skills (read-only originals, provenance, merge, sensitive-data gate) still
-applies. A skill that needs a decision asks through the GUI's question tool,
-and a finished run can be continued with a follow-up in the same session. Only one run executes at a time because skills write the shared
-~/.dougle store and the protocol forbids concurrent memory writers.
+Skills retain their own rules for originals, provenance, merge and sensitive-data checks.
+The GUI relays user decisions, preserves the agent session for follow-ups, and runs
+one task at a time because skills write to the shared knowledge store.
 """
 
 from __future__ import annotations
@@ -15,17 +12,19 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import slack_signature
+from . import agent_settings, slack_signature
+from .agents import create_adapter
+from .agents.base import AgentEvent
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
 from .runstore import FIELDS, RunStore
 from .snippet import best_snippet, missing, search_words
@@ -136,8 +135,7 @@ SLACK_SEND_TEXT = (
     "아래 Slack 메시지를 대상마다 그대로 보내 주세요. 사용자가 Dougle GUI에서 내용과 대상을 확인했고, 이 요청이 아래 "
     "대상들에 보내는 것에 대한 승인입니다. 대상마다 {tool} 를 한 번씩 호출하세요. 모두 reply_broadcast=false, "
     "unfurl_app_links=false 로 보내고, thread_ts 가 있는 대상만 thread_ts 를 지정합니다. 메시지는 한 글자도 바꾸지 "
-    "마세요. 목록 밖의 곳에는 보내지 마세요. 한 대상이 실패해도 나머지는 보냅니다. 끝나면 설명 없이 JSON 객체 하나로만 "
-    "답하세요: {{\"<대상 키>\": \"<보낸 메시지 링크>\" 또는 null}}."
+    "마세요. 목록 밖의 곳에는 보내지 마세요. 한 대상이 실패해도 나머지는 보냅니다."
 )
 # An ask run may use every Slack write tool, so an automation can answer and DM in one run. Nothing else checks those
 # writes, so the note asks for the personal-account rules; the messages it sends are recorded on the run.
@@ -349,6 +347,8 @@ class Run:
     finished: float | None = None
     last_activity: float = 0.0
     secret: str = ""
+    engine: str | None = None
+    model: str | None = None
     approvals: dict[str, dict] = field(default_factory=dict)
     questions: dict[str, dict] = field(default_factory=dict)
     stderr_thread: threading.Thread | None = None
@@ -375,6 +375,8 @@ class Run:
             "title": self.title,
             "phase": self.phase,
             "status": self.status,
+            "agent": self.engine,
+            "model": self.model,
             "session": self.session,
             "result": self.result,
             "cost": self.cost,
@@ -528,14 +530,14 @@ def slack_sends(line: str, calls: dict[str, dict]) -> list[dict]:
             call = calls[str(part["tool_use_id"])]
             content = part.get("content")
             text = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
-            link = _SENT_LINK.search(text.replace("\\/", "/"))
+            links = set(_SENT_LINK.findall(text.replace("\\/", "/")))
             outcome = {"id": str(part["tool_use_id"]), **call}
-            if part.get("is_error") or not link:
+            if part.get("is_error") or len(links) != 1:
                 if part.get("is_error") and _NOT_SENT.search(text):
                     continue
                 outcome["error"] = "tool_error" if part.get("is_error") else "no_link"
             else:
-                outcome["permalink"] = link.group(0)
+                outcome["permalink"] = links.pop()
             outcomes.append(outcome)
     return outcomes
 
@@ -624,7 +626,21 @@ class Runner:
         auto_approve: bool = False,
         store: RunStore | None = None,
         plan_dir: Path | None = None,
+        agent_name: str | None = None,
+        codex_bin: str = "codex",
+        write_dir: Path | None = None,
+        codex_workdir: Path | None = None,
+        preferences_path: Path | None = None,
+        agent_locked: bool = False,
     ):
+        self.claude_agent = create_adapter("claude", binary=claude_bin)
+        self.adapters = {"claude": self.claude_agent, "codex": create_adapter("codex", binary=codex_bin)}
+        self.preferences_path = preferences_path
+        self.agent_locked = agent_locked
+        self.preferred_agent, self.models = agent_settings.load(preferences_path)
+        default = (agent_name or os.environ.get("DOUGLE_GUI_AGENT", "claude")).strip().lower()
+        selected = default if agent_locked else self.preferred_agent or default
+        self.agent = self.adapters[selected]
         self.claude_bin = claude_bin
         # Where publish preparations write their comparison with the remote package; None turns the picking off.
         self.plan_dir = Path(plan_dir) if plan_dir else None
@@ -634,7 +650,11 @@ class Runner:
         self.approval_url: str | None = None
         self.approval_timeout = approval_timeout
         self.always_allowed: set[str] = set()
-        self.workdir = Path(workdir or Path.home())
+        self.workdirs = {
+            "claude": Path(workdir or Path.home()),
+            "codex": Path(codex_workdir or workdir or Path.home() / ".dougle-gui" / "codex-workspace"),
+        }
+        self.write_dir = Path(write_dir or Path.home() / ".dougle")
         self.allowed_tools = tuple(allowed_tools)
         self.extra_args = tuple(extra_args)
         self.runs: dict[str, Run] = {}
@@ -644,10 +664,44 @@ class Runner:
             self.runs[data["id"]] = restore(data)
 
     def claude_path(self) -> str | None:
-        if "/" in self.claude_bin:
-            path = Path(self.claude_bin).expanduser()
-            return str(path) if path.is_file() and os.access(path, os.X_OK) else None
-        return shutil.which(self.claude_bin)
+        return self.claude_agent.executable()
+
+    @property
+    def workdir(self) -> Path:
+        return self.workdirs[self.agent.name]
+
+    def agent_preferences(self) -> dict:
+        with self.lock:
+            return self._agent_preferences()
+
+    def _agent_preferences(self) -> dict:
+        return {"agent": self.agent.name, "models": dict(self.models), "agent_locked": self.agent_locked,
+                "available": {name: adapter.executable() is not None for name, adapter in self.adapters.items()},
+                "model_options": agent_settings.model_options()}
+
+    def set_agent_preferences(self, name, model) -> dict:
+        if not isinstance(name, str) or name not in self.adapters:
+            raise RunError("invalid_agent")
+        if not isinstance(model, str) or (model and not agent_settings.MODEL_ID.fullmatch(model)):
+            raise RunError("invalid_model")
+        with self.lock:
+            if self.active() is not None:
+                raise RunError("another_run_active", 409)
+            if self.agent_locked and name != self.agent.name:
+                raise RunError("agent_locked", 409)
+            adapter = self.adapters[name]
+            if adapter.executable() is None:
+                raise RunError(f"{name}_not_found", 503)
+            models = {**self.models, name: model}
+            if not model:
+                del models[name]
+            preference = self.preferred_agent if self.agent_locked else name
+            try:
+                agent_settings.save(self.preferences_path, preference, models)
+            except OSError as exc:
+                raise RunError("agent_settings_write_failed", 503) from exc
+            self.agent, self.preferred_agent, self.models = adapter, preference, models
+            return self._agent_preferences()
 
     def argv(
         self,
@@ -662,25 +716,20 @@ class Runner:
         base: tuple[str, ...] | None = None,
         hooks: dict | None = None,
     ) -> list[str]:
-        binary = self.claude_path()
+        return self._command(self.agent, prompt, session=session, blocked=blocked, ask=ask, run_id=run_id,
+                             secret=secret, allow=allow, base=base, hooks=hooks,
+                             model=self.models.get(self.agent.name)).argv
+
+    def _command(self, agent, prompt, *, session, blocked, ask, run_id, secret, allow, base, hooks, delivery=False,
+                 model=None):
+        binary = agent.executable()
         if binary is None:
-            raise RunError("claude_not_found", 503)
+            raise RunError(f"{agent.name}_not_found", 503)
         allowed = [*(self.allowed_tools if base is None else base), *allow]
-        if self.approval_url:
+        if self.approval_url and not delivery:
             allowed += [PROMPT_TOOL, ASK_TOOL]
-        args = [
-            binary,
-            "-p",
-            prompt,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--allowedTools",
-            ",".join(allowed),
-            "--append-system-prompt",
-            GUI_NOTE_ASK if self.approval_url else GUI_NOTE_NO_ASK,
-        ]
-        if self.approval_url:
+        config = None
+        if self.approval_url and not delivery:
             config = {
                 "mcpServers": {
                     SERVER_NAME: {
@@ -698,22 +747,32 @@ class Runner:
                     }
                 }
             }
-            args += ["--mcp-config", json.dumps(config), "--permission-prompt-tool", PROMPT_TOOL]
         if ask and not self.approval_url:
             # Nobody can answer a prompt, so these become plain denials.
             blocked, ask = (*blocked, *ask), ()
         blocked = (*blocked, *NO_PROMPT_TOOLS)
-        if blocked:
-            args += ["--disallowedTools", ",".join(blocked)]
-        settings = {"hooks": hooks} if hooks else {}
-        if ask:
-            # Ask rules take precedence over allow rules and route to the approval tool.
-            settings["permissions"] = {"ask": list(ask)}
-        if settings:
-            args += ["--settings", json.dumps(settings)]
-        if session:
-            args += ["--resume", session]
-        return [*args, *self.extra_args]
+        env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
+        env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
+        return agent.start(
+            prompt,
+            session=session,
+            workdir=str(self.workdirs[agent.name]),
+            env=env,
+            settings={
+                "allowed": allowed,
+                "blocked": blocked,
+                "ask": ask,
+                "mcp_config": config,
+                "permission_tool": PROMPT_TOOL,
+                "system_prompt": GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK,
+                "hooks": hooks,
+                "extra_args": () if delivery else self.extra_args,
+                "write_dir": str(self.write_dir),
+                "approval_timeout": self.approval_timeout,
+                "delivery": delivery,
+                "model": model,
+            },
+        )
 
     def active(self) -> Run | None:
         for run in self.runs.values():
@@ -753,10 +812,6 @@ class Runner:
         blocked: tuple[str, ...] = ()
         ask: tuple[str, ...] = ()
         phase = "run"
-        if kind == "ask":
-            # An ask, a follow-up included, may write to Slack itself (an automation answers and DMs in one run).
-            return self._launch(kind, title or text, phase, f"{prompt}\n\n{SLACK_WRITE_NOTE}", session=session,
-                                blocked=blocked, parent=parent, source=source, allow=SLACK_WRITE_TOOLS)
         if kind == "publish":
             # Every publish run started here, a follow-up after a confirmation included, is only a preparation;
             # remote writes happen only through confirm_publish.
@@ -855,14 +910,12 @@ class Runner:
         self.store.save(run)
         return run
 
-    def send_slack(self, run_id: str, targets: list[dict]) -> Run:
-        """Send reviewed messages to Slack through the person's connector, in the ask's session, in one run.
-
-        Each target is {"key", "channel", "thread_ts" or None, "text"}; the run answers with each key's message link."""
+    def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False) -> Run:
+        """Send the approved payload through the user's existing Slack connector."""
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
-        if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
+        if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.result:
             raise RunError("send_not_available", 409)
         texts = [target["text"] for target in targets]
         if not texts or not all(map(slack_signature.signed, texts)):
@@ -871,9 +924,55 @@ class Runner:
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
-        return self._launch("ask", "Slack 전송", "send", prompt, session=parent.session, blocked=others,
-                            parent=parent, allow=(SLACK_SEND_TOOL,),
-                            hooks=slack_signature.send_hook(SLACK_SEND_TOOL, texts))
+        return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
+                            parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
+                            targets=targets, resend=resend)
+
+    def _reserve_delivery(self, parent: Run, run_id: str, targets: list[dict], resend: bool) -> None:
+        with parent.cond:
+            previous = {((event.get("destination") or {}).get("target"), event.get("thread_ts")): event["kind"]
+                        for event in parent.events if event.get("kind") in SEND_EVENTS}
+            records = []
+            for target in targets:
+                prior = previous.get((target["channel"], target["thread_ts"]))
+                if prior and not resend:
+                    raise RunError("already_sent" if prior == "slack_send" else "delivery_uncertain", 409)
+                records.append({"kind": "slack_send_uncertain", "destination": target["destination"],
+                                "thread_ts": target["thread_ts"], "sources": False, "resend": bool(prior),
+                                "delivery_id": f"mcp-{run_id}-{target['key']}", "error": "delivery_in_progress",
+                                "at": round(time.time(), 3)})
+            parent.events.extend(records)
+            try:
+                self.store.save(parent, required=True)
+            except OSError as exc:
+                del parent.events[-len(records):]
+                raise RunError("delivery_record_unavailable", 503) from exc
+
+    def _finish_delivery(self, parent: Run, run: Run, targets: list[dict], receipts: list[dict], claim_dir: Path):
+        links = {}
+        with parent.cond:
+            records = {e["delivery_id"]: e for e in parent.events if "delivery_id" in e}
+            for target in targets:
+                record = records[f"mcp-{run.id}-{target['key']}"]
+                channel = target["channel"]
+                try:
+                    claimed_id = (claim_dir / target["key"]).read_text(encoding="utf-8")
+                except (OSError, ValueError):
+                    claimed_id = None
+                matched = [r for r in receipts if r["id"] == claimed_id and r["channel"] == channel
+                           and r["thread_ts"] == target["thread_ts"]]
+                link = matched[0].get("permalink", "") if len(matched) == 1 else ""
+                actual_channel = link.split("/")[4] if link else ""
+                right_channel = actual_channel == channel or (channel[:1] in "UW" and actual_channel.startswith("D"))
+                # A connector can echo the input in its result. A quoted message link alone is not a receipt.
+                if right_channel and link not in target["text"]:
+                    links[target["key"]] = link
+                    record.update(kind="slack_send", channel=channel, parts=1, permalink=link, duplicate=False)
+                    record.pop("error")
+                else:
+                    record["error"] = "no_confirmed_receipt"
+            self.store.save(parent)
+        return links
 
     def _open_preparation(self, run_id: str) -> Run:
         """A finished preparation that was neither confirmed nor prepared again; its fix proposals do not count."""
@@ -1009,12 +1108,34 @@ class Runner:
 
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
-                base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None) -> Run:
+                base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None,
+                targets: list[dict] | None = None, resend: bool = False) -> Run:
         with self.lock:
             if self.active() is not None:
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
+            # Publish uses Claude's unconditional deny/ask rules, including for resumed turns.
+            # A connector send starts a fresh Claude session with only the reviewed payload.
+            claude_step = kind == "publish" or phase in ("compose", "send")
+            if claude_step:
+                agent = self.claude_agent
+            elif parent and session:
+                agent = self.adapters[parent.engine or "claude"]
+            else:
+                agent = self.agent
+            model = None if claude_step else parent.model if parent and session else self.models.get(agent.name)
+            if kind == "ask" and phase == "run":
+                if agent.name == "codex":
+                    prompt += "\n\nSlack 메시지는 사용자가 답변을 검토한 뒤 GUI의 Slack 전송 기능으로 보냅니다. 이 단계에서는 조사하고 답변만 작성하세요."
+                else:
+                    prompt += f"\n\n{SLACK_WRITE_NOTE}"
+                    allow = (*allow, *SLACK_WRITE_TOOLS)
+            if parent and parent.engine and parent.engine != agent.name:
+                if phase == "compose":
+                    session = None
+                elif session:
+                    raise RunError("resume_not_allowed", 409)
             if plan or fix:
                 path = self.plan_path(run_id) if plan else self.fix_path(run_id)
                 try:
@@ -1026,29 +1147,38 @@ class Runner:
                 prompt = f"{prompt}\n\n{note}"
                 # A rule path starting with // is absolute; only this run's plan or proposal file may be written there.
                 allow = (*allow, f"Write(/{path})")
+            workdir = self.workdirs[agent.name]
+            if agent.name == "codex":
+                workdir.mkdir(parents=True, exist_ok=True)
+            claims = None
+            if targets:
+                claims = tempfile.TemporaryDirectory(prefix="dougle-slack-")
+                hooks = slack_signature.delivery_hook(SLACK_SEND_TOOL, targets, Path(claims.name))
+            command = self._command(agent, prompt, session=session, blocked=blocked, ask=ask, run_id=run_id,
+                                    secret=secret, allow=allow, base=base, hooks=hooks, delivery=targets is not None,
+                                    model=model)
             run = Run(
                 id=run_id,
                 kind=kind,
                 title=title[:MAX_INPUT],
                 phase=phase,
-                argv=self.argv(prompt, session=session, blocked=blocked, ask=ask, run_id=run_id, secret=secret,
-                               allow=allow, base=base, hooks=hooks),
+                argv=command.argv,
                 created=time.time(),
                 secret=secret,
                 parent=parent.id if parent else None,
                 root=(parent.root or parent.id) if parent else run_id,
                 source=source,
+                engine=agent.name,
+                model=model,
             )
-            # The approval tool call waits for a person; keep Claude from timing it out first.
-            # Also leave out Orca's terminal variables here, for a Runner started without the command line entry point.
-            env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
-            env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
+            if targets:
+                self._reserve_delivery(parent, run_id, targets, resend)
             try:
                 run.process = subprocess.Popen(
                     run.argv,
-                    cwd=self.workdir,
-                    env=env,
-                    stdin=subprocess.DEVNULL,
+                    cwd=workdir,
+                    env=command.env,
+                    stdin=subprocess.PIPE if command.interaction else subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -1056,18 +1186,25 @@ class Runner:
                     start_new_session=True,
                 )
             except OSError as exc:
-                raise RunError("claude_start_failed", 503) from exc
+                if targets:
+                    with parent.cond:
+                        parent.events = [e for e in parent.events
+                                         if not e.get("delivery_id", "").startswith(f"mcp-{run_id}-")]
+                        self.store.save(parent)
+                raise RunError(f"{agent.name}_start_failed", 503) from exc
             self.runs[run.id] = run
             self._trim()
             self.store.save(run)
         run.stderr_thread = threading.Thread(target=self._pump_stderr, args=(run,), daemon=True)
         run.stderr_thread.start()
-        threading.Thread(target=self._pump, args=(run,), daemon=True).start()
+        threading.Thread(target=self._pump, args=(run, agent, command.interaction, targets, parent, claims),
+                         daemon=True).start()
         return run
 
     def _trim(self) -> None:
         keep = KEEP_STORED_RUNS if self.store.root is not None else KEEP_RUNS
-        finished = [run for run in self.runs.values() if run.status != "running"]
+        parents = {run.parent for run in self.runs.values() if run.status == "running"}
+        finished = [run for run in self.runs.values() if run.status != "running" and run.id not in parents]
         for run in sorted(finished, key=lambda r: r.created)[: max(0, len(self.runs) - keep)]:
             self.runs.pop(run.id, None)
             self.store.delete(run.id)
@@ -1078,7 +1215,7 @@ class Runner:
             if line.strip():
                 run.emit({"kind": "stderr", "text": line.rstrip()[:500]})
 
-    def _pump(self, run: Run) -> None:
+    def _pump(self, run: Run, agent, interaction, targets, parent, claims) -> None:
         assert run.process and run.process.stdout
         down: dict[str, str] = {}
         noticed: set[str] = set()
@@ -1092,11 +1229,76 @@ class Runner:
         # An ask's own Slack messages; the send step's are recorded on its ask by the server instead.
         records_sends = run.kind == "ask" and run.phase == "run"
         calls: dict[str, dict] = {}
-        for line in run.process.stdout:
-            if records_sends:
+        last_text = ""
+        receipts = []
+
+        def events():
+            if interaction:
+                def approve(tool, fields):
+                    return self.request_approval(run.id, run.secret, tool, fields, native=True)["behavior"] == "allow"
+
+                def question(prompt, choices):
+                    return self.request_answer(run.id, run.secret, prompt, choices)
+
+                try:
+                    for item in agent.stream(run.process, interaction, approve, question):
+                        yield "", [item]
+                except (OSError, ValueError, TypeError, AttributeError):
+                    yield "", [AgentEvent("result", {"is_error": True, "result": "Codex 실행 연결이 끊겼습니다."})]
+                finally:
+                    if run.process.poll() is None:
+                        try:
+                            os.killpg(run.process.pid, signal.SIGTERM)
+                        except (ProcessLookupError, PermissionError):
+                            pass
+            else:
+                for line in run.process.stdout:
+                    yield line, agent.parse_event(line)
+
+        for line, parsed in events():
+            if records_sends or targets:
                 for outcome in slack_sends(line, calls):
-                    self._record_send(run, outcome, len(calls))
-            for event in translate(line):
+                    if targets:
+                        receipts.append(outcome)
+                    else:
+                        self._record_send(run, outcome, len(calls))
+            normalized = []
+            for item in parsed:
+                if item.kind == "session":
+                    normalized.append({"kind": "session", "session": agent.resume_session(item)})
+                elif item.kind == "text":
+                    text = str(item.data.get("text") or "")
+                    if text:
+                        last_text = text
+                        normalized.append({"kind": "text", "text": text})
+                elif item.kind == "result":
+                    result = agent.result(item) or {}
+                    denials = []
+                    for denial in result.get("denials") or []:
+                        if isinstance(denial, dict):
+                            name = str(denial.get("tool") or denial.get("tool_name") or "")
+                            detail = denial.get("detail")
+                            if detail is None:
+                                detail = _tool_summary(name, denial.get("tool_input") or {})
+                            denials.append({"tool": name, "detail": detail})
+                    normalized.append({"kind": "result", "ok": result.get("ok", False),
+                                       "text": result.get("text") or last_text,
+                                       "session": result.get("session"), "cost": result.get("cost"),
+                                       "turns": result.get("turns"), "denials": denials})
+                elif item.kind == "tool":
+                    name = str(item.data.get("name", ""))
+                    normalized.append({"kind": "tool", "name": name,
+                                       "detail": _tool_summary(name, item.data.get("input") or {})})
+                elif item.kind in {"system", "assistant", "user", "item.completed", "turn.completed", "turn.failed"}:
+                    # Claude's legacy translation also reports MCP health and tool activity.
+                    if agent.name == "claude":
+                        normalized.extend(translate(line))
+                elif item.kind == "log":
+                    normalized.append({"kind": "log", **item.data})
+                else:
+                    if agent.name == "claude":
+                        normalized.extend(translate(line))
+            for event in normalized:
                 if event["kind"] == "connectors":
                     down = event["down"]
                     need(connectors_for_input(run.title, down))
@@ -1106,19 +1308,34 @@ class Runner:
                 if event["kind"] == "session" and event.get("session"):
                     run.session = event["session"]
                 if event["kind"] == "result":
-                    run.result = event["text"]
+                    if not targets:
+                        run.result = event["text"]
                     run.cost = event.get("cost")
                     run.turns = event.get("turns")
                     run.denials = event.get("denials") or []
                     run.session = event.get("session") or run.session
                     run.outcome = "done" if event["ok"] else "failed"
+                    if targets:
+                        continue
+                if targets and event["kind"] == "text":
+                    continue
                 run.emit(event)
                 # The session makes the run resumable and a result is a finished turn; other events wait for these.
                 if event["kind"] in ("session", "result"):
                     self.store.save(run)
         code = run.process.wait()
+        if interaction and run.outcome == "done" and code == -signal.SIGTERM and not run.cancel_requested:
+            # The server stays alive after a turn completes; this signal only closes its transport.
+            code = 0
         if run.stderr_thread is not None:
             run.stderr_thread.join(timeout=5)
+        if targets:
+            try:
+                links = self._finish_delivery(parent, run, targets, receipts, Path(claims.name))
+                run.result = json.dumps({target["key"]: links.get(target["key"]) for target in targets})
+                run.emit({"kind": "result", "text": run.result, "ok": run.outcome == "done"})
+            finally:
+                claims.cleanup()
         if run.status == "running":
             if run.cancel_requested:
                 run.status = "cancelled"
@@ -1148,7 +1365,9 @@ class Runner:
         if run is None:
             raise RunError("run_not_found", 404)
         if run.status == "running" and run.process is not None:
-            run.cancel_requested = True
+            with run.cond:
+                run.cancel_requested = True
+                run.cond.notify_all()
             try:
                 os.killpg(run.process.pid, signal.SIGTERM)
             # macOS answers EPERM instead of ESRCH for a group whose processes already exited.
@@ -1156,24 +1375,27 @@ class Runner:
                 pass
         return run
 
-    def request_approval(self, run_id: str, secret: str, tool: str, tool_input: dict) -> dict:
+    def request_approval(self, run_id: str, secret: str, tool: str, tool_input: dict, *, native=False) -> dict:
         """Called by the approval MCP server; blocks until the user decides."""
         run = self.runs.get(run_id)
         if run is None or not run.secret or not hmac.compare_digest(secret.encode(), run.secret.encode()):
             raise RunError("invalid_approval_request", 403)
+        if run.status != "running" or run.cancel_requested or (run.engine == "codex" and not native):
+            return {"behavior": "deny"}
         if not isinstance(tool_input, dict):
             tool_input = {}
         key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
-        detail = _approval_detail(tool_input)
-        if self.auto_approve or key in self.always_allowed:
+        detail = json.dumps(tool_input, ensure_ascii=False) if native else _approval_detail(tool_input)
+        if not native and (self.auto_approve or key in self.always_allowed):
             reason = "auto" if self.auto_approve else "always"
             run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
             return {"behavior": "allow"}
-        approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
+        approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key,
+                    "single_use": native}
         with run.cond:
             run.approvals[approval_id] = approval
-        run.emit({"kind": "approval", "id": approval_id, "tool": tool, "detail": detail})
+        run.emit({"kind": "approval", "id": approval_id, "tool": tool, "detail": detail, "single_use": native})
         deadline = time.time() + self.approval_timeout
         with run.cond:
             while approval["status"] == "pending" and run.status == "running" and not run.cancel_requested:
@@ -1187,7 +1409,7 @@ class Runner:
                 approval["reason"] = reason
                 run.events.append({"kind": "approval_done", "id": approval_id, "decision": "deny", "reason": reason})
                 run.cond.notify_all()
-        if approval["status"] in ("allow", "allow_always"):
+        if approval["status"] in ("allow", "allow_always") and not run.cancel_requested and run.status == "running":
             return {"behavior": "allow"}
         message = "사용자가 GUI에서 거부했습니다."
         if approval.get("reason") == "timeout":
@@ -1199,6 +1421,8 @@ class Runner:
         run = self.runs.get(run_id)
         if run is None or not run.secret or not hmac.compare_digest(secret.encode(), run.secret.encode()):
             raise RunError("invalid_question_request", 403)
+        if run.status != "running" or run.cancel_requested:
+            return {"answered": False, "reason": "run_ended"}
         question = (question or "").strip()[:MAX_QUESTION]
         if not question:
             return {"answered": False, "reason": "empty_question"}
@@ -1238,7 +1462,7 @@ class Runner:
             entry = run.questions.get(question_id)
             if entry is None:
                 raise RunError("question_not_found", 404)
-            if entry["status"] != "pending":
+            if entry["status"] != "pending" or run.cancel_requested or run.status != "running":
                 raise RunError("question_already_answered", 409)
             entry["status"] = "answered"
             entry["answer"] = text
@@ -1255,8 +1479,10 @@ class Runner:
             approval = run.approvals.get(approval_id)
             if approval is None:
                 raise RunError("approval_not_found", 404)
-            if approval["status"] != "pending":
+            if approval["status"] != "pending" or run.cancel_requested or run.status != "running":
                 raise RunError("approval_already_decided", 409)
+            if decision == "allow_always" and approval["single_use"]:
+                raise RunError("invalid_decision")
             approval["status"] = decision
             if decision == "allow_always":
                 self.always_allowed.add(approval["key"])
@@ -1269,7 +1495,7 @@ class Runner:
         if on:
             for run in list(self.runs.values()):
                 with run.cond:
-                    pending = [a for a in run.approvals.values() if a["status"] == "pending"]
+                    pending = [a for a in run.approvals.values() if a["status"] == "pending" and not a["single_use"]]
                     for approval in pending:
                         approval["status"] = "allow"
                 for approval in pending:

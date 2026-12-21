@@ -29,13 +29,13 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?107:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
+ check(all.length===(name==='dougle-gui'?115:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
  for(const p of all) {
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
   const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.30-py3-none-any.whl'].includes(p.slice(dir.length+1))
   // The GUI keeps its runtime (assets), its built page (static: app.js and app.css are the build output of web/),
   // the React source with its lock file and tests (web/), and the Python tests and settings in the skill folder.
-  const isGuiResource = name==='dougle-gui' && /^(scripts\/gui\.sh|pyproject\.toml|assets\/dougle_gui\/(\w+\.py|static\/(app\.js|app\.css|index\.html|theme\.js|favicon\.png))|tests\/\w+\.py|web\/(package\.json|package-lock\.json|tsconfig\.json|vite\.config\.ts|src\/([\w-]+\/)?[\w.-]+\.(tsx?|css)))$/.test(p.slice(dir.length+1))
+  const isGuiResource = name==='dougle-gui' && /^(scripts\/gui\.sh|pyproject\.toml|assets\/dougle_gui\/(\w+\.py|agents\/\w+\.py|static\/(app\.js|app\.css|index\.html|theme\.js|favicon\.png))|tests\/\w+\.py|web\/(package\.json|package-lock\.json|tsconfig\.json|vite\.config\.ts|src\/([\w-]+\/)?[\w.-]+\.(tsx?|css)))$/.test(p.slice(dir.length+1))
   check(p.endsWith('.md') || isPublishScanner || isBotResource || isGuiResource,'only declared skill resources and optional bot and GUI runtimes')
   // Every file, text or binary (wheel, icon, built GUI bundle), is compared byte for byte with the plugin copy.
   const relative=p.slice(resolve(root,'skills').length+1)

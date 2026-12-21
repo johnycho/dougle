@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import errno
+import os
 import signal
 import sys
 import threading
@@ -38,6 +39,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--home", type=Path, default=Path.home() / ".dougle-gui", help="GUI 설정 위치 (접속 토큰, runs/ 아래 작업 기록, Slack 보낼 곳 목록 slack-destinations.json, 매거진 Confluence 설정 magazine.json)")
     p.add_argument("--store", type=Path, default=Path.home() / ".dougle", help="지식 저장소 위치")
     p.add_argument("--claude-bin", default="claude", help="Claude CLI 이름 또는 경로")
+    p.add_argument("--agent", choices=("claude", "codex"), default=None, help="GUI 작업을 실행할 에이전트 CLI")
+    p.add_argument("--codex-bin", default="codex", help="Codex CLI 이름 또는 경로")
     p.add_argument("--bot-bin", default="dougle-bot", help="dougle-bot 이름 또는 경로")
     p.add_argument(
         "--allow-tool",
@@ -60,8 +63,15 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     # Every child (claude, gh, dougle-bot, a self-update restart) copies os.environ, so clearing it here covers them all.
     drop_orca_env()
+    agent = (args.agent or os.environ.get("DOUGLE_GUI_AGENT", "claude")).strip().lower()
     runner = Runner(
         claude_bin=args.claude_bin,
+        agent_name=agent,
+        codex_bin=args.codex_bin,
+        codex_workdir=args.home / "codex-workspace",
+        preferences_path=args.home / "agent-settings.json",
+        agent_locked=args.agent is not None or bool(os.environ.get("DOUGLE_GUI_AGENT")),
+        write_dir=args.store,
         allowed_tools=tuple(dict.fromkeys([*DEFAULT_ALLOWED_TOOLS, *args.allow_tool])),
         auto_approve=not args.no_approval,
         store=RunStore(args.home / "runs"),
@@ -118,8 +128,9 @@ def cli(argv: list[str] | None = None) -> int:
     print("종료하려면 Ctrl+C 를 누르세요.", flush=True)
     # Running from a plugin install, remove the version folders an update left behind (not one still in use).
     threading.Thread(target=_prune_old_installs, daemon=True).start()
-    if runner.claude_path() is None:
-        print("경고: Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.", file=sys.stderr)
+    if runner.agent.executable() is None:
+        flag = "--claude-bin" if runner.agent.name == "claude" else "--codex-bin"
+        print(f"경고: {runner.agent.name} CLI 를 찾지 못했습니다. {flag} 으로 경로를 지정해 주세요.", file=sys.stderr)
     if not args.no_browser:
         webbrowser.open(address)
     try:

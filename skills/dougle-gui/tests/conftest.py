@@ -81,7 +81,7 @@ def store_root(tmp_path: Path) -> Path:
 
 FAKE = """\
 #!{python}
-import json, os, sys, time
+import json, os, shlex, subprocess, sys, time
 args = sys.argv[1:]
 with open({log!r}, "a", encoding="utf-8") as fh:
     fh.write(json.dumps(args) + "\\n")
@@ -113,6 +113,31 @@ if "FAIL" in prompt:
     out({{"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "",
          "session_id": "11111111-2222-3333-4444-555555555555"}})
     sys.exit(1)
+if "--no-session-persistence" in args and "격리 DM" in prompt:
+    tool = "mcp__claude_ai_Slack__slack_send_message"
+    hook = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
+    given = {{"channel_id": "UME00001", "message": "격리 DM\\n\\n**✦ dougle**", "unfurl_app_links": False}}
+    attempt = lambda payload: subprocess.run(shlex.split(hook["command"]), text=True, capture_output=True,
+        input=json.dumps({{"tool_name": tool, "tool_input": payload, "tool_use_id": "toolu_approved"}}), check=True).stdout
+    assert json.loads(attempt(dict(given, channel_id="UOTHER01")))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(attempt(dict(given, reply_broadcast=True)))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(attempt(dict(given, attachments=[{{"text": "추가 본문"}}])))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(attempt(dict(given, thread_ts="1796370824.816579")))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(attempt(dict(given, message="바뀐 본문\\n\\n**✦ dougle**")))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert json.loads(attempt(given)) == {{}}
+    assert json.loads(attempt(given))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "toolu_approved",
+        "name": tool, "input": given}}]}}}})
+    out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "toolu_approved",
+        "content": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}]}}}})
+elif "--no-session-persistence" in args:
+    # A plausible final answer without a successful connector receipt cannot confirm delivery.
+    out({{"type": "result", "subtype": "success", "result":
+         '{{"t1": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}'}})
+    sys.exit(0)
+if "Codex 답변" in prompt and "이 대화에 다른 질문과 답변" in prompt:
+    out({{"type": "result", "subtype": "success", "result": "격리 DM\\n\\n**✦ dougle**"}})
+    sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
      "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.0123, "num_turns": 3,
      "permission_denials": [{{"tool_name": "Bash", "tool_input": {{"command": "aws s3 ls"}}}}]}})

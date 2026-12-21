@@ -277,12 +277,58 @@ def test_send_goes_through_the_slack_connector_in_one_run_and_records_each_targe
     prompt = run.argv[run.argv.index("-p") + 1]
     assert "channel_id: UME00001" in prompt and "channel_id: CQNA0001" in prompt and "channel_id: D0123ABCD" in prompt
     assert "thread_ts: 1796370824.816579" in prompt and "스레드용" in prompt
-    # The fake CLI answers without links, so every target is recorded as uncertain and blocks a plain retry.
+    # A link in the model's final answer without a connector receipt is uncertain.
+    with run.cond:
+        assert run.cond.wait_for(lambda: run.closed, timeout=5)
     sends = wait_sends(app, run_id, 3)
     assert [s["kind"] for s in sends] == ["slack_send_uncertain"] * 3
     assert [s["destination"]["type"] for s in sends] == ["user", "channel", "thread"]
-    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={"destinations": [dest["#qna"]], "text": "x"})
+    assert all(s["error"] == "no_confirmed_receipt" for s in sends) and json.loads(run.result)["t1"] is None
+    status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send",
+                              body={"destinations": [dest["#qna"]], "text": "답변\n\n**✦ dougle**"})
     assert status == 409 and data["error"] == "delivery_uncertain"
+
+
+def test_send_reservation_survives_restart_and_blocks_parallel_send(slack_app, tmp_path):
+    from dougle_gui.runstore import RunStore
+
+    app, _, _ = slack_app
+    app.runner.store = RunStore(tmp_path / "history")
+    dest = add_destinations(app)["내 DM"]
+    run_id = finished_ask(app)
+    endpoint = f"/api/runs/{run_id}/slack-send"
+    payload = {"destinations": [dest], "text": "SLOW\n\n**✦ dougle**"}
+    status, sending, _ = request(app, "POST", endpoint, body=payload)
+    assert status == 201
+    assert request(app, "POST", endpoint, body={**payload, "resend": True})[:2] == (
+        409, {"error": "another_run_active"},
+    )
+    restored = Runner(workdir=tmp_path, store=app.runner.store)
+    [record] = restored.runs[run_id].summary()["sends"]
+    assert record["kind"] == "slack_send_uncertain" and record["error"] == "delivery_in_progress"
+    child = app.runner.cancel(sending["id"])
+    with child.cond:
+        assert child.cond.wait_for(lambda: child.closed, timeout=5)
+    assert child.status == "cancelled"
+    assert request(app, "POST", endpoint, body=payload)[:2] == (409, {"error": "delivery_uncertain"})
+
+
+def test_send_fails_before_launch_if_reservation_cannot_be_saved(slack_app, monkeypatch):
+    app, _, _ = slack_app
+    dest = add_destinations(app)["내 DM"]
+    run_id = finished_ask(app)
+    save = app.runner.store.save
+
+    def fail_reservation(run, *, required=False):
+        if required:
+            raise OSError()
+        save(run)
+
+    monkeypatch.setattr(app.runner.store, "save", fail_reservation)
+    response = request(app, "POST", f"/api/runs/{run_id}/slack-send",
+                       body={"destinations": [dest], "text": "답변\n\n**✦ dougle**"})
+    assert response[:2] == (503, {"error": "delivery_record_unavailable"})
+    assert not app.runner.runs[run_id].summary()["sends"] and len(app.runner.runs) == 1
 
 
 def test_unsigned_target_blocks_the_whole_send_even_on_retry(slack_app):
@@ -325,14 +371,6 @@ def test_an_ask_started_over_the_api_may_send_and_its_sends_show_on_the_run(slac
     sends = wait_sends(app, run["id"], 2)
     assert sends[0]["kind"] == "slack_send" and sends[0]["permalink"].startswith("https://kurly.slack.com/")
     assert sends[1]["kind"] == "slack_send_uncertain"
-
-
-def test_send_links_are_read_from_the_runs_json_answer():
-    from dougle_gui.server import send_links
-    ok = "https://kurly.slack.com/archives/CQNA0001/p1796370824816579"
-    assert send_links(f'{{"t1": "{ok}", "t2": null}}') == {"t1": ok}
-    assert send_links(f'보냈습니다.\n```json\n{{"t1": "{ok}"}}\n```') == {"t1": ok}
-    assert send_links('{"t1": "https://evil.example/p1"}') == {} and send_links("보냈습니다") == {} and send_links(None) == {}
 
 
 def test_thread_links_name_the_thread_they_point_into():
