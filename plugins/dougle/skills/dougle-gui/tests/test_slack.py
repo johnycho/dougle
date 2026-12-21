@@ -221,7 +221,7 @@ def test_image_delivery_uses_only_the_reviewed_thread_and_signature(slack_app, m
 
     from dougle_gui import slack_image
 
-    app, _, _ = slack_app
+    app = slack_app
     run_id = finished_ask(app)
     run = app.runner.runs[run_id]
     run.emit({"kind": "view"})
