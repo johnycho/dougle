@@ -54,7 +54,7 @@ export function toStandardMarkdown(text: string): string {
 }
 
 // The plain text the copy button puts on the clipboard. Slack's message box ignores the copied HTML and reads pasted
-// plain text as Markdown again. Each line is therefore written in a form Slack keeps as its own line, the way the bot
+// plain text as Markdown again. Each line is therefore written in a form Slack keeps as its own line, the way Slack
 // shows a message: a heading as a bold line, a "-"/"*"/"+"/"•" item as "• " (an em space for every two spaces of
 // indent, since Slack drops leading spaces), and "1." as "1\." so it is not renumbered. Blank lines, tables, links
 // and code blocks stay as they are.
@@ -105,7 +105,7 @@ export function slackPasteText(text: string): string {
 
 // The HTML the copy button puts next to slackPasteText. Slack's web and desktop boxes ignore it, but a phone's Slack app
 // (and other rich-text boxes) paste the HTML: there the answer's <p> paragraphs became lines with no gap, so the blank
-// lines between paragraphs disappeared (reported from a phone on 0.8.83). So the HTML has the same lines as the bot's
+// lines between paragraphs disappeared (reported from a phone on 0.8.83). So the HTML has the same lines as Slack's
 // message, in one <div>: each line ends with <br> and a blank line is an empty line, a heading is a bold line, items are
 // "• " (an em space per two spaces of indent) and "1." lines, and bold, links and code spans stay. A code block is
 // <pre> and a quotation <blockquote>; both are blocks, so no <br> follows them. One <p> per line was not used: Chromium

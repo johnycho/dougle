@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from dougle_gui import account, bot
-from dougle_gui.runs import Runner
+from dougle_gui import account, personal_slack
+from dougle_gui.runs import RunError, Runner
 from dougle_gui.runstore import RunStore
 from dougle_gui.server import App, serve
 from dougle_gui.store import Store
@@ -45,6 +45,14 @@ assert init["method"] == "initialize"
 respond(init, userAgent="fake-codex")
 assert receive()["method"] == "initialized"
 setup = receive()
+publishing = setup["method"] == "config/read"
+if publishing:
+    respond(setup, config={"mcp_servers": {"external": {"command": "unrelated"}}})
+    setup = receive()
+    assert setup["params"]["config"]["mcp_servers.external.enabled"] is False
+    assert setup["params"]["config"]["features.apps"] is False
+    if setup["method"] == "thread/start":
+        assert {t["name"] for t in setup["params"]["dynamicTools"]} == {"dougle_github", "dougle_report"}
 config = setup["params"]
 if expected_model := os.environ.get("FAKE_CODEX_EXPECT_MODEL"):
     assert config["model"] == expected_model
@@ -106,7 +114,18 @@ if "제한시간" in prompt:
 if "취소" in prompt:
     ask("item/commandExecution/requestApproval", command="echo cancelled", cwd=config["cwd"])
 answer = "Codex 답변"
-if "QNA_TEST" in prompt and "이 대화에 다른 질문과 답변" in prompt:
+if publishing:
+    assert turn["params"]["input"][1]["name"] == "dougle-publish"
+    body = {"method": "PATCH", "path": "repos/demo/test/git/refs/heads/main", "body": {"sha": "a"*40}}
+    if setup["method"] == "thread/start":
+        assert not ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
+        report = {"format": "dougle-publish-plan/v1", "repository": "github.com/demo/test", "branch": "main"}
+        assert ask("item/tool/call", tool="dougle_report", arguments={"report": report})["result"]["success"]
+    else:
+        assert "dynamicTools" not in config
+        assert ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
+if "서명 없음" not in prompt and "이 대화에 다른 질문과 답변" in prompt:
+    assert turn["params"]["input"][1]["name"] == "plain-language"
     assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
     answer = "격리 DM\n\n**✦ dougle**"
 send(method="item/completed", params={"threadId": thread, "turnId": "turn",
@@ -123,7 +142,7 @@ def codex_app(tmp_path, fake_claude, store_root):
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
     store = RunStore(tmp_path / "runs")
     runner = Runner(workdir=tmp_path, agent_name="codex", codex_bin=str(binary), write_dir=tmp_path / ".dougle",
-                    claude_bin=str(fake_claude[0]), approval_timeout=2, store=store, auto_approve=True,
+                    claude_bin=str(fake_claude[0]), approval_timeout=2, plan_dir=tmp_path / "plans", store=store, auto_approve=True,
                     preferences_path=tmp_path / "gui" / "agent-settings.json")
     app = App(Store(store_root), runner, home=tmp_path / "gui")
     httpd = serve(app)
@@ -199,15 +218,15 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
     monkeypatch.setattr(account, "gh_user", lambda: None)
     monkeypatch.setattr(account, "gh_accounts", lambda: [])
     monkeypatch.setattr(account, "aws_identity", lambda: None)
-    monkeypatch.setattr(bot, "slack_connector", lambda path: "ok" if path == app.runner.claude_bin else "missing")
+    monkeypatch.setattr(account, "slack_connector", lambda path: "ok" if path == app.runner.claude_bin else "missing")
     codex = {"path": app.runner.adapters["codex"].binary, "version": "0.121.0-beta.2", "model": None}
     claude = {"path": app.runner.claude_bin, "version": "2.1.43", "model": None}
 
     status, config, _ = request(app, "GET", "/api/config")
     assert status == 200 and config["agent"] == "codex" and config["agent_status"] == codex
-    assert config["claude"] == claude["path"]
+    assert "claude" not in config
     who = request(app, "GET", "/api/whoami")[1]
-    assert who["slack"] == "ok" and who["claude"] == {"path": claude["path"], "version": claude["version"]}
+    assert who["slack"] == "setup" and "claude" not in who
 
     settings = "/api/agent-settings"
     assert request(app, "GET", settings)[1]["agent_status"] == codex
@@ -285,28 +304,53 @@ def test_codex_timeout_cancellation_and_policy_failure(codex_app, monkeypatch):
     assert failed.status == "failed" and "권한 정책" in failed.result
 
 
-def test_codex_ask_compose_send_saved_self_dm(codex_app):
+def install_manual(app):
+    home = app.home
+    home.mkdir(exist_ok=True)
+    log = home / "manual.log"
+    command = home / "fake manual"
+    command.write_text(f"""#!{sys.executable}
+import json, os, sys
+assert len(sys.argv) == 1
+data = json.load(sys.stdin)
+assert set(data) == {{"target", "thread_ts", "text"}}
+with open({str(log)!r}, 'a') as out:
+    print(json.dumps(data), file=out)
+channel = {{"UME00001": "DTEST001", "UOTHER01": "DTEST002"}}.get(data["target"], data["target"])
+link = "https://example.slack.com/archives/" + channel + "/p1796370824816579"
+print(json.dumps({{"link": os.getenv("FAKE_MANUAL_LINK", link)}}))
+""")
+    command.chmod(0o700)
+    (home / "manual-slack-command").write_text(str(command) + "\n")
+    return log
+
+
+def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     app, claude_calls = codex_app
     assert request(app, "GET", "/api/config")[1]["agent"] == "codex"
+    app.runner.set_agent_preferences("codex", "gpt-test")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test")
     ask = start(app, "합성 Slack 스레드의 질문과 답글")
     wait(ask, lambda: ask.closed)
     assert ask.status == "done" and ask.engine == "codex"
     adapter_root = f"/api/runs/{ask.id}"
     status, compose, _ = request(app, "POST", adapter_root + "/slack-compose", body={})
     composing = app.runner.runs[compose["id"]]
-    assert status == 201 and compose["phase"] == "compose" and compose["agent"] == "claude"
+    assert status == 201 and compose["phase"] == "compose" and compose["agent"] == "codex"
     wait(composing, lambda: composing.closed)
     assert composing.result == "격리 DM\n\n**✦ dougle**"
     dm = add_destinations(app)["내 DM"]
     payload = {"destinations": [dm], "text": composing.result}
+    assert request(app, "POST", adapter_root + "/slack-send", body=payload)[:2] == (409, {"error": "slack_sender_setup"})
+    assert not ask.summary()["sends"]
+    log = install_manual(app)
+    link = "https://example.slack.com/archives/DTEST001/p1796370824816579"
     status, sending, _ = request(app, "POST", adapter_root + "/slack-send", body=payload)
     child = app.runner.runs[sending["id"]]
-    assert status == 201 and sending["parent"] == ask.id and sending["agent"] == "claude"
+    assert status == 201 and sending["parent"] == ask.id and sending["agent"] == "codex"
     wait(child, lambda: child.closed)
-    compose_args, send_args = claude_calls()
-    assert "--resume" not in compose_args and "--resume" not in send_args
-    assert "Codex 답변" not in send_args[send_args.index("-p") + 1]
-    link = "https://example.slack.com/archives/DTEST001/p1796370824816579"
+    assert not claude_calls() and composing.model == child.model == "gpt-test"
+    assert json.loads(log.read_text()) == {"target": "UME00001", "thread_ts": None, "text": composing.result}
     assert json.loads(child.result) == {"t1": link}
     delivery = request(app, "GET", adapter_root)[1]["sends"]
     assert len(delivery) == 1 and delivery[0]["destination"]["id"] == dm and delivery[0]["permalink"] == link
@@ -316,17 +360,49 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app):
     assert restored.runs[ask.id].summary()["sends"] == delivery
 
 
-def test_publish_keeps_claude_preparation_and_confirmation_gates(codex_app):
+def test_codex_publish_resumes_with_single_use_approval(codex_app, monkeypatch, tmp_path):
     app, calls = codex_app
+    app.runner.set_agent_preferences("codex", "gpt-test")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test")
+    gh = tmp_path / "gh"
+    receipt = json.dumps({"ref": "refs/heads/main", "object": {"sha": "a" * 40}})
+    gh.write_text(f"""#!/bin/sh
+printf '%s' "$*" > "{tmp_path / 'args'}"
+printf '%s' '{receipt}'
+""")
+    gh.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
     prepared = app.runner.start("publish", "합성 저장소")
     wait(prepared, lambda: prepared.closed)
-    args = calls()[-1]
-    assert prepared.engine == "claude"
-    assert "Bash(git push:*)" in args[args.index("--disallowedTools") + 1]
-    assert json.loads(args[args.index("--settings") + 1])["permissions"]["ask"] == ["Bash(gh api:*)"]
+    assert prepared.engine == "codex" and prepared.status == "done"
+    assert app.runner.plan(prepared.id)["branch"] == "main"
+    assert not (tmp_path / "args").exists()
     confirmed = app.runner.confirm_publish(prepared.id)
+    wait(confirmed, lambda: bool(confirmed.approvals) or confirmed.closed)
+    card, = confirmed.approvals.values()
+    assert card["single_use"] and card["tool"] == "GitHub API"
+    assert not (tmp_path / "args").exists()
+    app.runner.decide(confirmed.id, card["id"], "allow")
     wait(confirmed, lambda: confirmed.closed)
-    assert calls()[-1][calls()[-1].index("--resume") + 1] == prepared.session
+    assert confirmed.status == "done" and confirmed.session == prepared.session
+    assert confirmed.engine == "codex" and confirmed.model == "gpt-test" and not calls()
+    assert (tmp_path / "args").read_text() == "api --hostname github.com --method PATCH repos/demo/test/git/refs/heads/main --input -"
+
+
+def test_codex_publish_requires_approval_and_isolation(codex_app, monkeypatch):
+    app, calls = codex_app
+    monkeypatch.setenv("FAKE_SLACK_WRITE", "1")
+    failed = app.runner.start("publish", "격리 확인")
+    wait(failed, lambda: failed.closed)
+    assert failed.status == "failed" and "외부 MCP" in failed.result
+    app.runner.approval_url = None
+    with pytest.raises(RunError, match="codex_publish_setup"):
+        app.runner.start("publish", "승인 비활성")
+    assert request(app, "POST", "/api/plugin/update", body={})[:2] == (409, {"error": "plugin_update_manual"})
+    assert request(app, "POST", "/api/slack/connect", body={})[:2] == (409, {"error": "slack_sender_setup"})
+    assert request(app, "GET", "/api/plugin")[1]["installed"]
+    assert request(app, "POST", "/api/gui/restart", body={})[:2] == (409, {"error": "plugin_update_manual"})
+    assert not calls()
 
 
 QNA = {"request_id": "CTEST0001:1700000000.000001", "agent": "codex", "input": "QNA_TEST", "source": "3qna 자동화"}
@@ -479,3 +555,105 @@ def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
     monkeypatch.setattr(app.runner, "compose_slack", change_destination)
     assert request(app, "POST", "/api/qna", body=QNA)[:2] == (409, {"error": "qna_settings_changed"})
     assert not log.exists()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_manual_reviewed_multi_destination_transport(qna_app, agent, monkeypatch):
+    app, _, self_log = qna_app
+    app.runner.set_agent_preferences(agent, "selected")
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    log = install_manual(app)
+    assert app.sender_status() == "configured"
+    app.destinations.change("add", {"type": "user", "name": "동료", "target": "UOTHER01"})
+    destination = app.destinations.list()["destinations"]
+    text = "검토한 메시지\n\n**✦ dougle**"
+    reply = "스레드용\n\n**✦ dougle**"
+    data = {"destinations": [d["id"] for d in destination], "text": text, "thread_text": reply,
+            "thread_link": "https://example.slack.com/archives/DABCDEF1/p1796370824000000"}
+    url = f"/api/runs/{ask.id}/slack-send"
+    assert request(app, "POST", url, body=data | {"thread_text": "서명 없음"})[0] == 400
+    assert not log.exists()
+    status, sent, _ = request(app, "POST", url, body=data)
+    assert status == 201 and sent["agent"] == agent and sent["model"] == "selected"
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and not self_log.exists()
+    assert [json.loads(line) for line in log.read_text().splitlines()] == [
+        *({"target": d["target"], "text": text, "thread_ts": None} for d in destination),
+        {"target": "DABCDEF1", "text": reply, "thread_ts": "1796370824.000000"},
+    ]
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
+    monkeypatch.setenv("FAKE_MANUAL_LINK", "https://example.slack.com/archives/CWRONG01/p1796370824816579")
+    sent = request(app, "POST", url, body=data | {"resend": True})[1]
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "failed" and all(v is None for v in json.loads(run.result).values())
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
+    assert len(log.read_text().splitlines()) == 2 * (len(destination) + 1)
+
+
+def test_manual_self_only_fallback_cannot_be_used_for_others_or_retries(qna_app):
+    app, _, log = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    url = f"/api/runs/{ask.id}/slack-send"
+    me, other = app.destinations.list()["destinations"][:2]
+    data = {"destinations": [me["id"]], "text": "검토한 본문\n**✦ dougle**"}
+    assert app.sender_status() == "self_only"
+    for extra in ({"destinations": [other["id"]]}, {"destinations": [me["id"], other["id"]]},
+                  {"resend": True}, {"thread_link": "https://example.slack.com/archives/DABCDEF1/p1796370824000000"}):
+        assert request(app, "POST", url, body=data | extra)[:2] == (409, {"error": "slack_sender_setup"})
+    assert not log.exists()
+    with app.runner.qna_flow("codex"):
+        assert request(app, "POST", url, body=data)[0] == 409
+    sent = request(app, "POST", url, body=data)[1]
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and json.loads(log.read_text()) == {"target": me["target"], "text": data["text"]}
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
+
+
+def test_manual_invalid_command_never_falls_back(qna_app, monkeypatch):
+    app, _, log = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    monkeypatch.setenv("DOUGLE_MANUAL_SLACK_COMMAND", "not-absolute")
+    data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
+    assert request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[0] == 503
+    assert not log.exists()
+    assert not personal_slack.receipt("https://example.slack.com/archives/CABCDEF/p1796370824816579?thread_ts=1.2",
+                                      {"channel": "CABCDEF", "thread_ts": "1796370800.000001", "text": "본문"}, False)
+
+
+def test_codex_github_rejects_unreviewed_scope_before_approval():
+    from dougle_gui.agents import github
+
+    interaction = {"tools": [github.GITHUB], "confirm": True, "repository": "demo/test", "branch": "main"}
+    for path, body in (("repos/demo/test/git/refs/heads/dev", {}),
+                       ("repos/demo/test/git/refs/heads/main", {"force": True}),
+                       ("repos/demo/other/git/refs/heads/main", {}),
+                       ("repos/demo/test/git/refs/heads/../main", {}),
+                       ("repos/demo/test/issues", {})):
+        result = github.invoke("dougle_github", {"path": path, "method": "PATCH", "body": {"sha": "a"*40, **body}},
+                               interaction, lambda *_: pytest.fail("invalid write reached approval"))
+        assert not result["success"]
+
+
+def test_codex_cli_only_and_claude_only_keep_their_own_models(codex_app, monkeypatch):
+    app, calls = codex_app
+    for agent, other, model in (("codex", "claude", "gpt-test"), ("claude", "codex", "sonnet")):
+        with monkeypatch.context() as patch:
+            patch.setattr(app.runner.adapters[other], "executable", lambda: None)
+            app.runner.set_agent_preferences(agent, model)
+            if agent == "codex":
+                patch.setenv("FAKE_CODEX_EXPECT_MODEL", model)
+            for kind in ("connect", "fetch", "remove"):
+                run = app.runner.start(kind, "격리 자료")
+                wait(run, lambda: run.closed)
+                assert run.status == "done" and run.engine == agent and run.model == model
+            if agent == "codex":
+                assert not calls()
+            else:
+                for args in calls():
+                    assert args[args.index("--model") + 1] == "sonnet"

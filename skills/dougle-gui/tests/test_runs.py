@@ -189,7 +189,7 @@ def test_input_validation(fake_claude, tmp_path, text, code):
 
 
 def test_missing_claude_binary(tmp_path):
-    runner = Runner(claude_bin=str(tmp_path / "missing"), workdir=tmp_path)
+    runner = Runner(agent_name="claude", claude_bin=str(tmp_path / "missing"), workdir=tmp_path)
     assert runner.claude_path() is None
     with pytest.raises(RunError) as err:
         runner.start("ask", "질문")

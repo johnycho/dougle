@@ -7,15 +7,12 @@ import { CheckingText, RunningIcon } from './ui';
 interface Aws { account: string; role?: string; profile?: string; expires?: string }
 interface Who {
   gh?: string | null; gh_accounts?: string[]; aws?: Aws | null; aws_login?: string; slack?: string;
-  claude: { path?: string | null; version?: string | null };
 }
 interface Config { approvals?: boolean; auto_approve?: boolean; store: string; agent?: Agent; agent_status?: AgentStatus }
 interface PluginState { installed?: string | null; latest?: string | null; update_available?: boolean; restart_needed?: boolean }
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-// The Claude CLI's Slack connector: monitoring and the bot's Slack thread reads go through it. The CLI does not say
-// which Slack account it signed in with, so the row shows the connection state.
-const SLACK_STATE: Record<string, [string, string]> = { ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
+const SLACK_STATE: Record<string, [string, string]> = { self_only: ['warn', '내 DM만 설정됨'], setup: ['warn', '전송 설정 필요'], configured: ['ok', '전송 설정됨'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
 const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', '에이전트'];
 const LOGIN_WAIT_MS = 11 * 60 * 1000;
 
@@ -60,7 +57,6 @@ export function StatusFoot() {
   const [pluginCard, setPluginCard] = useState<PluginState | null>(null);
   const [pluginButton, setPluginButton] = useState<ReactNode>(null);
   const [pluginDisabled, setPluginDisabled] = useState(false);
-  const [envBot, setEnvBot] = useState<[string, string] | 'failed' | null>(null);
   const [overview, setOverview] = useState<string | null>(null);
   const [awsBusy, setAwsBusy] = useState(false);
   const [slackBusy, setSlackBusy] = useState(false);
@@ -73,7 +69,8 @@ export function StatusFoot() {
 
   const updateAgent = (settings: Preferences) => {
     agentRevision.current += 1;
-    setData(d => d && { ...d, cfg: { ...d.cfg, agent: settings.agent, agent_status: settings.agent_status } });
+    if (data?.cfg.agent !== settings.agent) void pluginBadge();
+    setData(d => d && { ...d, who: { ...d.who, slack: settings.slack ?? d.who.slack }, cfg: { ...d.cfg, agent: settings.agent, agent_status: settings.agent_status } });
   };
 
   const pluginBadge = async () => {
@@ -91,10 +88,6 @@ export function StatusFoot() {
   };
 
   const envStatus = () => {
-    api('/api/bot').then(({ bot: b }) => {
-      setEnvBot(!b.installed || (b.status && b.status.runtime_installed === false) ? ['', '설치 안 됨'] : b.error ? ['bad', '상태 확인 실패']
-        : b.status ? (b.status.running ? ['ok', '실행 중'] : ['warn', '중지됨']) : ['', '알 수 없음']);
-    }).catch(() => setEnvBot('failed'));
     api('/api/overview').then(o => setOverview(o.exists ? `주제 ${o.topics}개 · 소스 ${o.sources}개` : '아직 없음')).catch(() => {});
   };
 
@@ -110,7 +103,7 @@ export function StatusFoot() {
     r.busy = false;
     r.loaded = true;
     setData(d => ({
-      who,
+      who: d && agentRevision.current !== revision ? { ...who, slack: d.who.slack } : who,
       cfg: d && agentRevision.current !== revision
         ? { ...cfg, agent: d.cfg.agent, agent_status: d.cfg.agent_status }
         : cfg,
@@ -124,7 +117,6 @@ export function StatusFoot() {
     setAwsBusy(r.awsPolling);
     setSlackBusy(r.slackPolling);
     setSwitching(false);
-    setEnvBot(null);
     setOverview(null);
     setPluginCard(null);
     r.pluginSeen = '';
@@ -204,14 +196,12 @@ export function StatusFoot() {
   const awsLabel = aws ? (aws.role ? `${aws.account} · ${aws.role}` : aws.account) : '로그인 안 됨';
   const accounts = who.gh_accounts || [];
   const agent = cfg.agent ?? 'claude';
-  const cli = cfg.agent_status ?? (agent === 'claude' ? who.claude : undefined);
+  const cli = cfg.agent_status;
   const agentTone = !cli ? 'warn' : !cli.path ? 'bad' : cli.version ? 'ok' : 'warn';
   const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
-  const agentLabel = (
-    <span className="agent-label">
-      <span className="agent-heading"><b>{AGENT_LABELS[agent]}</b> <span className="agent-version">{cliVersion}</span></span>
-      <span className="agent-model">{cfg.agent_status?.model || 'CLI 기본 모델'}</span>
-    </span>
+  const model = cfg.agent_status?.model || 'CLI 기본 모델';
+  const agentHeading = (
+    <span className="agent-heading"><b>{AGENT_LABELS[agent]}</b> <span className="agent-version">{cliVersion}</span></span>
   );
   const slackState = who.slack ? SLACK_STATE[who.slack] || ['', ''] : null;
 
@@ -233,7 +223,7 @@ export function StatusFoot() {
     ['AWS', ...awsRow],
     ['Slack', ...(SLACK_STATE[who.slack || ''] || ['', ''])],
     ['Dougle', ...(plugin.installed && !plugin.version ? ['checking', ''] : !plugin.installed ? ['bad', '설치 안 됨'] : plugin.update ? ['warn', `v${plugin.update} 업데이트 있음`]
-      : plugin.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', `v${plugin.version}`]) as [string, string]],
+      : plugin.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', plugin.version === 'local' ? '로컬' : 'v' + plugin.version]) as [string, string]],
   ];
   const awsDot = awsLeft === null ? (aws ? 'ok' : 'warn') : awsLeft <= 0 ? 'bad' : awsLeft <= 30 ? 'warn' : 'ok';
 
@@ -312,6 +302,7 @@ export function StatusFoot() {
     }, 1500);
   };
   const pluginAction = async (st: PluginState) => {
+    if (agent === 'codex') return alert(message('plugin_update_manual'));
     r.pluginBusy = true;
     setPluginDisabled(true);
     try {
@@ -337,15 +328,15 @@ export function StatusFoot() {
     }
   };
   const st = pluginCard;
-  const pluginLabel = st ? (st.update_available ? `v${st.latest} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트') : '';
-  const pluginTip = st && st.restart_needed && !st.update_available
+  const pluginLabel = agent === 'codex' ? '설치 안내' : st ? (st.update_available ? `v${st.latest} 업데이트` : st.restart_needed ? 'GUI 재시작' : '업데이트') : '';
+  const pluginTip = agent === 'codex' ? message('plugin_update_manual') : st && st.restart_needed && !st.update_available
     ? `새 버전 ${st.installed} 이 설치돼 있습니다. GUI 를 재시작하면 화면에도 적용됩니다.`
     : '마켓플레이스의 최신 버전을 확인해 새 버전이 있으면 업데이트합니다.';
 
   const toggle = () => setOpen(!open);
   return (
     <div id="whoami">
-      {cfg.approvals ? (
+      {cfg.approvals && agent === 'claude' ? (
         <div className="foot-card">
           <label className="switch-row" title={'켜면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다.\n켤 때 화면에 남아 있는 확인 카드도 모두 허용합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>
             <input type="checkbox" className="switch" id="auto-approve" checked={auto} onChange={async ev => {
@@ -373,7 +364,11 @@ export function StatusFoot() {
             <span className="v">{c === 'checking' ? <CheckingText /> : v || ''}</span>{k === 'GitHub' ? ghSw : null}</div>
         ))}
           <div className={`srow agent-row ${agentTone}`} data-k="agent" title={cli?.path || undefined}>
-            <i className={`dot ${agentTone}`}></i>{agentLabel}
+            <i className={`dot ${agentTone}`}></i>
+            <span className="agent-label">
+              {agentHeading}
+              <span className="v agent-model" title={model}>{model}</span>
+            </span>
             <span className="caret" aria-hidden="true" />
           </div>
         </div>
@@ -392,19 +387,24 @@ export function StatusFoot() {
         </div>
         {who.slack && who.slack !== 'unknown' && slackState ? (
           <div className="foot-card">
-            <div className="kv" title="Claude CLI 의 Slack 연결(claude.ai Slack 커넥터). 문의 채널 모니터링과 봇이 답변할 때 Slack 스레드를 읽는 데 씁니다. 어느 Slack 계정인지는 CLI 가 알려 주지 않습니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
-            <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
-              title={'터미널 창에서 claude 를 실행합니다.\n그 창에서 /mcp → Slack 을 선택해 연결합니다.\n다른 Slack 계정으로 바꿀 때도 재연결을 누른 뒤 브라우저에서 다시 로그인합니다.'}>{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>
+            <div className="kv" title="개인 계정으로 Slack 답변을 보내는 데 사용합니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
+            {who.slack === 'configured' ? <div className="kv-sub">전송할 때 로그인을 확인합니다.</div>
+              : who.slack === 'setup' || who.slack === 'self_only' || agent === 'codex'
+              ? <div className="kv-sub"><a href="#/slack">개인 전송 설정 안내</a></div>
+              : <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
+              title={'터미널 창에서 claude 를 실행합니다.\n그 창에서 /mcp → Slack 을 선택해 연결합니다.\n다른 Slack 계정으로 바꿀 때도 재연결을 누른 뒤 브라우저에서 다시 로그인합니다.'}>{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>}
           </div>
         ) : null}
         <div className="foot-card" id="plugin">{st ? (
-          <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? `v${st.installed}` : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
+          <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? st.installed === 'local' ? '로컬' : 'v' + st.installed : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
         ) : <div className="kv" title="Dougle 버전 (스킬과 GUI)"><span className="k">Dougle</span><span className="v"><CheckingText /></span></div>}</div>
         <div className="foot-card" id="env">
           <AgentSettings onUpdate={updateAgent}>
-            <span className="agent-row" title={cli?.path || undefined}><i className={`dot ${agentTone}`}></i>{agentLabel}</span>
+            <span className="agent-row" title={cli?.path || undefined}><i className={`dot ${agentTone}`}></i>{agentHeading}</span>
+            <span className="kv"><span className="k">모델</span><span className="v agent-model">{model}</span></span>
           </AgentSettings>
-          <div className="kv"><span className="k">Slack 봇</span><span className="v" id="env-bot">{envBot === null ? <CheckingText /> : envBot === 'failed' ? '확인 실패' : <a href="#/bot"><i className={`dot ${envBot[0]}`}></i>{envBot[1]}</a>}</span></div>
+        </div>
+        <div className="foot-card">
           <div className="kv" title={cfg.store}><span className="k">저장소</span><span className="v" id="env-store">{cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~')}</span></div>
           {overview !== null ? <div className="kv-sub">{overview}</div> : null}
         </div>

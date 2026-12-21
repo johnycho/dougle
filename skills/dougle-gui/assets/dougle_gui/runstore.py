@@ -1,7 +1,7 @@
 """Keep run records on disk so the run list survives a GUI restart (a self-update included).
 
 One JSON file per run. The argv and the approval secret are not written, nor the approval bookkeeping; a run
-that was still going when the GUI stopped is loaded as `interrupted`, since its Claude process is gone.
+that was still going when the GUI stopped is loaded as `interrupted`, since its agent process is gone.
 """
 
 from __future__ import annotations

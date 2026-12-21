@@ -15,7 +15,6 @@ const BASE = {
   '/api/whoami': WHO,
   '/api/config': { store: '/Users/me/.dougle', approvals: false },
   '/api/plugin': { installed: '0.8.77', latest: '0.8.77' },
-  '/api/bot': { bot: { installed: false } },
   '/api/overview': { exists: false },
 };
 
@@ -30,7 +29,7 @@ const posts = (calls: { url: string; method: string }[], url: string) => calls.f
 
 describe('agent status', () => {
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
-    const initial = { agent: 'claude', models: {}, available: { claude: true, codex: true }, agent_locked: false,
+    const initial = { agent: 'claude', models: {}, model_options: { codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
     const saved = { ...initial, agent: 'codex', models: { codex: 'gpt-test' },
       agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test' } };
@@ -48,19 +47,22 @@ describe('agent status', () => {
     const panel = container.querySelector<HTMLElement>('#status-panel')!;
     const details = panel.querySelector('details')!;
     const disclosure = details.querySelector('summary')!;
-    expect(container.querySelector('.foot-card.agent-settings')).toBeNull();
+    const card = details.closest('.foot-card')!;
+    expect(card.previousElementSibling?.id).toBe('plugin');
+    expect(card.nextElementSibling?.querySelector('#env-store')).toBeTruthy();
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Claude Code v2.0.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('CLI 기본 모델');
     expect(row.getAttribute('title')).toBe(WHO.claude.path);
 
     fireEvent.keyDown(summary, { key: 'Enter' });
     expect(panel.hidden).toBe(false);
-    expect(disclosure.textContent).toContain(row.textContent);
+    expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
+    expect(disclosure.querySelector('.kv')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
     fireEvent.click(disclosure);
     await wait(20);
     const form = within(details);
     const agent = form.getByRole('combobox', { name: '에이전트' });
-    const model = form.getByLabelText('모델');
+    const model = form.getByRole('combobox', { name: '모델' });
     await wait(60000);
     expect(requests).toBe(2);
 
@@ -71,7 +73,8 @@ describe('agent status', () => {
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     expect(row.getAttribute('title')).toBe('/custom/codex');
-    expect(disclosure.textContent).toContain(row.textContent);
+    expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
+    expect(disclosure.querySelector('.kv')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
     expect(slack.textContent).toBe('Slack연결 안 됨');
     expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');
 
@@ -86,6 +89,19 @@ describe('agent status', () => {
     fireEvent.keyDown(disclosure, { key: 'Escape' });
     expect(panel.hidden).toBe(true);
     expect(document.activeElement).toBe(summary);
+  });
+
+  it('shows browser delivery setup on Codex without launching a Claude connector or a plugin update', async () => {
+    const calls = stubFetch({ ...BASE, '/api/whoami': { ...WHO, slack: 'setup' },
+      '/api/config': { ...BASE['/api/config'], agent: 'codex', approvals: true,
+        agent_status: { path: '/custom/codex', version: '0.179.0', model: 'gpt-6.2-sol' } } });
+    const { container } = render(<StatusFoot />);
+    await flush();
+    fireEvent.click(button('status-summary'));
+    expect(container.querySelector('#auto-approve, #slack-connect, #env-bot')).toBeNull();
+    expect(container.querySelector('#status-panel a[href="#/slack"]')?.textContent).toBe('개인 전송 설정 안내');
+    fireEvent.click(button('plugin-action'));
+    expect(calls.some(c => c.url.includes('/api/bot') || c.method === 'POST')).toBe(false);
   });
 
   it.each([

@@ -72,12 +72,8 @@ describe('버튼 크기와 자리', () => {
   });
 
   it('draws the repeated tools as icon buttons named by their words', () => {
-    const bot = pages['../pages/Bot.tsx'];
-    expect(bot).toContain('<button type="button" className="icon-btn refresh-btn" data-bot="refresh" title="상태 새로고침" aria-label="상태 새로고침"');
-    expect(bot).toContain('<button type="button" className="with-icon refresh-btn" data-bot="refresh" title="재확인" aria-label="재확인" disabled={busy} onClick={() => actions.refreshBot(\'\')}><RefreshIcon />재확인</button>');
-    expect(bot).toContain('<button type="button" className="icon-btn sm" data-dest="rename" title="이름 변경" aria-label="이름 변경" onClick={() => setRenaming(d.id)}><PencilIcon /></button>');
-    // The connector notice's 재확인 stays words: its sentence names the button.
-    expect(bot).toMatch(/className="mini" data-connector-recheck=""[^\n]*>재확인<\/button>/);
+    const slack = pages['../pages/Slack.tsx'];
+    expect(slack).toContain('<button type="button" className="icon-btn sm" data-dest="rename" title="이름 변경" aria-label="이름 변경" onClick={() => setRenaming(d.id)}><PencilIcon /></button>');
     // 작업 기록 and 매거진 page with the one shared pager: ‹ and › are icon buttons named 이전 and 다음.
     const ui = pages['../components/ui.tsx'];
     expect(ui).toContain('className="icon-btn sm" data-page={page - 1} title="이전" aria-label="이전"');

@@ -15,6 +15,7 @@ export interface Preferences {
   model_options?: Record<Agent, string[]>;
   available: Record<Agent, boolean>;
   agent_locked: boolean;
+  slack?: string;
 }
 
 export function AgentSettings({ children, onUpdate }: { children: ReactNode; onUpdate: (settings: Preferences) => void }) {
@@ -55,13 +56,16 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
     setError('');
     setConfirmation('');
     try {
-      update(await api<Preferences>('/api/agent-settings', { body: { agent, model: model.trim() } }));
+      update(await api<Preferences>('/api/agent-settings', { body: { agent, model } }));
       setConfirmation('저장했습니다. 새 작업부터 적용됩니다.');
     } catch (e) { setError(message(errorCode(e as Err))); }
     finally { setBusy(false); }
   }
 
-  const options = saved?.model_options?.[agent] ?? [];
+  const options = new Set(saved?.model_options?.[agent]);
+  const savedModel = saved?.models[agent];
+  if (savedModel) options.add(savedModel);
+  options.delete('');
   return (
     <details ref={details} className="agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}
       onKeyDown={ev => {
@@ -97,12 +101,12 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
           </label>
           {saved.agent_locked && <small>실행 옵션으로 고정된 에이전트입니다.</small>}
           <label>모델
-            <input type="text" aria-describedby="agent-model-hint" value={model} disabled={busy}
-              onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}
-              placeholder="CLI 기본 모델" maxLength={128} list={options.length ? 'agent-models' : undefined} />
+            <select value={model} disabled={busy} title={model || 'CLI 기본 모델'}
+              onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}>
+              <option value="">CLI 기본 모델</option>
+              {Array.from(options, id => <option key={id} value={id}>{id}</option>)}
+            </select>
           </label>
-          {options.length > 0 && <datalist id="agent-models">{options.map(id => <option key={id} value={id} />)}</datalist>}
-          <small id="agent-model-hint">{options.length ? '목록에서 고르거나 ID를 입력하세요.' : '모델 ID를 입력하세요.'}<br />비우면 CLI 기본 모델을 사용합니다.</small>
           <button type="submit" className="mini primary" disabled={busy || !saved.available[agent]}>저장</button>
         </form>
       ) : busy ? <small>설정을 확인하고 있습니다…</small> : null}

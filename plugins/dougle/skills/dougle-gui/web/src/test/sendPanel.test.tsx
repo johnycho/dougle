@@ -175,7 +175,7 @@ describe('what to send', () => {
 
 describe('Slack send panel copy', () => {
   const read = (blob: Blob) => new Promise<string>(done => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
-  it('puts the bot-like text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
+  it('puts the Slack text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
     const items: Record<string, Blob>[] = [];
     vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
     vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(async () => {}), writeText: vi.fn() } });

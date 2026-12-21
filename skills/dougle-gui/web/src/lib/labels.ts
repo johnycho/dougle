@@ -38,21 +38,3 @@ export const STATUS_ICON: Record<string, string> = { running: '⏳', waiting: '�
   interrupted: '⚠️', unpublished: '📝', step: '☑️' };
 export const statusText = (key: string) => STATUS_ICON[key] ? `${STATUS_ICON[key]} ${STATUS_LABEL[key]}` : STATUS_LABEL[key] || key;
 export const PHASE_LABEL: Record<string, string> = { prepare: ' 준비', fix: ' 변경안', confirm: ' 게시', compose: ' Slack 답변 정리', send: ' Slack 전송' };
-
-// ---- Slack bot ------------------------------------------------------------
-export const CHECK_LABEL: Record<string, string> = {
-  config: '설정', macos: 'macOS', apple_silicon: 'Apple Silicon', channels: '채널', engine: 'Claude 명령',
-  bot_token: '봇 토큰(xoxb)', app_token: '앱 토큰(xapp)', slack_connection: 'Slack 연결', skill_execution: '스킬 실행',
-  workspace: '워크스페이스',
-};
-export const CHECK_VALUE: Record<string, [string, string]> = {
-  ok: ['ok', '정상'], present: ['ok', '등록됨'], found: ['ok', '찾음'], read_verified: ['ok', '채널 읽기 확인'],
-  missing: ['bad', '없음'], none: ['bad', '없음'], unsupported: ['bad', '지원 안 함'], not_checked: ['', '확인 안 함(온라인 점검에서 확인)'],
-  checked_on_start: ['', '시작할 때 확인'], keychain_access_failed: ['bad', '키체인 접근 실패'], wrong_token_type: ['bad', '토큰 종류가 다름'],
-  keychain_unavailable: ['bad', '키체인 사용 불가'], macos_keychain_required: ['bad', 'macOS 키체인 필요'],
-};
-export const CONNECTION_LABEL: Record<string, string> = { connected: '연결됨', failed: '실패', 'needs-auth': '로그인 필요', pending: '미확인(대기)', disabled: '꺼짐', unknown: '알 수 없음' };
-export const KEYCHAIN_COMMANDS = [
-  'security add-generic-password -U -a dougle-bot -s dougle-bot.slack-bot-token -w',
-  'security add-generic-password -U -a dougle-bot -s dougle-bot.slack-app-token -w',
-];

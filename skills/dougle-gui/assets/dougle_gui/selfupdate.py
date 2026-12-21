@@ -5,7 +5,7 @@ The dougle-gui skill runs the GUI straight from the plugin's install folder
 new folder, so the running GUI keeps the old code until it starts again from the folder the install record names.
 A GUI run from anywhere else, such as a source checkout, has no install to move to and never restarts itself.
 Once the GUI runs from an install, the other version folders of the plugin are old installs and are removed
-(`prune_old_installs`), except one a running process still uses, such as a Slack bot started from it.
+(`prune_old_installs`), except one a running process still uses.
 """
 
 from __future__ import annotations
@@ -49,25 +49,8 @@ def install_folder(package: Path) -> Path:
     return package.parent.parent.parent.parent
 
 
-def moved_path(value: str, new: Path) -> str:
-    """`value` pointed into the `new` install when it pointed into any version folder of the same plugin and the
-    file is in the new install too; otherwise `value` unchanged."""
-    try:
-        relative = Path(value).resolve().relative_to(new.parent.resolve())
-    except ValueError:
-        return value
-    if len(relative.parts) < 2 or not VERSION_FOLDER.fullmatch(relative.parts[0]):
-        return value
-    target = new.joinpath(*relative.parts[1:])
-    return str(target) if target.exists() else value
-
-
-def restart_args(argv: list[str], port: int, new: Path | None = None) -> list[str]:
-    """The same options on the port in use, which differs from `--port` when that one was taken or was 0.
-
-    With the `new` install folder, a `--bot-bin` inside another version folder of the plugin points into the new
-    one, so the old install can be removed after the restart.
-    """
+def restart_args(argv: list[str], port: int) -> list[str]:
+    """Keep the current options and actual listening port."""
     args, skip = [], False
     for arg in argv:
         if skip:
@@ -76,12 +59,6 @@ def restart_args(argv: list[str], port: int, new: Path | None = None) -> list[st
             skip = True
         elif not arg.startswith("--port="):
             args.append(arg)
-    if new is not None:
-        for i, arg in enumerate(args):
-            if arg == "--bot-bin" and i + 1 < len(args):
-                args[i + 1] = moved_path(args[i + 1], new)
-            elif arg.startswith("--bot-bin="):
-                args[i] = "--bot-bin=" + moved_path(arg.removeprefix("--bot-bin="), new)
     return [*args, "--port", str(port)] + ([] if "--no-browser" in args else ["--no-browser"])
 
 
@@ -110,7 +87,7 @@ def running_commands() -> list[str]:
 def prune_old_installs(home: Path, package: Path = PACKAGE, commands=running_commands) -> list[str]:
     """Remove the plugin's other version folders once the GUI runs from an install; the names removed.
 
-    A folder that a running process names in its command line (a Slack bot or another GUI started from it) is
+    A folder that a running process names in its command line (another GUI started from it) is
     kept. A run that is not from a plugin install removes nothing.
     """
     if not running_from_plugin(home, package):
@@ -135,7 +112,7 @@ def prune_old_installs(home: Path, package: Path = PACKAGE, commands=running_com
 
 def restart_from(assets: Path, port: int) -> None:
     """Replace this process with a fresh GUI from `assets` on the same port and options; open tabs reload."""
-    args = restart_args(sys.argv[1:], port, install_folder(assets / "dougle_gui"))
+    args = restart_args(sys.argv[1:], port)
     env = {**os.environ, "PYTHONPATH": str(assets)}
     os.execve(sys.executable, [sys.executable, "-m", "dougle_gui.main", *args], env)
 

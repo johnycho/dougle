@@ -7,7 +7,7 @@ def _start(monkeypatch, tmp_path, capsys, **tailscale):
         monkeypatch.setattr(main.tailscale, name, behaviour)
     monkeypatch.setattr(main, "wait_forever", lambda httpd: httpd.server_close())
     code = main.cli(["--port", "0", "--tailscale", "--no-browser", "--home", str(tmp_path / "home"),
-                     "--store", str(tmp_path / "store"), "--claude-bin", str(tmp_path / "no-claude")])
+                     "--store", str(tmp_path / "store"), "--agent", "claude", "--claude-bin", str(tmp_path / "no-claude")])
     return code, capsys.readouterr().out
 
 
@@ -47,3 +47,28 @@ def test_the_gui_forgets_the_orca_terminal_it_was_started_from(monkeypatch, tmp_
     assert code == 0
     assert not [key for key in os.environ if key.startswith("ORCA_")]
     assert os.environ["DOUGLE_KEEP_ME"] == "1"
+
+
+def test_gui_check_discovers_only_available_cli(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "gui.sh"
+    env = {"HOME": str(tmp_path), "PATH": f"{tmp_path}:/usr/bin:/bin", "DOUGLE_GUI_PYTHON": sys.executable}
+    for agent, other in (("codex", "claude"), ("claude", "codex")):
+        path = tmp_path / agent
+        path.write_text('#!/bin/sh\necho "$*" >> "$HOME/calls"\necho "Status: Connected"\n')
+        path.chmod(0o700)
+        result = subprocess.run(["bash", str(script), "check", "--" + other + "-bin", str(tmp_path / "missing")],
+                                env=env, capture_output=True, text=True, check=True)
+        assert f"ok={agent} {path}" in result.stdout
+        assert f"ok={other}" not in result.stdout
+        if agent == "codex":
+            assert "missing=slack_sender" in result.stdout and not (tmp_path / "calls").exists()
+        else:
+            assert "ok=slack_mcp" in result.stdout
+            assert (tmp_path / "calls").read_text().strip() == "mcp get claude.ai Slack"
+        path.unlink()
+    assert os.access(script, os.X_OK)

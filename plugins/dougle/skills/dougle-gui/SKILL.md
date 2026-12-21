@@ -1,6 +1,6 @@
 ---
 name: dougle-gui
-description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and the magazine published on Confluence, and run ask, connect, fetch, publish and cleanup (remove) from a browser page on this PC. Checks Python 3.12+, the selected Claude or Codex CLI, the optional GitHub CLI and, for Slack features, the Dougle Slack bot and Claude Slack connector first, and walks the user through setting up what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
+description: 'Start, check or stop the optional local Dougle browser GUI that ships with this plugin: browse knowledge and the magazine published on Confluence, and run ask, connect, fetch, publish and cleanup (remove) from a browser page on this PC. Checks Python 3.12+, the selected Claude or Codex CLI, the optional GitHub CLI and, for Slack features, the personal Slack delivery configuration first, and walks the user through setting up what is missing, one step at a time. The GUI only starts the same Dougle skills; it never edits knowledge itself.'
 ---
 
 # Dougle GUI
@@ -11,7 +11,7 @@ The GUI code is in `assets/dougle_gui` and is started by the bundled `scripts/gu
 
 ## Actions
 
-- **Start (default when no action is given):** first run `scripts/gui.sh check` (see Dependencies). Start only when the selected agent CLI is present: run `scripts/gui.sh start --tailscale`. The default agent is Claude; Codex can be selected with `--agent codex` (and `--codex-bin <path>` when needed). Codex app-server routes command approvals from its execution rules and follow-up questions to the GUI. The Share flow uses Claude's existing preparation and confirmation permissions. Manual Slack answer composition and delivery use Claude and the existing personal Slack connector with either selected agent. It starts the GUI in the background, opens the browser and prints `status=started url=...`. When it is already running it prints `status=running url=...`; give that address and do not start another one. Always pass `--tailscale`; pass other GUI options after it only when the user asks for them (for example `--allow-tool mcp__claude_ai_Atlassian`, `--token`, `--port 8766`). Give a `tailscale_url=...` line as the address for the user's phone, and relay any `note=` line it prints after the address (such as Tailscale being unavailable, when the GUI opens on this PC only).
+- **Start (default when no action is given):** first run `scripts/gui.sh check` (see Dependencies). Start only when the selected agent CLI is present: run `scripts/gui.sh start --tailscale`. Honor the saved agent and model unless the user explicitly pins an agent. With no saved selection, use Claude when available or Codex when it is the only installed CLI. Use the same CLI options for check and start. The selected provider runs sharing and Slack composition too. It starts the GUI in the background, opens the browser and prints `status=started url=...`. When it is already running it prints `status=running url=...`; give that address and do not start another one. Always pass `--tailscale`; pass other GUI options after it only when the user asks for them (for example `--allow-tool mcp__claude_ai_Atlassian`, `--token`, `--port 8766`). Give a `tailscale_url=...` line as the address for the user's phone, and relay any `note=` line it prints after the address (such as Tailscale being unavailable, when the GUI opens on this PC only).
 - **The phone address (`--tailscale`):** the GUI still listens on `127.0.0.1` only; it turns on Tailscale Serve so `/dougle` on this PC's tailnet name at port 80 forwards to it, prints `tailscale_url=...` (`https://my-pc.<tailnet>.ts.net/dougle/` when the tailnet has HTTPS certificates turned on, otherwise `http://my-pc/dougle/`; with HTTPS on, the plain-HTTP addresses redirect to it) and turns Serve off again when it stops. Any device in the user's tailnet can open it without a token unless `--token` is also given. Without Tailscale (not installed, off, or Serve refused) the GUI starts on this PC only and `start` prints a `note=` with the reason. A GUI started without `--tailscale` has no phone address until it is stopped and started again; `start` does not change a running one.
 - **Status:** run `scripts/gui.sh status` and report running or stopped with the address.
 - **Stop:** run `scripts/gui.sh stop`. Say that a skill run going on in the GUI stops with it.
@@ -25,14 +25,12 @@ Report the address as a link. If 8765 is taken, the GUI picks another port and t
 | name | needed for | required |
 |---|---|---|
 | `python` | running the GUI (3.12 or newer) | yes |
-| `claude` or `codex` | ask, connect, fetch and remove; choose with `--agent` (default `claude`) | yes, selected CLI |
-| `claude` when Codex is selected | sharing, Slack answer composition and delivery through the existing personal connector | for those features |
+| Claude Code or Codex | all skill runs, including publish and Slack composition | selected CLI only |
 | `gh` | fetch and publish, private GitHub sources, the new-version check | no — the GUI starts without it |
-| `slack_bot` | the Slack screen (start/stop/setup of dougle-bot) | for the separate Slack bot management screen |
-| `slack_mcp` | the Slack connector of the Claude CLI: reading the monitored inquiry channel (dougle-schedule) and Slack threads the bot reads while answering | required for Slack features; the GUI starts without it |
+| slack_sender, self_dm_only or slack_mcp | personal Slack delivery | optional |
 | `brew` (macOS) | only as the installer for the others | no |
 
-When anything is missing, do not start the GUI. Show the user the full list first (what is ok, what is missing, what each missing one disables), then go through the missing ones **one at a time** in the order `brew` (only when another missing one would be installed with it) → `python` → selected CLI (`claude` or `codex`) → `gh`:
+When a required dependency is missing, do not start the GUI. Show the user the full list first (what is ok, what is missing, what each missing one disables), then go through the missing ones **one at a time** in the order `brew` (only when another missing one would be installed with it) → `python` → selected CLI (`claude` or `codex`) → `gh`:
 
 1. Say in one line what it is for and what will not work without it.
 2. Show the install command for this OS from the table below and ask whether to run it now. Run it only after the user agrees; otherwise tell them they can run it themselves by typing `! <command>`. Commands that open a browser or ask for a password or login (Homebrew's installer, `claude` login, `gh auth login`) are run by the user with `!`, because they need an interactive terminal.
@@ -40,9 +38,7 @@ When anything is missing, do not start the GUI. Show the user the full list firs
 
 For the optional `gh`, ask whether to set it up now or skip it; when skipped, start the GUI and say that fetch, publish and the new-version check will not work until it is set up.
 
-Sending answers to Slack and inquiry-channel monitoring need only `slack_mcp`; the Slack bot screen needs `slack_bot`. Check which Slack features the user wants before guiding setup. For answer delivery, use their existing personal Slack connector. Set up the Slack bot only when the user asks to use the separate Slack bot management features.
-- `slack_bot` `missing` or `not_configured`: set it up with `/dougle:dougle-bot` (it prepares the runtime, guides the Slack app tokens into the Keychain from a real terminal and registers channels). The GUI never takes tokens. The GUI finds the bot of the same plugin by itself.
-- `slack_mcp` `missing` or `not_logged_in`: connect Slack in the Claude CLI with `/mcp` (the claude.ai Slack connector) and finish its login; the user runs it.
+For reviewed manual delivery, use the existing browser session via DOUGLE_MANUAL_SLACK_COMMAND or manual-slack-command under the GUI home. See README.md for the stdin and receipt contract. Never collect credentials. A self-dm-command alone works only for the first reviewed send to one registered self DM. Claude may use its personal Slack connector when no applicable adapter is configured. Never retry a failed delivery automatically.
 
 | name | macOS | Linux |
 |---|---|---|
@@ -62,11 +58,11 @@ A selected CLI found outside PATH counts as ok; `start` passes it to the GUI. Se
 
 ## Updates
 
-The GUI runs from the plugin's install folder. Its sidebar checks the marketplace for a newer plugin version every minute. Updating there updates the plugin (all Dougle skills) and restarts the GUI on the new folder; skills use the new version from their next run. After a `claude plugin update` in a terminal, the sidebar offers a GUI restart instead. Once the GUI starts from an install folder, it removes the plugin's other version folders in the cache, keeping one that a running process (such as the Slack bot) still uses; a Claude session opened before the update may then fail to read a Dougle skill until it is restarted.
+Codex shows the bundled version and requires updating from the original installation source. Never invoke Claude to perform an update for a Codex session. In Claude plugin installations the GUI can update the marketplace plugin and restart on its new folder.
 
 ## Boundaries
 
-The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forwards this PC's tailnet name to it (inside the tailnet, never the LAN or the internet). Each skill run applies that skill's rules. Codex app-server uses the GUI's workspace and configured knowledge store under workspace-write, with shell networking and sandbox escalation disabled. GUI approval cards authorize one command at a time; automatic approval does not answer them. The GUI question MCP exposes only the question tool to Codex. Share runs use Claude's existing tool restrictions. Manual Slack answer delivery runs the existing personal Claude Slack connector in a fresh session with the reviewed text and saved targets. The hook binds each target's body, recipient, thread and tool call. The GUI records success only from the matching connector receipt. The magazine screen only reads: it lists the child pages of the configured Confluence parent page and shows each issue's attached HTML under a sandbox content policy, with the API token read from the macOS Keychain (the user saves it in a terminal; the GUI never asks for it). Knowledge stays in `~/.dougle/`; GUI settings and run history stay in `~/.dougle-gui/`.
+The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forwards this PC's tailnet name to it (inside the tailnet, never the LAN or the internet). Each skill run applies that skill's rules. Codex app-server uses the GUI's workspace and configured knowledge store under workspace-write, with shell networking and sandbox escalation disabled. GUI approval cards authorize one command at a time; automatic approval does not answer them. The GUI question MCP exposes only the question tool to Codex. Codex publish disables unrelated MCP servers for that thread, checks the resulting tools, and requires single-use GUI decisions for GitHub API operations. Deny writes until confirmation and restrict them to the reviewed repository and branch. Never disable the sandbox or skip publication and sensitive-data checks. Claude retains its prepare and confirm permissions. Manual Slack delivery binds reviewed recipients, threads and signed text to per-target receipts. The magazine screen only reads: it lists the child pages of the configured Confluence parent page and shows each issue's attached HTML under a sandbox content policy, with the API token read from the macOS Keychain (the user saves it in a terminal; the GUI never asks for it). Knowledge stays in `~/.dougle/`; GUI settings and run history stay in `~/.dougle-gui/`.
 
 
 ## 로컬 3qna 자동화

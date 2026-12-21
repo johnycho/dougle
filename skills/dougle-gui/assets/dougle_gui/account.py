@@ -149,15 +149,29 @@ def aws_identity() -> dict | None:
     return _identity(data.get("Account"), str(data.get("Arn") or ""), expires)
 
 
-def whoami(claude: str | None = None) -> dict:
+def slack_connector(claude: str | None) -> str:
+    if not claude:
+        return "unknown"
+    try:
+        done = subprocess.run([claude, "mcp", "get", "claude.ai Slack"], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    if "Connected" in done.stdout:
+        return "ok"
+    if "Status:" in done.stdout:
+        return "not_logged_in"
+    return "missing"
+
+
+def whoami(claude: str | None = None, *, sender: str | None = None) -> dict:
     # The checks are independent and each waits on a CLI, so they run side by side.
-    from .bot import slack_connector
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         gh, accounts, aws = pool.submit(gh_user), pool.submit(gh_accounts), pool.submit(aws_identity)
-        slack = pool.submit(slack_connector, claude)
+        slack = pool.submit(slack_connector, claude) if not sender else None
         return {"gh": gh.result(), "gh_accounts": accounts.result(), "aws": aws.result(),
-                "aws_login": login_command(), "slack": slack.result()}
+                "aws_login": login_command(), "slack": slack.result() if slack else sender}
 
 
 # Last Slack connect window: "running", then "ok" (connected and closed), "closed" (the person quit claude) or "error".

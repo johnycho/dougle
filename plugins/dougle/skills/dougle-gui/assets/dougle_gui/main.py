@@ -15,7 +15,7 @@ from . import __version__
 from . import tailnet as tailscale
 from .runs import DEFAULT_ALLOWED_TOOLS, Runner, drop_orca_env
 from .runstore import RunStore
-from .selfupdate import PACKAGE, install_folder, moved_path, prune_old_installs, running_from_plugin
+from .selfupdate import prune_old_installs
 from .server import App, serve, url, wait_forever
 from .store import Store
 from .token import TokenError, load_or_create
@@ -41,7 +41,6 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--claude-bin", default="claude", help="Claude CLI 이름 또는 경로")
     p.add_argument("--agent", choices=("claude", "codex"), default=None, help="GUI 작업을 실행할 에이전트 CLI")
     p.add_argument("--codex-bin", default="codex", help="Codex CLI 이름 또는 경로")
-    p.add_argument("--bot-bin", default="dougle-bot", help="dougle-bot 이름 또는 경로")
     p.add_argument(
         "--allow-tool",
         action="append",
@@ -61,9 +60,9 @@ def parser() -> argparse.ArgumentParser:
 
 def cli(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    # Every child (claude, gh, dougle-bot, a self-update restart) copies os.environ, so clearing it here covers them all.
+    # Every child (agent CLI, gh, a self-update restart) copies os.environ, so clearing it here covers them all.
     drop_orca_env()
-    agent = (args.agent or os.environ.get("DOUGLE_GUI_AGENT", "claude")).strip().lower()
+    agent = (args.agent or os.environ.get("DOUGLE_GUI_AGENT", "")).strip().lower()
     runner = Runner(
         claude_bin=args.claude_bin,
         agent_name=agent,
@@ -91,10 +90,7 @@ def cli(argv: list[str] | None = None) -> int:
         except (OSError, TokenError) as exc:
             print(f"접속 토큰을 준비하지 못했습니다: {exc}", file=sys.stderr)
             return 1
-    # A GUI restarted by an older version may still point --bot-bin into that version's install folder.
-    if running_from_plugin(Path.home()):
-        args.bot_bin = moved_path(args.bot_bin, install_folder(PACKAGE))
-    app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval,
+    app = App(Store(args.store), runner, token=token, approvals=not args.no_approval,
               home=args.home, remote_hosts=tailnet.hosts if tailnet else (),
               remote_path=tailscale.PATH if tailnet else "")
     try:

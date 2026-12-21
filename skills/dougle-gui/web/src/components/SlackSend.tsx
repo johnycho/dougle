@@ -176,7 +176,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       }
       records.forEach(e => results.push(e.kind === 'slack_send'
         ? { d: e.destination || {}, ok: true }
-        : { d: e.destination || {}, ok: false, e: new Error('send_failed') }));
+        : { d: e.destination || {}, ok: false, e: new Error('delivery_uncertain') }));
       if (!records.length) results.push({ d: { name: '전송' }, ok: false, e: new Error('send_failed') });
     } catch (e) { results.push({ d: { name: '전송' }, ok: false, e: e as Err }); }
     m.busy = false;
@@ -187,7 +187,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
   };
 
   // Slack's web and desktop boxes read only the plain text and parse it as Markdown, so the plain copy is written line
-  // by line the way the bot's message looks, with a hard break after each line (slackPasteText). A phone's Slack app
+  // by line the way the message looks, with a hard break after each line (slackPasteText). A phone's Slack app
   // and other rich-text boxes paste the HTML, which holds the same lines with <br> (slackPasteHtml).
   const copy = async () => {
     const body = m.text.trim();
@@ -222,7 +222,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
               onChange={ev => { if (ev.target.checked) m.picked.add(d.id); else m.picked.delete(d.id); sync(); }} />{` ${d.name}`}{d.name === destKind(d) ? '' : <>{' '}<span className="hint">{destKind(d)}</span></>}</label>
           ))}
         </div>
-      ) : <p className="hint" style={{ marginTop: 0 }}>저장한 보낼 곳이 없습니다. <a href="#/bot">Slack 화면</a> 맨 아래에서 추가하거나, 아래에 스레드 링크를 넣어 주세요.</p>}
+      ) : <p className="hint" style={{ marginTop: 0 }}>저장한 보낼 곳이 없습니다. <a href="#/slack">Slack 전송 대상</a>에서 추가하거나, 아래에 스레드 링크를 넣어 주세요.</p>}
       <label className="pick" style={{ marginTop: 12 }}><input type="checkbox" name="use-thread" checked={m.useThread} onChange={ev => {
         m.useThread = ev.target.checked;
         if (m.useThread) setTimeout(() => threadRef.current?.focus());
@@ -231,7 +231,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
       <div data-thread-box="" hidden={!m.useThread}>
         <input type="text" name="thread" ref={threadRef} value={m.thread} onChange={ev => { m.thread = ev.target.value; sync(); }}
           placeholder="Slack 메시지 링크 (예: https://….slack.com/archives/C…/p…)" autoComplete="off" style={{ marginTop: 6, width: '100%' }} />
-        <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 계정으로 답글을 답니다(내 Slack 연결 사용).<br />맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다.<br />Slack 이 메시지 끝에 "다음을 사용하여 보냄 Claude" 를 붙입니다.</p>
+        <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 계정으로 답글을 답니다(내 Slack 연결 사용).<br />맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다.</p>
       </div>
       <label>보낼 내용</label>
       <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }} role="radiogroup">
@@ -265,7 +265,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
         <div className="slack-msg"><div className="slack-avatar" aria-hidden="true">나</div><div className="slack-body">
           <div className="slack-head"><b>내 계정</b> <span className="hint">지금</span></div>
           <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPasteHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
-          <div className="slack-foot">다음을 사용하여 보냄 <b>Claude</b></div></div></div>
+          </div></div>
       </div>
       {previewBody && !valid ? <div className="notice warn" role="alert">
         답변 마지막 줄에 ✦ dougle 서명이 한 번 있어야 복사하거나 전송할 수 있습니다.{' '}

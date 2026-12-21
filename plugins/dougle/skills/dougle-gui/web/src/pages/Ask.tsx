@@ -5,7 +5,7 @@ import type { Err } from '../lib/api';
 import { startRun } from '../lib/runs';
 import { sendOnEnter, useFocusView } from '../lib/view';
 
-// Ask keeps one conversation per tab: follow-ups resume the same Claude session.
+// Ask keeps one conversation per tab: follow-ups resume the same agent session.
 export const thread: { session: string | null; items: { q: string; run: string; live?: boolean }[] } = { session: null, items: [] };
 
 export function PageAsk({ params }: { params: URLSearchParams }) {

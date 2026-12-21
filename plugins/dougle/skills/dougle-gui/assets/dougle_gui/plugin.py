@@ -1,6 +1,6 @@
 """The installed Dougle plugin version and whether its marketplace has a newer one.
 
-Every run is a new `claude` process, so skills pick up an update on the next run; the GUI itself runs from the
+Every run starts a new agent process, so skills pick up an update on the next run; the GUI itself runs from the
 install folder and restarts onto the new one (see `selfupdate`). The installed version and folder come from
 Claude's `installed_plugins.json`. The latest version is read with `gh` from the marketplace's GitHub repository
 (marketplace.json -> plugin.json) at most once a minute, so a released version shows up within a minute.
@@ -103,6 +103,19 @@ class Plugin:
         with self.lock:
             self.remote = (time.time(), version)
         return version
+
+    @staticmethod
+    def bundled_state() -> dict:
+        """Read the active bundle independently of the Claude plugin manager."""
+        bundle = Path(__file__).resolve().parents[4]
+        manifest = bundle / ".codex-plugin" / "plugin.json"
+        if not manifest.is_file():
+            manifest = bundle / "plugins" / "dougle" / ".codex-plugin" / "plugin.json"
+        try:
+            version = json.loads(manifest.read_text(encoding="utf-8")).get("version")
+        except (OSError, ValueError, AttributeError):
+            version = None
+        return {"installed": version or "local", "latest": None, "update_available": False, "restart_needed": False}
 
     def state(self, fresh: bool = False) -> dict:
         installed = self.installed()

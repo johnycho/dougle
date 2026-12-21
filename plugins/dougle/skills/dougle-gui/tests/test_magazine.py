@@ -132,7 +132,7 @@ def magazine(tmp_path, fake, token="secret-token", clock=None):
 def mag_server(store_root, fake_claude, tmp_path, confluence):
     binary, _ = fake_claude
     clock = Clock()
-    app = App(Store(store_root), Runner(claude_bin=str(binary), workdir=tmp_path), bot_bin=str(tmp_path / "no-bot"),
+    app = App(Store(store_root), Runner(claude_bin=str(binary), workdir=tmp_path),
               token=TOKEN, magazine=magazine(tmp_path, confluence, clock=clock))
     httpd = serve(app)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
