@@ -60,9 +60,9 @@ A selected CLI found outside PATH counts as ok; `start` passes it to the GUI. Se
 
 ## Updates
 
-Claude model settings offer explicit version IDs only. Keep stored aliases and defaults unchanged until the user selects and saves a version. Actual access depends on the account. Codex keeps its CLI default and local choices.
+Claude model settings offer explicit version IDs only. Keep stored aliases and defaults unchanged until the user selects and saves a version. Actual access depends on the account. Codex offers local choices and the saved model ID. Show 모델 선택 for an unset model and require explicit selection before saving. Preserve existing settings until then.
 
-The single 업데이트 button checks installed Claude user marketplace and Codex skill copies independently of the selected agent. After one confirmation, update eligible copies from the official thisisnew/dougle main distribution only. Git and authenticated gh are required for updates. Only a Claude installation uses Claude plugin commands. Never overwrite personal copies. Report each result and restart once at the same address only if the running installation changed.
+The shared 업데이트 action checks installed Claude user marketplace and Codex skill copies independently of the selected agent. After one confirmation, update eligible copies from the official thisisnew/dougle main distribution only. Git and authenticated gh are required for updates. Only a Claude installation uses Claude plugin commands. Never overwrite personal copies. Show only the lowest verified version in the summary and details. Never claim all are current when any are unknown or protected. Show one version transition and name only failed agents with safe reasons. Restart once at the same address only if the running installation changed.
 
 ## Boundaries
 

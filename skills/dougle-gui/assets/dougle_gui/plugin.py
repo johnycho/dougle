@@ -179,7 +179,15 @@ class Plugin:
                     if package == old / "dougle_gui":
                         restart = assets
                     row.update(installed=latest, result="업데이트 완료", update_available=False)
-                except FAILURES:
+                except FAILURES as exc:
+                    if isinstance(exc, subprocess.TimeoutExpired):
+                        row["reason"] = "timeout"
+                    elif isinstance(exc, subprocess.CalledProcessError):
+                        row["reason"] = "command"
+                    elif isinstance(exc, PermissionError):
+                        row["reason"] = "permission"
+                    elif isinstance(exc, ValueError):
+                        row["reason"] = "verification"
                     row["result"] = "실패 · 설치 파일과 백업을 확인해 주세요."
             if external and "Claude" in state["targets"]:
                 row = state["targets"]["Claude"]

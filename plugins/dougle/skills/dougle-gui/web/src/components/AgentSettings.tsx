@@ -73,11 +73,12 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
   const options = new Set((saved?.model_options?.[agent] || []).filter(id => selectable(agent, id)));
   const savedModel = selectable(agent, saved?.models[agent]);
   if (savedModel) options.add(savedModel);
-  const needsVersion = agent === 'claude' && !options.has(model);
+  const needsModel = !options.has(model);
+  const placeholder = agent === 'claude' ? '버전 선택' : '모델 선택';
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || needsVersion) return;
+    if (busy || needsModel) return;
     setBusy(true);
     setError('');
     setConfirmation('');
@@ -120,16 +121,16 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
             </select>
           </label>
           {saved.agent_locked && <small>실행 옵션으로 고정된 에이전트입니다.</small>}
-          <label>모델
-            <select value={model} disabled={busy} title={model || (agent === 'claude' ? '버전 선택' : 'CLI 기본 모델')}
+          <label>Model
+            <select value={model} disabled={busy} title={model || placeholder}
               onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}>
-              {agent === 'codex' ? <option value="">CLI 기본 모델</option>
-                : needsVersion && <option value="" hidden disabled>버전 선택</option>}
+              {needsModel && <option value="" hidden disabled>{placeholder}</option>}
               {Array.from(options, id => <option key={id} value={id}>{modelLabel(agent, id)}</option>)}
             </select>
           </label>
           {agent === 'claude' && <small>사용 가능한 모델은 계정에 따라 다릅니다.</small>}
-          <button type="submit" className="mini primary" disabled={busy || needsVersion || !saved.available[agent]}>저장</button>
+          {agent === 'codex' && !options.size && <small>선택할 모델이 없습니다. Codex CLI의 모델 목록을 확인해 주세요.</small>}
+          <button type="submit" className="mini primary" disabled={busy || needsModel || !saved.available[agent]}>저장</button>
         </form>
       ) : busy ? <small>설정을 확인하고 있습니다…</small> : null}
       {error && <small role="alert">{error}</small>}

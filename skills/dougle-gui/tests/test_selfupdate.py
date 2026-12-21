@@ -226,6 +226,7 @@ def test_personal_changes_preserved_and_other_host_updated(copies, tmp_path):
     result = update(copies)
     assert "실패" in result["targets"]["Codex"]["result"]
     assert result["targets"]["Claude"]["installed"] == "1.0.1"
+    assert result["targets"]["Codex"]["reason"] == "verification"
     assert private.read_text() == "personal" and not result.get("restarting")
 
 
@@ -305,6 +306,7 @@ def test_failed_claude_command_does_not_block_codex(copies, tmp_path):
     copies.plugin.claude_bin = executable(tmp_path / "failing", "raise SystemExit(1)")
     rows = update(copies)["targets"]
     assert "실패" in rows["Claude"]["result"]
+    assert rows["Claude"]["reason"] == "command"
     assert rows["Codex"]["installed"] == "1.0.1"
     assert copies.plugin.claude()[0] == "1.0.0"
 

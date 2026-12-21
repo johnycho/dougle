@@ -7,7 +7,7 @@ vi.mock('../lib/api', async importOriginal => ({ ...await importOriginal<typeof 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 function modelSelect() {
-  return screen.getByRole<HTMLSelectElement>('combobox', { name: '모델' });
+  return screen.getByRole<HTMLSelectElement>('combobox', { name: 'Model' });
 }
 
 const initial = {
@@ -32,7 +32,7 @@ it('loads saved models per agent and submits the selected model', async () => {
   expect(screen.getByRole('button', { name: '저장' })).toHaveProperty('disabled', true);
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
-  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test', 'gpt-new']);
+  expect(Array.from(model.options, option => option.value)).toEqual(['gpt-test', 'gpt-new']);
   fireEvent.change(model, { target: { value: 'gpt-new' } });
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('status')).toHaveProperty('textContent', '저장했습니다. 새 작업부터 적용됩니다.');
@@ -69,7 +69,8 @@ it('offers no selectable version with no models and disables saving for a missin
   expect(save).toHaveProperty('disabled', true);
   expect(modelSelect().options).toHaveLength(1);
   fireEvent.change(agent, { target: { value: 'codex' } });
-  expect(save).toHaveProperty('disabled', false);
+  expect(save).toHaveProperty('disabled', true);
+  expect(screen.getByText(/선택할 모델이 없습니다/)).toBeTruthy();
   expect(Array.from(modelSelect().options, option => option.value)).toEqual(['']);
 });
 
@@ -86,7 +87,7 @@ it('keeps unlisted saved IDs per agent, reloads on reopen and saves the selected
   expect(Array.from(model.options, option => option.value)).toEqual(['claude-opus-5-5', 'claude-fable-5-2', 'claude-3-5-sonnet-20241022']);
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
-  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test', 'gpt-new']);
+  expect(Array.from(model.options, option => option.value)).toEqual(['gpt-test', 'gpt-new']);
   fireEvent.keyDown(model, { key: 'Escape' });
   fireEvent.click(details.querySelector('summary')!);
   await waitFor(() => expect(model.value).toBe('claude-3-5-sonnet-20241022'));
@@ -96,4 +97,29 @@ it('keeps unlisted saved IDs per agent, reloads on reopen and saves the selected
   await screen.findByRole('status');
   expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'claude', model: 'claude-opus-5-5' } });
   expect(Array.from(model.options, option => option.value)).toEqual(['claude-opus-5-5', 'claude-fable-5-2']);
+});
+
+it('requires explicit Codex selection without changing an unset model', async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, agent: 'codex', models: {} });
+  const { container } = render(<AgentSettings onUpdate={vi.fn()}>Codex</AgentSettings>);
+  container.querySelector('details')!.open = true;
+  await screen.findByRole('combobox', { name: 'Model' });
+  const model = modelSelect();
+  expect(model.value).toBe('');
+  expect(model.options[0]).toMatchObject({ text: '모델 선택', hidden: true, disabled: true });
+  const save = screen.getByRole('button', { name: '저장' });
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.submit(container.querySelector('form')!);
+  expect(api).toHaveBeenCalledTimes(1);
+  fireEvent.change(model, { target: { value: 'gpt-new' } });
+  expect(save).toHaveProperty('disabled', false);
+});
+
+it('preserves an explicitly saved Codex model outside the CLI list', async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, agent: 'codex', models: { codex: 'custom' } });
+  const { container } = render(<AgentSettings onUpdate={vi.fn()}>Codex</AgentSettings>);
+  container.querySelector('details')!.open = true;
+  await screen.findByRole('combobox', { name: 'Model' });
+  expect(modelSelect().value).toBe('custom');
+  expect(modelSelect().textContent).not.toContain('CLI 기본 모델');
 });
