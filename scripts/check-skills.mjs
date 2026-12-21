@@ -29,7 +29,7 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?115:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?9:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
+ check(all.length===(name==='dougle-gui'?115:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-ask'?10:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared Markdown skill resources')
  for(const p of all) {
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
   const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.30-py3-none-any.whl'].includes(p.slice(dir.length+1))
@@ -68,6 +68,13 @@ for (const resource of ['store.md','retrieval.md','records.md','freshness.md','o
 const ask=await readFile(resolve(root,'skills/dougle-ask/SKILL.md'),'utf8')
 check(ask.includes('✦ dougle') && ask.includes('Never provide an unsigned Slack draft') &&
       ask.includes('bot body contains no personal-account signature'), 'personal Slack signature required, bot exempt')
+const hostContract=await readFile(resolve(root,'skills/dougle-ask/references/host-integration.md'),'utf8')
+check(hostContract.includes('Claude and Codex registration') && hostContract.includes('Missing capability means blocked') &&
+      hostContract.includes('A permission to read does not grant write permission'),'portable host contract retains registration and security boundaries')
+for (const name of ['dougle-connect','dougle-fetch','dougle-publish','dougle-remove','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-schedule']) {
+ const text=await readFile(resolve(root,`skills/${name}/SKILL.md`),'utf8')
+ check(text.includes('host integration contract') || text.includes('호스트 연결 계약'),'direct skill reuses host contract')
+}
 const plain=await readFile(resolve(root,'skills/plain-language/SKILL.md'),'utf8')
 check(plain.includes('user-invocable: false'),'plain-language hidden from user commands')
 check(!plain.includes('disable-model-invocation:'),'plain-language model callable')

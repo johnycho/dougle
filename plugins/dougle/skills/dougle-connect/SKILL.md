@@ -9,6 +9,8 @@ Always use respectful Korean 존댓말 in explanations, confirmations, follow-up
 
 Use the current AI session and its existing tools. Do not install a runtime, start a server, run a Dougle executable, create SQLite, or launch another AI. Read [the organization protocol](references/organization.md) before creating or updating memory in the common user store, independent of cwd. It defines the shared format used by all Dougle skills.
 
+Map this workflow to the current host using the shared [host integration contract](../dougle-ask/references/host-integration.md). A missing reader or permitted memory writer remains unavailable; do not emulate it or claim the source was connected.
+
 ## Understand and read
 
 Interpret the user's natural-language request directly. Do not show a source-type menu. Resolve only the requested source location and business scope. An explicit current-directory/relative-path request uses the host's real working directory, not the skill or memory directory; all such sources still register in the same ~/.dougle/ store. Do not require workspace creation/selection. Ask only for genuinely missing scope or access information.
