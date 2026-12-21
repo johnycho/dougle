@@ -21,6 +21,10 @@ Activate the companion **i-have-adhd skill**, not just a reference file, during 
 
 The companion is installed with Dougle. It adapts [ayghri/i-have-adhd at 1ecea199](https://github.com/ayghri/i-have-adhd/blob/1ecea1993b7fce257ffbd686c070948b5e07eda6/skills/i-have-adhd/SKILL.md) to allow model invocation and scope Dougle activation. The unmodified [upstream snapshot](references/i-have-adhd.md) and [MIT notice](references/i-have-adhd-LICENSE.md) are retained for attribution; they are not the invocation path.
 
+## Optional investigation view
+
+In interactive Claude Code and Codex asks, load [visualization](references/visualization.md) when the user wants a visual or paths, timing, scope or quantities help explain the issue or workflow. Update it as evidence arrives. Simple questions stay concise. Never delay the sourced answer or skip checks. Skip in bots, unattended automation and delivery. Never post private links. For an explicitly requested personal Slack image follow the same guide and signed preview rules.
+
 ## Answer
 
 When this ask is invoked by the **Dougle bot runtime**, all three configured skills (dougle-ask, i-have-adhd, plain-language) must have successful current-call activation. Ordinary ask's missing-companion fallback or formatting opt-out cannot authorize a bot answer. Report the activation failure through the runtime's failure path; do not replace it with a normal publishable answer. Only the runtime decides delivery/approval, and the bot body contains no personal-account signature.

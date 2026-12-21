@@ -1,0 +1,55 @@
+:host {display:block; color-scheme:dark; --muted:#a7bbce; --line:#294154; --cyan:#65e5dc;
+  font:15px/1.6 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  color:#ebf6ff; font-variant-numeric:tabular-nums; word-break:keep-all; overflow-wrap:anywhere;
+  container-type:inline-size; text-align:left}
+*{box-sizing:border-box}
+main{background:#081524;border:1px solid var(--line);border-radius:15px;overflow:hidden}
+header{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header{padding:16px 22px}
+header{border-bottom:1px solid var(--line)}
+.brand{font:700 21px ui-monospace,monospace;color:var(--cyan)}
+h2,h3,p{margin:0} h2{padding:18px 22px 6px;font-size:clamp(19px,3cqw,28px);letter-spacing:-.04em;line-height:1.4}
+.summary{color:#c9dfec;padding:0 22px 18px}
+ul{margin:0;padding-inline-start:1.18em}
+li{padding-inline-start:.14em;line-height:1.55;color:#d3e4f2}
+li+li{margin-top:.35em}
+li::marker{color:var(--cyan);font-size:.88em}
+small{display:block;color:var(--muted);font-size:13px}
+header small{margin-right:auto}
+section{display:grid;grid-template-columns:minmax(0,1fr) 300px;border-top:1px solid var(--line)}
+.stage{min-width:0;max-height:66vh;overflow:auto;align-content:center;background:radial-gradient(#19334a 1px,transparent 1px) 0 0/19px 19px;padding:12px;min-height:260px}
+aside{background:#102131;border-left:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:10px}
+aside h3{font-size:20px}aside strong{font:600 26px ui-monospace,monospace}
+button,a{display:inline-block;border-radius:8px;border:1px solid #36556b;padding:8px 12px;font:inherit;line-height:1.4;background:#112737;color:#cee4f0;cursor:pointer;text-decoration:none}
+button:focus-visible,a:focus-visible,.node:focus-visible{outline:2px solid white;outline-offset:2px}
+button:hover,a:hover,button[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan)}
+.primary{background:#143b42;color:var(--cyan);border-color:#336b70}
+.motion{padding:4px 8px;min-width:32px}
+svg{display:block;margin:auto;overflow:visible;}
+text{font:14px ui-monospace,monospace;fill:#dceffd;text-anchor:middle;pointer-events:none;paint-order:stroke;stroke:#081524;stroke-width:4px;stroke-linejoin:round}
+.node{cursor:pointer}.node .plate{fill:#0d2435;stroke:var(--ink);stroke-width:1.5}
+.node .caption{fill:var(--ink)}
+.node[aria-pressed=true] .plate,.node:hover .plate{filter:drop-shadow(0 0 6px var(--ink));stroke-width:3}
+.node[aria-pressed=true] .select{stroke:white;stroke-width:1;stroke-dasharray:4 5;fill:none}
+.suspect .plate,.unknown .plate{stroke-dasharray:5 4}
+.packet{animation:travel 2s linear infinite;filter:drop-shadow(0 0 4px currentColor)}
+.enter{animation:enter .35s ease-out}
+@keyframes travel{to{stroke-dashoffset:-96}}
+@keyframes enter{from{opacity:.8;transform:translateY(6px)}}
+.paused *{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){.motion{display:none}*{animation:none!important;transition:none!important}}
+@container(max-width:810px){section{display:block}aside{border-left:none;border-top:1px solid var(--line);padding:15px}.stage{min-height:190px}header{padding:12px}h2{padding:12px}.summary{padding:0 12px 14px}}
+.row{width:100%;display:grid;grid-template-columns:minmax(80px,1fr) 2fr minmax(75px,1fr);gap:12px;align-items:center;margin:6px 0;text-align:left}
+.bar{display:block;height:9px;background:#284153;position:relative}
+.bar i{display:block;height:100%;background:var(--ink)}
+.bar b{position:absolute;top:-4px;height:17px;border-left:2px solid white}
+.row span:last-child{text-align:right;color:var(--ink);font-size:14px}
+aside .primary{text-align:center;font-weight:600}
+
+[hidden]{display:none!important}
+.stack{transform-style:preserve-3d;transition:transform .35s ease}
+.spatial{transform:perspective(440px) rotateX(26deg) rotateY(-13deg)}
+.node:hover .spatial,.node:focus .spatial{transform:perspective(440px) rotateX(42deg) rotateY(9deg)}
+.node .stack .plate{fill:#102b3c}
+.node[aria-pressed=true] .stack .plate:not(:last-child){filter:none;stroke-width:1.5}
+.node[aria-pressed=true] .stack{transform:perspective(460px) rotateX(15deg) scale(1.04)}

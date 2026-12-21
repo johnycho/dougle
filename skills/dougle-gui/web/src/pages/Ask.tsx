@@ -6,7 +6,7 @@ import { startRun } from '../lib/runs';
 import { sendOnEnter, useFocusView } from '../lib/view';
 
 // Ask keeps one conversation per tab: follow-ups resume the same Claude session.
-export const thread: { session: string | null; items: { q: string; run: string; live?: boolean }[] } = { session: null, items: [] };
+export const thread: { session: string | null; items: { q: string; run: string; view?: { latest?: unknown }; live?: boolean }[] } = { session: null, items: [] };
 
 export function PageAsk({ params }: { params: URLSearchParams }) {
   const [items, setItems] = useState(() => thread.items.map(i => ({ ...i, live: false })));
@@ -21,9 +21,10 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
     setBusy(true);
     try {
       const run = await startRun('ask', text, thread.session);
-      thread.items.push({ q: text, run: run.id });
+      const item = { q: text, run: run.id, view: {} };
+      thread.items.push(item);
       setQ('');
-      setItems(list => [...list, { q: text, run: run.id, live: true }]);
+      setItems(list => [...list, { ...item, live: true }]);
     } catch (e) {
       setErrors(l => [...l, e as Err]);
       setBusy(false);
@@ -35,7 +36,7 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
       <div className="thread" id="thread">{items.map(item => (
         <Fragment key={item.run}>
           <div className="msg q">{item.q}</div>
-          <div className="msg"><RunBox runId={item.run} showPrompt={false} onFinish={run => {
+          <div className="msg"><RunBox runId={item.run} view={item.view} showPrompt={false} onFinish={run => {
             if (run.session) thread.session = run.session;
             // A question asked on this visit frees the form when its answer is done.
             if (item.live) setBusy(false);

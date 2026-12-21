@@ -4,12 +4,14 @@ import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
+import { acceptView, Investigation, type AskView } from './Investigation';
 import { SlackBar } from './SlackSend';
 import { Terminal, type Step } from './Terminal';
 import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip } from './ui';
 
 // The events the run stream sends, as far as the box reads them.
 interface RunEvent {
+  scene?: unknown;
   kind: string;
   id?: string;
   name?: string;
@@ -76,8 +78,9 @@ function ApprovalCard({ runId, event }: { runId: string; event: RunEvent }) {
 // every event updates before the box redraws, so handlers always read the latest values.
 // `stateNode` replaces the box's own state line when it is part of a job with several steps; `onReport` tells the job
 // the box's status, phase, open approvals and open questions.
-export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true }: {
+export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt = true }: {
   runId: string;
+  view?: AskView;
   onFinish?: (run: Run) => void;
   onReport?: (report: RunReport) => void;
   stateNode?: ReactNode;
@@ -137,14 +140,18 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
       setStatus(run.status);
     }).catch(() => {});
 
-    const source = new EventSource(local(`/api/runs/${runId}/events`) + (token() ? `?token=${encodeURIComponent(token())}` : ''));
+    const params = new URLSearchParams();
+    if (token()) params.set('token', token());
+    if (view) params.set('view', '1');
+    const source = new EventSource(local(`/api/runs/${runId}/events`) + (params.size ? '?' + params : ''));
     let at: number | undefined;
     const step = (s: Step) => { m.steps.push({ at, ...s }); };
     source.onmessage = ev => {
       const event: RunEvent = JSON.parse(ev.data);
       at = event.at;
       m.last = Date.now() / 1000;
-      if (event.kind === 'tool') step({ kind: 'tool', tag: event.name || '도구', text: event.detail || '' });
+      if (event.kind === 'view' && view) acceptView(view, event.scene);
+      else if (event.kind === 'tool') step({ kind: 'tool', tag: event.name || '도구', text: event.detail || '' });
       else if (event.kind === 'tool_error') {
         const text = event.text || '';
         const skipped = /permission|denied|can't be checked|requires approval|approve only/i.test(text);
@@ -285,7 +292,8 @@ export function RunBox({ runId, onFinish, onReport, stateNode, showPrompt = true
           {m.answerErrors.map((e, i) => <ErrorBox key={`e${i}`} err={e} />)}
         </>}
       </div>
-      <div className="slack-send">{slackShown ? <SlackBar key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
+      {view && <Investigation view={view} />}
+      <div className="slack-send">{slackShown ? <SlackBar snapshot={view?.latest} key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
     </div>
   );
 }

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, account, bot, qna
+from . import __version__, account, bot, qna, slack_image
 from .account import AccountError
 from .bot import BotError, bot_status
 from .destinations import Destinations
@@ -94,6 +94,7 @@ class App:
         self.magazine = magazine or Magazine(home)
         self.bot_bin = bot_bin
         self.token = token
+        self.file_token = ""
         self.remote = remote or Remote()
         self.approvals = approvals
         self.plugin = plugin or Plugin(runner.claude_bin)
@@ -203,6 +204,19 @@ class App:
             raise BotError("send_target_required")
         for i, target in enumerate(targets):
             target["key"] = f"t{i + 1}"
+        if "image" in data:
+            if not self.token or not self.file_token or len(targets) != 1:
+                raise RunError("image_unavailable", 409)
+            target = targets[0]
+            if (not re.fullmatch(r"[CGD][A-Z0-9]+", target["channel"])
+                    or target["channel"] != data.get("approved_channel") or data.get("approved_image") is not True
+                    or not any(e["kind"] == "view" for e in run.events) or run.unattended):
+                raise RunError("image_unavailable", 409)
+            try:
+                png = slack_image.reviewed_png(data["image"])
+            except ValueError as exc:
+                raise RunError("invalid_image") from exc
+            return self.runner.send_summary_image(run, target, self.file_token, png, data.get("resend") is True).summary()
         return self.runner.send_slack(run_id, targets, resend=data.get("resend") is True).summary()
 
     def claude(self) -> dict:
@@ -295,12 +309,12 @@ def make_handler(app: App):
                 given = (query.get("token") or [""])[0]
             return hmac.compare_digest(given.encode(), app.token.encode())
 
-        def _body(self) -> dict:
+        def _body(self, limit: int = MAX_BODY) -> dict:
             lengths = self.headers.get_all("Content-Length") or ["0"]
             if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,12}", lengths[0]) or "Transfer-Encoding" in self.headers:
                 raise RunError("invalid_length")
             length = int(lengths[0])
-            if length > MAX_BODY:
+            if length > limit:
                 raise RunError("body_too_large", 413)
             if (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
                 raise RunError("json_required", 415)
@@ -404,7 +418,10 @@ def make_handler(app: App):
             if path == "/api/bot/secrets-guide":
                 return self._json(200, bot.secrets_guide(app.bot_bin))
             if path == "/api/slack/destinations":
-                return self._json(200, app.destinations.list())
+                config = app.destinations.list()
+                if app.token and app.file_token:
+                    config["image_upload"] = True
+                return self._json(200, config)
             if path == "/api/magazine":
                 # ?q= narrows the list to the issues whose title or text holds every word of it.
                 q = (query.get("q") or [""])[0].strip()[:MAX_QUERY]
@@ -437,10 +454,11 @@ def make_handler(app: App):
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/fix", path):
                 return self._json(200, app.runner.fix(match.group(1)))
             if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/events", path):
-                return self._events(match.group(1), int((query.get("after") or ["0"])[0] or 0))
+                return self._events(match.group(1), int((query.get("after") or ["0"])[0] or 0),
+                                    query.get("view") == ["1"])
             raise RunError("not_found", 404)
 
-        def _events(self, run_id: str, after: int):
+        def _events(self, run_id: str, after: int, show_view: bool = False):
             run = app.runner.runs.get(run_id)
             if run is None:
                 raise RunError("run_not_found", 404)
@@ -458,14 +476,22 @@ def make_handler(app: App):
                             run.cond.wait(SSE_IDLE_SECONDS)
                         pending = run.events[index:]
                         finished = run.closed
+                        snapshot = run.view if show_view else None
                     for event in pending:
                         index += 1
+                        if event["kind"] == "view":
+                            if not snapshot:
+                                continue
+                            event = event | {"scene": snapshot}
+                            snapshot = None
                         payload = json.dumps(event | {"seq": index}, ensure_ascii=False)
                         self.wfile.write(f"id: {index}\ndata: {payload}\n\n".encode())
                     if not pending:
                         self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
                     if finished and index >= len(run.events):
+                        if show_view:
+                            run.view = None
                         self.wfile.write(b"event: end\ndata: {}\n\n")
                         self.wfile.flush()
                         return
@@ -516,7 +542,7 @@ def make_handler(app: App):
                                    for k in self.headers)):
                         raise RunError("local_only", 403)
                     return self._json(200, qna.execute(app.runner, app.destinations, self._body()))
-                data = self._body()
+                data = self._body(160_000 if app.file_token and url.path.endswith("/slack-send") else MAX_BODY)
                 if url.path == "/api/agent-settings":
                     preferences = app.runner.set_agent_preferences(data.get("agent"), data.get("model"))
                     return self._json(200, app.agent_settings(preferences))

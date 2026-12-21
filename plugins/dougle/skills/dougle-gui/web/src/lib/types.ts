@@ -42,7 +42,7 @@ export interface Binding {
   operation_kind?: string;
   operation_at?: string;
 }
-export interface DestinationsState { default?: string | null; destinations?: Destination[] }
+export interface DestinationsState { image_upload?: boolean; default?: string | null; destinations?: Destination[] }
 
 // The first run of a run's job; a server from before jobs had roots answers without one.
 export const rootOf = (r: Pick<Run, 'id' | 'root'>) => r.root || r.id;

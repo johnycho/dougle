@@ -389,3 +389,62 @@ def test_thread_links_name_the_thread_they_point_into():
             assert exc.code == "invalid_thread_link"
         else:
             raise AssertionError(bad)
+
+
+def test_image_delivery_uses_only_the_reviewed_thread_and_signature(slack_app, monkeypatch):
+    import base64
+    from urllib.parse import parse_qs
+
+    from dougle_gui import slack_image
+
+    app, _, _ = slack_app
+    run_id = finished_ask(app)
+    run = app.runner.runs[run_id]
+    run.emit({"kind": "view"})
+    url = f"/api/runs/{run_id}/slack-send"
+    calls = []
+
+    def post(host, path, body, headers):
+        calls.append((host, path, body, headers))
+        if path.endswith("getUploadURLExternal"):
+            return b'{"ok":true,"file_id":"FTEST","upload_url":"https://files.slack.com/upload/test"}'
+        if path.endswith("completeUploadExternal"):
+            return b'{"ok":true,"files":[{"id":"FTEST"}]}'
+        return b""
+
+    monkeypatch.setattr(slack_image, "_post", post)
+    raw = (b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x03\x84\0\0\x01\xd0"
+           b"\0\0\0\0IEND\xaeB\x60\x82")
+    body = {"thread_link": "https://example.slack.com/archives/C0123ABCD/p1796370824816579",
+            "text": "요약입니다.\n\n**✦ dougle**", "approved_image": True, "approved_channel": "C0123ABCD",
+            "image": "data:image/png;base64," + base64.b64encode(raw).decode()}
+    assert request(app, "POST", url, body=body)[0] == 409
+    app.file_token = "xoxp-fake"
+    for bad in ({"approved_channel": "COTHER"}, {"approved_image": False}, {"text": "서명 없음"}, {"image": "bad"}):
+        assert request(app, "POST", url, body=body | bad)[0] in (400, 409)
+    assert not calls
+    status, reply, _ = request(app, "POST", url, body=body)
+    assert status == 201 and reply["status"] == "done"
+    assert len(calls) == 3 and calls[1][2] == raw
+    assert "Authorization" not in calls[1][3]
+    final = parse_qs(calls[2][2].decode())
+    assert final["initial_comment"] == [body["text"]]
+    assert final["thread_ts"] == ["1796370824.816579"]
+    assert final["channel_id"] == ["C0123ABCD"]
+    assert request(app, "POST", url, body=body)[0] == 409
+    assert len(calls) == 3 and "base64" not in json.dumps(run.events)
+
+
+def test_image_upload_does_not_forward_to_another_host(monkeypatch):
+    from dougle_gui import slack_image
+
+    calls = []
+
+    def reject(host, path, body, headers):
+        calls.append(host)
+        return b'{"ok":true,"file_id":"FTEST","upload_url":"https://example.org/upload/test"}'
+
+    monkeypatch.setattr(slack_image, "_post", reject)
+    with pytest.raises(ValueError):
+        slack_image.upload("xoxp-fake", {}, b"test")
+    assert calls == ["slack.com"]

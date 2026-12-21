@@ -21,9 +21,10 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from pathlib import Path
 
-from . import agent_settings, slack_signature
+from . import agent_settings, slack_image, slack_signature
 from .agents import create_adapter
 from .agents.base import AgentEvent
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
@@ -327,6 +328,32 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
     return " ".join(parts), f"{label}: {' · '.join(names)}"
 
 
+GUI_VIEW_NOTE = "\nDOUGLE_GUI_VIEW: 시각화가 유용하면 dougle-ask의 visualization.md GUI 형식을 사용하세요. CLI 도우미는 실행하지 마세요."
+VIEW_PREFIX = "@@dougle-view "
+
+
+def split_view(text: str) -> tuple[str, dict | None]:
+    """Separate a complete model-emitted snapshot before saving, quoting or displaying an answer."""
+    if VIEW_PREFIX not in text:
+        return text, None
+    lines, latest = [], None
+    for line in text.split("\n"):
+        if not line.lstrip().startswith(VIEW_PREFIX):
+            lines.append(line)
+            continue
+        raw = line.lstrip()[len(VIEW_PREFIX):]
+        if len(raw.encode("utf-8", errors="replace")) > 32768:
+            continue
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and isinstance(obj.get("items"), list) and 1 <= len(obj["items"]) <= 24:
+                json.dumps(obj, ensure_ascii=False, allow_nan=False).encode()
+                latest = obj
+        except (ValueError, RecursionError):
+            continue
+    return "\n".join(lines).strip(), latest
+
+
 @dataclass
 class Run:
     id: str
@@ -363,6 +390,8 @@ class Run:
     # Outcome of the latest turn. The process can keep running after a result (a background task
     # starts new turns), so the run status is settled only when it exits.
     outcome: str | None = None
+    # Only while handing the most recent snapshot off to the active Ask tab. Never part of FIELDS.
+    view: dict | None = field(default=None, repr=False)
     process: subprocess.Popen | None = None
     cond: threading.Condition = field(default_factory=threading.Condition)
 
@@ -737,7 +766,7 @@ class Runner:
                              model=self.models.get(self.agent.name)).argv
 
     def _command(self, agent, prompt, *, session, blocked, ask, run_id, secret, allow, base, hooks, delivery=False,
-                 model=None):
+                 model=None, visual=False):
         binary = agent.executable()
         if binary is None:
             raise RunError(f"{agent.name}_not_found", 503)
@@ -774,6 +803,9 @@ class Runner:
         env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
         env.pop("DOUGLE_SELF_DM_COMMAND", None)
         env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
+        note = GUI_NOTE_QNA if unattended else GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK
+        if visual:
+            note += GUI_VIEW_NOTE
         return agent.start(
             prompt,
             session=session,
@@ -786,7 +818,7 @@ class Runner:
                 "ask": ask,
                 "mcp_config": config,
                 "permission_tool": PROMPT_TOOL,
-                "system_prompt": GUI_NOTE_QNA if unattended else GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK,
+                "system_prompt": note,
                 "hooks": hooks,
                 "extra_args": () if delivery else self.extra_args,
                 "write_dir": str(self.write_dir),
@@ -972,6 +1004,38 @@ class Runner:
         return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
                             targets=targets, resend=resend)
+
+    def send_summary_image(self, parent: Run, target: dict, token: str, png: bytes, resend: bool) -> Run:
+        if not slack_signature.signed(target["text"]):
+            raise RunError("slack_signature_required")
+        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 이미지 전송", phase="send", argv=[],
+                  created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine)
+        with self.slot:
+            if self.active() or self.qna_thread:
+                raise RunError("another_run_active", 409)
+            self._reserve_delivery(parent, run.id, [target], resend)
+            self.runs[run.id] = run
+            self._trim()
+        file_id = None
+        try:
+            file_id = slack_image.upload(token, target, png)
+        except (ValueError, OSError, HTTPException, RecursionError):
+            pass  # Upload completion may have succeeded. Require a manual check before any resend.
+        with parent.cond:
+            record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
+            if file_id:
+                record.update(kind="slack_send", channel=target["channel"], parts=1, duplicate=False, image=True)
+                record.pop("error")
+            else:
+                record["error"] = "no_confirmed_receipt"
+        with self.slot:
+            run.status = "done" if file_id else "failed"
+            run.finished = time.time()
+            run.emit({"kind": "exit", "status": run.status, "finished": run.finished})
+            self.slot.notify_all()
+        self.store.save(parent, required=True)
+        self.store.save(run, required=True)
+        return run
 
     def _send_self_dm(self, parent: Run, target: dict, command: str) -> Run:
         run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
@@ -1251,7 +1315,7 @@ class Runner:
                 hooks = slack_signature.delivery_hook(SLACK_SEND_TOOL, targets, Path(claims.name))
             command = self._command(agent, prompt, session=session, blocked=blocked, ask=ask, run_id=run_id,
                                     secret=secret, allow=allow, base=base, hooks=hooks, delivery=targets is not None,
-                                    model=model)
+                                    model=model, visual=kind == "ask" and phase == "run" and not automated and not source)
             run = Run(
                 id=run_id,
                 kind=kind,
@@ -1365,7 +1429,8 @@ class Runner:
                 elif item.kind == "text":
                     text = str(item.data.get("text") or "")
                     if text:
-                        last_text = text
+                        if not records_sends or run.unattended or run.source:
+                            last_text = text
                         normalized.append({"kind": "text", "text": text})
                 elif item.kind == "result":
                     result = agent.result(item) or {}
@@ -1395,6 +1460,17 @@ class Runner:
                     if agent.name == "claude":
                         normalized.extend(translate(line))
             for event in normalized:
+                if event["kind"] in ("text", "result") and records_sends and not run.unattended and not run.source:
+                    text, snapshot = split_view(event["text"])
+                    if snapshot and snapshot != run.view:
+                        with run.cond:
+                            run.view = snapshot
+                            run.emit({"kind": "view"})
+                    if event["kind"] == "text":
+                        if not text:
+                            continue
+                        last_text = text
+                    event["text"] = text or last_text
                 if event["kind"] == "connectors":
                     down = event["down"]
                     need(connectors_for_input(run.title, down))
@@ -1441,6 +1517,11 @@ class Runner:
         with run.cond:
             run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
             self.store.save(run)
+            if run.view:
+                # A very fast run may finish just before the Ask tab subscribes.
+                expiry = threading.Timer(30, setattr, args=(run, "view", None))
+                expiry.daemon = True
+                expiry.start()
 
         with self.slot:
             self.slot.notify_all()

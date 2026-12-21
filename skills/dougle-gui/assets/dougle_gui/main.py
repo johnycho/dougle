@@ -63,6 +63,7 @@ def cli(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     # Every child (claude, gh, dougle-bot, a self-update restart) copies os.environ, so clearing it here covers them all.
     drop_orca_env()
+    file_token = os.environ.pop("DOUGLE_SLACK_FILE_USER_TOKEN", "")
     agent = (args.agent or os.environ.get("DOUGLE_GUI_AGENT", "claude")).strip().lower()
     runner = Runner(
         claude_bin=args.claude_bin,
@@ -97,6 +98,8 @@ def cli(argv: list[str] | None = None) -> int:
     app = App(Store(args.store), runner, bot_bin=args.bot_bin, token=token, approvals=not args.no_approval,
               home=args.home, remote_hosts=tailnet.hosts if tailnet else (),
               remote_path=tailscale.PATH if tailnet else "")
+    if token and file_token.startswith("xoxp-"):
+        app.file_token = file_token
     try:
         httpd = serve(app, args.port)
     except OSError as exc:

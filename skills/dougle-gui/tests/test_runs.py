@@ -6,6 +6,7 @@ import pytest
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
     GUI_NOTE_NO_ASK,
+    GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
     SLACK_WRITE_NOTE,
@@ -87,7 +88,7 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
-    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK
+    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK + GUI_VIEW_NOTE
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 
@@ -695,3 +696,18 @@ def test_a_run_does_not_pass_on_orca_terminal_variables(monkeypatch, fake_claude
         Runner(claude_bin=str(fake_claude[0]), workdir=tmp_path).start("ask", "회송 흐름")
     assert seen and not [key for key in seen if key.startswith("ORCA_")]
     assert seen["DOUGLE_KEEP_ME"] == "1" and "MCP_TOOL_TIMEOUT" in seen
+
+
+def test_claude_investigation_is_separate_from_text_and_slack(fake_claude, tmp_path):
+    from dougle_gui.runs import split_view
+
+    binary, _ = fake_claude
+    answer = '확인했습니다.\n@@dougle-view {"title":"private-scene","items":[{"id":"a"}]}'
+    binary.write_text(binary.read_text().replace('"최종 답변입니다."', repr(answer)))
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    run = wait(runner.start("ask", "경로"))
+    assert run.result == "확인했습니다."
+    assert run.view["title"] == "private-scene"
+    assert "private-scene" not in json.dumps(run.events)
+    assert split_view("답변\n@@dougle-view NOT_JSON") == ("답변", None)
+    assert split_view("답변\n@@dougle-view " + "x" * 33000) == ("답변", None)

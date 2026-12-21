@@ -106,6 +106,9 @@ if "제한시간" in prompt:
 if "취소" in prompt:
     ask("item/commandExecution/requestApproval", command="echo cancelled", cwd=config["cwd"])
 answer = "Codex 답변"
+if "TEST_SCREEN" in prompt:
+    assert "DOUGLE_GUI_VIEW" in prompt
+    answer += '\n@@dougle-view {"title":"private-scene","items":[{"id":"a"}]}'
 if "QNA_TEST" in prompt and "이 대화에 다른 질문과 답변" in prompt:
     assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
     answer = "격리 DM\n\n**✦ dougle**"
@@ -479,3 +482,15 @@ def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
     monkeypatch.setattr(app.runner, "compose_slack", change_destination)
     assert request(app, "POST", "/api/qna", body=QNA)[:2] == (409, {"error": "qna_settings_changed"})
     assert not log.exists()
+
+def test_codex_investigation_stays_out_of_saved_answer(codex_app, tmp_path):
+    app, _ = codex_app
+    run = start(app, "TEST_SCREEN")
+    wait(run, lambda: run.closed)
+    assert run.result == "Codex 답변"
+    assert "private-scene" not in (tmp_path / "runs" / f"{run.id}.json").read_text()
+    assert "private-scene" not in json.dumps(request(app, "GET", f"/api/runs/{run.id}")[1])
+    path = f"/api/runs/{run.id}/events"
+    assert b"private-scene" not in request(app, "GET", path)[1]
+    assert b"private-scene" in request(app, "GET", path + "?view=1")[1]
+    assert b"private-scene" not in request(app, "GET", path + "?view=1")[1]
