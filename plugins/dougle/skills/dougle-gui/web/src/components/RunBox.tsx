@@ -19,6 +19,7 @@ interface RunEvent {
   tool?: string;
   reason?: string;
   decision?: string;
+  single_use?: boolean;
   question?: string;
   choices?: string[];
   answer?: string | null;
@@ -64,7 +65,7 @@ function ApprovalCard({ runId, event }: { runId: string; event: RunEvent }) {
   return (
     <div className="approval"><div><strong>권한이 필요한 작업입니다.</strong> 허용하면 이어서 진행하고, 거부하면 이 명령은 건너뜁니다.</div>
       <div className="row" style={{ margin: '6px 0' }}><code>{event.tool}</code></div><pre>{event.detail}</pre>
-      <div className="row"><button className="primary" data-d="allow" disabled={busy} onClick={() => decide('allow')}>허용</button><button data-d="allow_always" disabled={busy} onClick={() => decide('allow_always')}>같은 요청은 계속 허용</button><button className="danger" data-d="deny" disabled={busy} onClick={() => decide('deny')}>거부</button></div>
+      <div className="row"><button className="primary" data-d="allow" disabled={busy} onClick={() => decide('allow')}>{event.single_use ? '이번만 허용' : '허용'}</button>{!event.single_use && <button data-d="allow_always" disabled={busy} onClick={() => decide('allow_always')}>같은 요청은 계속 허용</button>}<button className="danger" data-d="deny" disabled={busy} onClick={() => decide('deny')}>거부</button></div>
       {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
     </div>
   );

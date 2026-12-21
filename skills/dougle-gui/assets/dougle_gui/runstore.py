@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 
 FIELDS = ("id", "kind", "title", "phase", "root", "parent", "source", "status", "session", "result", "cost", "turns",
-          "denials", "events", "created", "finished", "last_activity", "quotes_answer")
+          "denials", "events", "created", "finished", "last_activity", "quotes_answer", "engine", "model")
 RUN_ID = re.compile(r"[0-9a-f]{12}")
 
 
@@ -27,7 +27,7 @@ class RunStore:
             return None
         return self.root / f"{run_id}.json"
 
-    def write(self, data: dict) -> None:
+    def write(self, data: dict, *, required: bool = False) -> None:
         """Write one record through a temporary file, so a crash never leaves half a record."""
         path = self._path(str(data.get("id", "")))
         if path is None:
@@ -41,13 +41,14 @@ class RunStore:
                 os.chmod(tmp, 0o600)
                 tmp.replace(path)
             except OSError:
-                pass  # the run keeps working; only its record is not kept
+                if required:
+                    raise
 
-    def save(self, run) -> None:
+    def save(self, run, *, required: bool = False) -> None:
         with run.cond:
             data = {name: getattr(run, name) for name in FIELDS}
             data["events"] = list(run.events)
-        self.write(data)
+        self.write(data, required=required)
 
     def load(self) -> list[dict]:
         if self.root is None or not self.root.is_dir():

@@ -1,0 +1,228 @@
+"""Codex CLI implementation of the Dougle GUI agent contract."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from .base import AgentEvent, AgentRun
+
+
+class CodexAdapter:
+    name = "codex"
+
+    def __init__(self, binary: str = "codex"):
+        self.binary = binary
+
+    def executable(self) -> str | None:
+        if "/" in self.binary:
+            path = Path(self.binary).expanduser()
+            return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+        return shutil.which(self.binary)
+
+    def start(self, prompt: str, *, session: str | None, workdir: str, env: dict[str, str],
+              settings: dict) -> AgentRun:
+        binary = self.executable()
+        if binary is None:
+            raise FileNotFoundError(self.binary)
+        instructions = str(settings.get("system_prompt") or "").strip()
+        if instructions:
+            prompt = f"{instructions}\n\n{prompt}"
+        workspace = Path(workdir).expanduser().resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        args = [binary, "app-server", "--listen", "stdio://"]
+        question_server = (settings.get("mcp_config") or {}).get("mcpServers", {}).get("dougle_gui")
+        mcp_config = {}
+        if question_server:
+            question_env = {k: v for k, v in question_server["env"].items() if k != "DOUGLE_GUI_APPROVAL_URL"}
+            connection = {
+                "command": sys.executable,
+                "args": ["-m", "dougle_gui.approval_mcp"],
+                "enabled_tools": ["ask_user"],
+                "default_tools_approval_mode": "approve",
+                "tool_timeout_sec": settings["approval_timeout"] + 30,
+                "env": {**question_env, "DOUGLE_GUI_QUESTION_ONLY": "1"},
+            }
+            mcp_config = {f"mcp_servers.dougle_gui.{key}": value for key, value in connection.items()}
+        write_dir = settings.get("write_dir")
+        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir else []
+        policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
+                               "request_permissions": False, "mcp_elicitations": False}} if question_server else "never"
+        return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
+                                    "model": settings.get("model"),
+                                    "approvalPolicy": policy, "sandbox": {
+                                        "type": "workspaceWrite", "writableRoots": roots, "networkAccess": False,
+                                        "excludeTmpdirEnvVar": False, "excludeSlashTmp": False,
+                                    }})
+
+    def stream(self, process, interaction: dict, approve, question):
+        """Drive one turn over the app-server's stdio JSON-RPC transport."""
+        def send(message):
+            process.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+            process.stdin.flush()
+
+        def request(request_id, method, params):
+            send({"id": request_id, "method": method, "params": params})
+
+        def start_turn():
+            request(3, "turn/start", {"threadId": thread, "cwd": interaction["cwd"],
+                                     "sandboxPolicy": interaction["sandbox"], "approvalPolicy": policy,
+                                     "approvalsReviewer": "user", "input": [
+                                         {"type": "text", "text": interaction["prompt"], "textElements": []},
+                                     ]})
+
+        policy = interaction["approvalPolicy"]
+        session = interaction["session"]
+        thread = turn = None
+        request(1, "initialize", {"clientInfo": {"name": "dougle_gui", "version": "1"},
+                                  "capabilities": {"experimentalApi": True}})
+        for line in process.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            method, request_id = event.get("method"), event.get("id")
+            params = event.get("params") or {}
+            if method and request_id is not None:
+                if thread is None or turn is None or params.get("threadId") != thread or params.get("turnId") != turn:
+                    reply = None
+                else:
+                    reply = self._interaction(method, params, approve, question, policy != "never")
+                if reply is None:
+                    send({"id": request_id, "error": {"code": -32601, "message": "Unsupported request"}})
+                else:
+                    send({"id": request_id, "result": reply})
+                continue
+            if request_id is not None:
+                if event.get("error"):
+                    yield AgentEvent("result", {"is_error": True, "result": "Codex 실행 요청을 처리하지 못했습니다."})
+                    return
+                result = event.get("result") or {}
+                if request_id == 1:
+                    send({"method": "initialized"})
+                    config = {"cwd": interaction["cwd"], "approvalPolicy": policy,
+                              "approvalsReviewer": "user", "sandbox": "workspace-write",
+                              "config": {**interaction["mcp"], "sandbox_workspace_write": {
+                                  "writable_roots": interaction["sandbox"]["writableRoots"], "network_access": False,
+                              }}}
+                    if session:
+                        config.update(threadId=session, excludeTurns=True)
+                    if model := interaction.get("model"):
+                        config["model"] = model
+                    request(2, "thread/resume" if session else "thread/start", config)
+                elif request_id == 2:
+                    thread = (result.get("thread") or {}).get("id")
+                    sandbox = result.get("sandbox") or {}
+                    roots = interaction["sandbox"]["writableRoots"]
+                    if (not thread or (session and thread != session) or result.get("approvalPolicy") != policy
+                            or result.get("approvalsReviewer") != "user" or sandbox.get("type") != "workspaceWrite"
+                            or sandbox.get("networkAccess") is not False
+                            or set(sandbox.get("writableRoots", ())) - {*roots, interaction["cwd"]}):
+                        yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
+                        return
+                    yield AgentEvent("session", {"session_id": thread})
+                    if policy == "never":
+                        start_turn()
+                    else:
+                        request(4, "mcpServerStatus/list", {"threadId": thread, "serverName": "dougle_gui"})
+                elif request_id == 3:
+                    turn = (result.get("turn") or {}).get("id")
+                elif request_id == 4:
+                    servers = result.get("data") or []
+                    if not any(server.get("name") == "dougle_gui" and set(server.get("tools") or {}) == {"ask_user"}
+                               for server in servers):
+                        yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
+                        return
+                    start_turn()
+                continue
+            if not thread or params.get("threadId") != thread:
+                continue
+            if method == "turn/started" and turn is None:
+                turn = (params.get("turn") or {}).get("id")
+            elif method == "item/completed" and params.get("turnId") == turn:
+                item = params.get("item") or {}
+                if item.get("type") == "agentMessage":
+                    yield AgentEvent("text", {"text": item.get("text", "")})
+            elif method == "item/started" and params.get("turnId") == turn:
+                item = params.get("item") or {}
+                if item.get("type") == "commandExecution":
+                    yield AgentEvent("tool", {"name": "Bash", "input": {"command": item.get("command", "")}})
+                elif item.get("type") == "mcpToolCall":
+                    yield AgentEvent("tool", {"name": item.get("tool", "MCP"), "input": item.get("arguments")})
+            elif method == "turn/completed":
+                completed = params.get("turn") or {}
+                if turn and completed.get("id") == turn:
+                    yield AgentEvent("result", {"is_error": completed.get("status") != "completed",
+                                                "session_id": thread})
+                    return
+
+    @staticmethod
+    def _interaction(method, params, approve, question, enabled):
+        if method == "item/commandExecution/requestApproval":
+            fields = {key: params.get(key) for key in ("command", "cwd", "reason")}
+            allowed = (enabled and params.get("kind", "command") == "command" and fields["command"]
+                       and fields["cwd"] and not params.get("networkApprovalContext")
+                       and approve("Codex Bash", fields))
+            return {"decision": "accept" if allowed else "decline"}
+        if method == "item/fileChange/requestApproval":
+            return {"decision": "decline"}
+        if method == "item/tool/requestUserInput":
+            answers = {}
+            for entry in (params.get("questions") or []) if enabled else ():
+                if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or entry.get("isSecret"):
+                    continue
+                choices = [option.get("label") for option in entry.get("options") or [] if isinstance(option, dict)]
+                reply = question(str(entry.get("question") or ""), choices)
+                if reply.get("answered"):
+                    answers[entry["id"]] = {"answers": [reply["answer"]]}
+            return {"answers": answers}
+        if method == "mcpServer/elicitation/request":
+            # Connector forms may request secrets or structured input that the GUI does not render.
+            return {"action": "decline", "content": None, "_meta": None}
+        if method == "item/permissions/requestApproval":
+            return {"permissions": {}, "scope": "turn"}
+        return None
+
+    def parse_event(self, line: str) -> list[AgentEvent]:
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            return [AgentEvent("log", {"text": line[:500]})] if line.strip() else []
+        if not isinstance(data, dict):
+            return []
+        kind = data.get("type")
+        if kind == "thread.started":
+            return [AgentEvent("session", {"session_id": data.get("thread_id")})]
+        if kind == "item.started":
+            item = data.get("item") or {}
+            if item.get("type") == "command_execution":
+                return [AgentEvent("tool", {"name": "Bash", "input": {"command": item.get("command", "")}})]
+            if item.get("type") == "mcp_tool_call":
+                return [AgentEvent("tool", {"name": item.get("tool", "MCP"), "input": item})]
+        if kind == "item.completed":
+            item = data.get("item") or {}
+            if item.get("type") == "agent_message":
+                return [AgentEvent("text", {"text": item.get("text", "")})]
+        if kind == "turn.completed":
+            return [AgentEvent("result", {"is_error": False, "subtype": "success",
+                                             "result": "", "session_id": data.get("thread_id")})]
+        if kind == "turn.failed":
+            return [AgentEvent("result", {"is_error": True, "subtype": "failed",
+                                             "result": (data.get("error") or {}).get("message", ""),
+                                             "session_id": data.get("thread_id")})]
+        return [AgentEvent(kind or "unknown", data)]
+
+    def resume_session(self, event: AgentEvent) -> str | None:
+        return event.data.get("session_id") if event.kind == "session" else None
+
+    def result(self, event: AgentEvent) -> dict | None:
+        if event.kind != "result":
+            return None
+        data = event.data
+        return {"ok": not data.get("is_error"), "text": data.get("result", ""),
+                "session": data.get("session_id"), "cost": None, "turns": None, "denials": []}

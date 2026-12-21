@@ -156,8 +156,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail }: {
     if (disabled) return;
     m.busy = true;
     const results: Result[] = [];
-    // Every picked place goes in one send run of the same conversation; each target's outcome is then read from the
-    // records the server adds to this answer.
+    // One connector run sends to the selected targets and writes each outcome to the original answer.
     const targets = picked();
     const link = threadLink();
     m.sending = true;

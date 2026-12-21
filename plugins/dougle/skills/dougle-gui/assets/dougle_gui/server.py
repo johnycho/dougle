@@ -45,22 +45,6 @@ STATIC = {
 SSE_IDLE_SECONDS = 15
 # A Slack message link: the channel, the message time and, for a reply, the thread it belongs to.
 _THREAD_LINK = re.compile(r"https://[a-z0-9-]+\.slack\.com/archives/([CGD][A-Z0-9]{6,})/p(\d{10})(\d{6})(?:\?(\S*))?")
-SEND_WAIT_SECONDS = 900
-_MESSAGE_LINK = re.compile(r"https://[a-z0-9-]+\.slack\.com/archives/[A-Z0-9]+/p\d{16}\S*")
-
-
-def send_links(result: str | None) -> dict:
-    """The message link of each target, from the send run's JSON answer; anything else counts as unknown."""
-    body = (result or "").strip()
-    try:
-        data = json.loads(body[body.find("{"):body.rfind("}") + 1])
-    except ValueError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and _MESSAGE_LINK.fullmatch(v)}
-
-
 def thread_target(link) -> tuple[str, str]:
     """The channel and parent message of the thread a Slack link points into (a reply link names its thread)."""
     match = _THREAD_LINK.fullmatch(str(link or "").strip())
@@ -190,7 +174,7 @@ class App:
 
     def send_to_slack(self, run_id: str, data: dict) -> dict:
         """Send reviewed text from an ask run to saved destinations and, optionally, a thread, through the person's
-        Slack connector in one run of the same session. Each target's outcome is recorded on the ask run when the run
+        Slack connector in a separate run. Each target's outcome is recorded on the ask run when the run
         ends: a sent message with its link, or an uncertain one that is never retried by itself."""
         run = self.runner.runs.get(run_id)
         if run is None:
@@ -201,7 +185,7 @@ class App:
         if not isinstance(text, str) or not text.strip():
             raise BotError("empty_message")
         ids = data.get("destinations") or []
-        if not isinstance(ids, list) or len(ids) > 50:
+        if not isinstance(ids, list) or len(ids) > 50 or not all(isinstance(i, str) for i in ids):
             raise BotError("invalid_destination")
         targets = []
         for dest_id in dict.fromkeys(ids):
@@ -216,35 +200,9 @@ class App:
                             "channel": channel, "thread_ts": thread_ts, "text": thread_text.strip() or text})
         if not targets:
             raise BotError("send_target_required")
-        resend = data.get("resend") is True
-        sent_to = {(e.get("destination") or {}).get("id"): e["kind"] for e in run.events
-                   if e.get("kind") in ("slack_send", "slack_send_uncertain")}
-        for target in targets:
-            kind = sent_to.get(target["destination"]["id"])
-            if kind and not resend:
-                raise BotError("already_sent" if kind == "slack_send" else "delivery_uncertain", 409)
         for i, target in enumerate(targets):
             target["key"] = f"t{i + 1}"
-        sending = self.runner.send_slack(run_id, targets)
-
-        def finish():
-            deadline = time.time() + SEND_WAIT_SECONDS
-            while sending.status == "running" and time.time() < deadline:
-                time.sleep(1)
-            links = send_links(sending.result) if sending.status == "done" else {}
-            for target in targets:
-                record = {"destination": target["destination"], "thread_ts": target["thread_ts"], "sources": False,
-                          "resend": target["destination"]["id"] in sent_to,
-                          "delivery_id": f"mcp-{sending.id}-{target['key']}"}
-                link = links.get(target["key"])
-                if link:
-                    self.runner.record(run_id, {"kind": "slack_send", **record, "channel": target["channel"],
-                                                "parts": 1, "permalink": link, "duplicate": False})
-                else:
-                    self.runner.record(run_id, {"kind": "slack_send_uncertain", **record, "error": sending.status})
-
-        threading.Thread(target=finish, daemon=True).start()
-        return sending.summary()
+        return self.runner.send_slack(run_id, targets, resend=data.get("resend") is True).summary()
 
     def claude(self) -> dict:
         """Path and `claude --version` of the CLI that runs skills; the version is read once per path."""
@@ -376,6 +334,7 @@ def make_handler(app: App):
                 return self._json(200, {
                     "version": __version__,
                     "store": str(store.root),
+                    "agent": app.runner.agent.name,
                     "claude": app.runner.claude_path(),
                     "allowed_tools": list(app.runner.allowed_tools),
                     "default_tools": app.runner.allowed_tools == DEFAULT_ALLOWED_TOOLS,
@@ -384,6 +343,8 @@ def make_handler(app: App):
                 })
             if path == "/api/whoami":
                 return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
+            if path == "/api/agent-settings":
+                return self._json(200, app.runner.agent_preferences())
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
             if path == "/api/slack/connect":
@@ -526,6 +487,8 @@ def make_handler(app: App):
                 return self._error(HTTPStatus.UNAUTHORIZED, "invalid_token")
             try:
                 data = self._body()
+                if url.path == "/api/agent-settings":
+                    return self._json(200, app.runner.set_agent_preferences(data.get("agent"), data.get("model")))
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/approvals/([0-9a-f]{8})", url.path):
                     return self._json(200, app.runner.decide(match.group(1), match.group(2), str(data.get("decision", ""))))
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/questions/([0-9a-f]{8})", url.path):

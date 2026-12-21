@@ -26,6 +26,30 @@ class FakeSource {
   send(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
 }
 
+it('Codex 승인 카드에서 이번만 허용하고 질문 카드에서 선택지를 보냅니다', async () => {
+  const root = '/api/runs/abcdef123456';
+  const approval = root + '/approvals/aaaaaaaa';
+  const question = root + '/questions/bbbbbbbb';
+  vi.stubGlobal('EventSource', FakeSource);
+  const calls = stubFetch({
+    [root]: { id: 'abcdef123456', kind: 'ask', phase: 'run', title: '질문', status: 'running', created: 1796800000 },
+    [approval]: { status: 'allow' },
+    [question]: { status: 'answered' },
+  });
+  await act(async () => { render(<RunBox runId="abcdef123456" />); });
+  await act(async () => {
+    FakeSource.last!.send({ kind: 'approval', id: 'aaaaaaaa', tool: 'Codex Bash', detail: 'echo synthetic', single_use: true });
+    FakeSource.last!.send({ kind: 'question', id: 'bbbbbbbb', question: '선택해 주세요.', choices: ['첫째'] });
+  });
+  expect(screen.queryByRole('button', { name: '같은 요청은 계속 허용' })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '이번만 허용' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '첫째' })); });
+  expect(calls.filter(c => c.method === 'POST')).toEqual([
+    { method: 'POST', url: approval, body: { decision: 'allow' } },
+    { method: 'POST', url: question, body: { answer: '첫째' } },
+  ]);
+});
+
 describe('페이지는 스스로 스크롤하지 않음', () => {
   it('has no code that moves the window to follow a run, a review or a new card', () => {
     for (const source of [ask, common, remove, runsPage, runsLib, chain, runBox, terminal]) {

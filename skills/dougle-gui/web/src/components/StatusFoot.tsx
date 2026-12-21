@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
+import { AgentSettings } from './AgentSettings';
 import { CheckingText, RunningIcon } from './ui';
 
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
@@ -8,7 +9,7 @@ interface Who {
   gh?: string | null; gh_accounts?: string[]; aws?: Aws | null; aws_login?: string; slack?: string;
   claude: { path?: string | null; version?: string | null };
 }
-interface Config { approvals?: boolean; auto_approve?: boolean; store: string }
+interface Config { approvals?: boolean; auto_approve?: boolean; store: string; agent?: 'claude' | 'codex' }
 interface PluginState { installed?: string | null; latest?: string | null; update_available?: boolean; restart_needed?: boolean }
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
@@ -328,6 +329,7 @@ export function StatusFoot() {
   const toggle = () => setOpen(!open);
   return (
     <div id="whoami">
+      <AgentSettings current={cfg.agent} />
       {cfg.approvals ? (
         <div className="foot-card">
           <label className="switch-row" title={'켜면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다.\n켤 때 화면에 남아 있는 확인 카드도 모두 허용합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>

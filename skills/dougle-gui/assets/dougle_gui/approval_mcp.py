@@ -93,8 +93,8 @@ def ask_gui(tool_name: str, tool_input: dict) -> dict:
         }
     ).encode()
     timeout = float(os.environ.get("DOUGLE_GUI_APPROVAL_TIMEOUT", "600")) + 30
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     try:
+        request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
     except (urllib.error.URLError, OSError, ValueError):
@@ -119,8 +119,8 @@ def ask_gui_question(question: str, choices: list[str]) -> dict:
         }
     ).encode()
     timeout = float(os.environ.get("DOUGLE_GUI_APPROVAL_TIMEOUT", "600")) + 30
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
     try:
+        request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read() or b"{}")
     except (urllib.error.URLError, OSError, ValueError):
@@ -131,6 +131,7 @@ def handle(message: dict, decide=ask_gui, answer=ask_gui_question) -> dict | Non
     """Return the JSON-RPC response for one message (None for notifications)."""
     method = message.get("method")
     msg_id = message.get("id")
+    question_only = os.environ.get("DOUGLE_GUI_QUESTION_ONLY") == "1"
     if msg_id is None:
         return None
     if method == "initialize":
@@ -143,11 +144,11 @@ def handle(message: dict, decide=ask_gui, answer=ask_gui_question) -> dict | Non
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": [TOOL_SPEC, ASK_TOOL_SPEC]}
+        result = {"tools": [ASK_TOOL_SPEC] if question_only else [TOOL_SPEC, ASK_TOOL_SPEC]}
     elif method == "tools/call":
         params = message.get("params") or {}
         arguments = params.get("arguments") or {}
-        if params.get("name") == TOOL_NAME:
+        if params.get("name") == TOOL_NAME and not question_only:
             tool_input = arguments.get("input") if isinstance(arguments.get("input"), dict) else {}
             decision = decide(str(arguments.get("tool_name", "")), tool_input)
             result = {"content": [{"type": "text", "text": decision_text(decision, tool_input)}]}

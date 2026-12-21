@@ -195,6 +195,18 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot #active-run a { display: block; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .side-foot #whoami { display: flex; flex-direction: column; gap: 8px; }
 .side-foot .foot-card { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); }
+.side-foot .agent-settings { margin-bottom: 8px; }
+.agent-settings summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; font-size: 13px; }
+.agent-settings summary::-webkit-details-marker { display: none; }
+.agent-settings summary::before { content: '▸'; color: var(--muted); }
+.agent-settings[open] summary::before { content: '▾'; }
+.agent-settings summary small { margin-left: auto; }
+.agent-settings form { display: grid; gap: 7px; padding-top: 6px; }
+.agent-settings label { display: grid; gap: 3px; font-size: 12px; }
+.agent-settings input, .agent-settings select { width: 100%; min-width: 0; }
+.agent-settings form button { justify-self: end; }
+.agent-settings small { color: var(--muted); font-size: 11px; }
+.agent-settings [role="alert"] { color: var(--bad); }
 .side-foot .kv { display: flex; align-items: baseline; gap: 6px; font-size: 12px; min-width: 0; }
 .side-foot .kv:has(button.mini) { align-items: center; }
 .side-foot .kv .k { flex: none; width: 44px; color: var(--muted); font-size: 11px; }

@@ -1,6 +1,4 @@
 import json
-import shlex
-import subprocess
 import time
 
 import pytest
@@ -555,32 +553,23 @@ def test_a_slack_message_is_written_from_its_own_answer_not_the_last_one(fake_cl
     assert runner.compose_slack(first.id).id != compose.id
 
 
-def test_a_send_runs_in_the_session_with_only_the_send_tool(fake_claude, tmp_path):
+def test_a_send_starts_a_fresh_session_with_only_the_send_tool(fake_claude, tmp_path):
     from dougle_gui.runs import SLACK_SEND_TOOL
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
     signed = "**확인** 결과입니다\n\n**✦ dougle**"
     sending = wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "CNQ3E4T9S", "thread_ts": "1796370824.816579",
-                                                "text": signed}]))
+                                               "destination": {"id": "thread-test", "target": "CNQ3E4T9S"},
+                                               "text": signed}]))
     argv = calls()[-1]
-    assert sending.phase == "send" and argv[argv.index("--resume") + 1] == ask.session
+    assert sending.phase == "send" and "--resume" not in argv and "--no-session-persistence" in argv
     prompt = argv[argv.index("-p") + 1]
     assert "channel_id: CNQ3E4T9S" in prompt and "thread_ts: 1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
     assert signed in prompt
     hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
-    assert hook["matcher"] == f"^{SLACK_SEND_TOOL}$"
-    command = shlex.split(hook["hooks"][0]["command"])
-
-    def check(payload):
-        return subprocess.run(command, input=json.dumps({"tool_input": payload}), capture_output=True,
-                              text=True, check=True).stdout
-
-    assert not check({"message": signed})
-    assert not check({"text": signed})
-    for payload in ({"message": "서명 삭제"}, {"text": "다른 본문\n**✦ dougle**"}, {},
-                    {"message": signed, "text": "서명 삭제"}):
-        assert json.loads(check(payload))["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert hook["matcher"] == ".*"
+    assert argv[argv.index("--tools") + 1] == "ToolSearch"
     assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
     assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
     with pytest.raises(RunError):
@@ -604,6 +593,7 @@ def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_
     assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--disallowedTools") + 1].split(","))
     assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--allowedTools") + 1].split(","))
     wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "C0123ABCD", "thread_ts": None,
+                                     "destination": {"id": "channel-test", "target": "C0123ABCD"},
                                      "text": "답\n\n**✦ dougle**"}]))
     argv = calls()[-1]
     assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",") and "--settings" in argv

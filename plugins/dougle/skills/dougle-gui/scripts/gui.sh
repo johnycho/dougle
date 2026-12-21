@@ -56,8 +56,55 @@ claude_bin() {
   return 1
 }
 
-# The Slack bot runner of the same plugin: it finds the installed bot runtime and its home, so the GUI's Slack screen
-# and "Slack 으로 보내기" use the bot without a --bot-bin path.
+gui_agent() {
+  local agent="${DOUGLE_GUI_AGENT:-}" home="$HOME/.dougle-gui" next="" arg python
+  for arg in "$@"; do
+    case "$next" in
+      agent) agent="$arg"; next=""; continue ;;
+      home) home="$arg"; next=""; continue ;;
+    esac
+    case "$arg" in
+      --agent) next=agent ;;
+      --home) next=home ;;
+      --agent=*) agent="${arg#--agent=}" ;;
+      --home=*) home="${arg#--home=}" ;;
+    esac
+  done
+  if [[ -z "$agent" && -r "$home/agent-settings.json" ]] && python="$(python_bin)"; then
+    agent="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$assets" "$python" -c '
+import sys
+from pathlib import Path
+from dougle_gui.agent_settings import load
+print(load(Path(sys.argv[1]))[0] or "")
+' "$home/agent-settings.json")"
+  fi
+  echo "${agent:-claude}"
+}
+
+codex_bin() {
+  local given="" next=0 arg candidate
+  for arg in "$@"; do
+    if [[ "$next" == 1 ]]; then given="$arg"; next=0; fi
+    [[ "$arg" == "--codex-bin" ]] && next=1
+    [[ "$arg" == --codex-bin=* ]] && given="${arg#--codex-bin=}"
+  done
+  for candidate in ${given:+"$given"} codex "$HOME/.local/bin/codex" /opt/homebrew/bin/codex /usr/local/bin/codex; do
+    if [[ "$candidate" == */* ]]; then [[ -x "$candidate" ]] && { echo "$candidate"; return 0; }
+    elif command -v "$candidate" >/dev/null 2>&1; then command -v "$candidate"; return 0; fi
+    [[ -n "$given" ]] && return 1
+  done
+  return 1
+}
+
+agent_bin() {
+  case "$1" in
+    claude) shift; claude_bin "$@" ;;
+    codex) shift; codex_bin "$@" ;;
+    *) return 1 ;;
+  esac
+}
+
+# The Slack bot runner of the same plugin is used by the bot controls on the Slack screen.
 bot_runner() {
   local runner="$here/../dougle-bot/scripts/bot.sh"
   [[ -x "$runner" ]] || return 1
@@ -105,7 +152,8 @@ optional_notes() {
 #   ok=<name> <detail> | missing=<name> | not_logged_in=<name>
 # Exits 1 when a required one (python, claude) is missing.
 check() {
-  local failed=0 python claude
+  local failed=0 python agent agent_name
+  agent_name="$(gui_agent "$@")"
   if [[ "$(uname -s)" == Darwin ]]; then
     if command -v brew >/dev/null 2>&1; then echo "ok=brew $(command -v brew)"; else echo "missing=brew"; fi
   fi
@@ -114,7 +162,10 @@ check() {
   else
     echo "missing=python"; failed=1
   fi
-  if claude="$(claude_bin "$@")"; then echo "ok=claude $claude"; else echo "missing=claude"; failed=1; fi
+  if agent="$(agent_bin "$agent_name" "$@")"; then echo "ok=$agent_name $agent"; else echo "missing=$agent_name"; failed=1; fi
+  if [[ "$agent_name" == codex ]]; then
+    if agent="$(claude_bin "$@")"; then echo "ok=claude $agent"; else echo "missing=claude"; fi
+  fi
   if ! command -v gh >/dev/null 2>&1; then echo "missing=gh"
   elif ! gh auth status >/dev/null 2>&1; then echo "not_logged_in=gh"
   else echo "ok=gh $(command -v gh)"; fi
@@ -152,19 +203,22 @@ start() {
     echo "error=python_missing: Python 3.12 이상이 필요합니다. python3 --version 으로 확인해 주세요." >&2
     return 1
   fi
-  local claude
-  if ! claude="$(claude_bin "$@")"; then
-    echo "error=claude_missing: Claude CLI 를 찾지 못했습니다. GUI 의 질문·연결·가져오기·공유는 Claude CLI 로 실행됩니다. 설치·로그인 후 다시 시작하거나 --claude-bin <경로> 로 지정해 주세요." >&2
+  local agent_name arg
+  agent_name="$(gui_agent "$@")"
+  if ! agent_bin "$agent_name" "$@" >/dev/null; then
+    echo "error=${agent_name}_missing: ${agent_name} CLI 를 찾지 못했습니다. 설치 후 다시 시작해 주세요." >&2
     return 1
   fi
-  local open_browser=1 args=() given=0 bot_given=0 runner
+  local open_browser=1 args=() claude_given=0 codex_given=0 bot_given=0 runner claude codex
   for arg in "$@"; do
     [[ "$arg" == "--no-browser" ]] && open_browser=0
-    [[ "$arg" == --claude-bin* ]] && given=1
+    [[ "$arg" == --claude-bin || "$arg" == --claude-bin=* ]] && claude_given=1
+    [[ "$arg" == --codex-bin || "$arg" == --codex-bin=* ]] && codex_given=1
     [[ "$arg" == --bot-bin* ]] && bot_given=1
     args+=("$arg")
   done
-  [[ "$given" == 1 ]] || args+=(--claude-bin "$claude")
+  if [[ "$codex_given" == 0 ]] && codex="$(codex_bin "$@")"; then args+=(--codex-bin "$codex"); fi
+  if [[ "$claude_given" == 0 ]] && claude="$(claude_bin "$@")"; then args+=(--claude-bin "$claude"); fi
   if [[ "$bot_given" == 0 ]] && runner="$(bot_runner)"; then args+=(--bot-bin "$runner"); fi
   local before
   before="$(grep -ac "✦ dougle GUI: " "$log" 2>/dev/null || true)"
