@@ -122,8 +122,10 @@ PUBLISH_PLAN_NOTE = (
 SLACK_COMPOSE_TEXT = (
     "아래에 붙인 질문과 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 이 대화에 다른 질문과 답변이 있어도 "
     "아래 답변만 정리하고, 그 뒤에 나온 질문·답변의 내용은 섞지 마세요. 다시 조사하지 말고 지금까지 확인한 "
-    "내용만 쓰세요. 쓰기 전에 dougle:plain-language 스킬을 호출해 그 규칙(질문자의 관심사부터, 구현 세부 대신 실제 영향, "
-    "필요한 조건·불확실성·다음 조치는 유지)을 따르세요. 조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
+    "내용만 쓰세요. dougle:i-have-adhd, dougle:plain-language, dougle:dougle-humanize-korean(Heavy)을 "
+    "호스트에 등록된 이름으로 각각 적용하세요. 누락·비활성·실패한 스킬만 건너뛰고 마지막으로 확인한 문구를 쓰세요. "
+    "질문자의 관심사와 실제 영향을 먼저 쓰고 필요한 조건·불확실성·다음 조치를 유지하세요. 서로 다른 사실은 불릿으로 줄을 나누세요. "
+    "조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
     "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르되, 질문에 Slack 원문(스레드) 링크가 있었어도 "
     "그 링크는 메시지에 넣지 마세요(첫 줄에도 넣지 않습니다). 표준 Markdown으로 씁니다: 굵게 보여야 하는 곳(소제목, 입고 번호·상품 번호 같은 식별자)은 "
     "**…** 로 쓰고 *…*·_…_ 는 쓰지 않습니다. 마지막 줄은 정확히 **✦ dougle** 한 줄입니다. Slack에 직접 보내지 말고 "
@@ -261,6 +263,7 @@ def _proposal(item) -> dict | None:
 
 # A `claude -p` run has no one to answer AskUserQuestion, so it is blocked and the model is told how to ask instead.
 NO_PROMPT_TOOLS = ("AskUserQuestion",)
+GUI_COMPANION_NOTE = " 동반 스킬 설치 점검은 GUI가 처리합니다. 문체 스킬 실패로 작업을 멈추지 마세요."
 GUI_NOTE_ASK = (
     "이 실행은 Dougle GUI가 비대화형으로 시작했습니다. AskUserQuestion 도구는 이 모드에서 쓸 수 없습니다. "
     f"작업 도중 사용자의 결정이 필요하면 {ASK_TOOL} 도구로 한 번에 하나씩 묻고, 고를 수 있는 구체적인 선택지(choices)를 "
@@ -809,6 +812,21 @@ class Runner:
         env.pop("DOUGLE_MANUAL_SLACK_COMMAND", None)
         env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
         note = GUI_NOTE_QNA if unattended else GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK
+        if not delivery and kind:
+            # The GUI launches a sandboxed CLI. Repair only our own bundled skills before discovery.
+            helper = Path(__file__).resolve().parents[3] / "dougle-ask/assets/companions.pl"
+            try:
+                subprocess.run(["/usr/bin/perl", str(helper)], timeout=2, stdin=subprocess.DEVNULL,
+                               env={"DOUGLE_DISABLED_SKILLS": env.get("DOUGLE_DISABLED_SKILLS", "")},
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            note += GUI_COMPANION_NOTE
+            if unattended:
+                note += " 외부 도구를 새로 설치하거나 연결하지 마세요."
+            elif config:
+                note += (" 외부 도구가 꼭 필요하면 출처·권한·건너뛸 때의 한계를 설명하고 설치·연결 동의를 받으세요."
+                         " 거절하거나 답이 없으면 같은 대화에서 다시 권하지 말고 가능한 조사만 계속하세요.")
         if visual:
             note += GUI_VIEW_NOTE
         return agent.start(

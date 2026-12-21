@@ -78,7 +78,7 @@ def test_invalid_isolation_config_fails_closed(tmp_path, change):
         config.validate()
 
 
-def test_isolation_requires_same_plugin_namespace_and_all_skills(tmp_path):
+def test_isolation_requires_same_plugin_namespace_and_core_skill(tmp_path):
     plugin = plugin_dir(tmp_path, name="other")
     config = Config(
         SlackConfig("UAPPROVER", ["CTEST"]),
@@ -89,5 +89,7 @@ def test_isolation_requires_same_plugin_namespace_and_all_skills(tmp_path):
         config.validate()
     (plugin / ".claude-plugin" / "plugin.json").write_text('{"name":"dougle"}')
     (plugin / "skills" / "plain-language" / "SKILL.md").unlink()
+    config.validate()
+    (plugin / "skills" / "dougle-ask" / "SKILL.md").unlink()
     with pytest.raises(BotError, match="invalid_config"):
         config.validate()

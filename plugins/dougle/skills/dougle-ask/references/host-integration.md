@@ -22,7 +22,7 @@ Use only tools and schemas the host actually exposes. Names below are capability
 | Slack reply | Read thread/identity and a writer only if the host provides them | A writer's presence is not consent. Show the exact destination and text; use only the approval boundary in the calling skill. For `dougle-schedule`, a timer callback prepares drafts only and never posts. |
 | Recurrence/session | A documented local scheduler/session capability with verified ownership and state access | Do not invent a scheduler, run a blocking loop, silently open another agent, or move company context to cloud execution. If absent, report recurrence unavailable; manual operations may remain available. |
 
-A permission to read does not grant write permission. The host's permission prompts and the skill's own approval gates both apply. Never broaden connector scopes, install tools, launch another agent/runtime, or obtain credentials unless the user requested that setup and the host documents the action. Never ask for tokens in chat. Missing capability means blocked or explicitly limited, not emulated success.
+A permission to read does not grant write permission. The host's permission prompts and the skill's own approval gates both apply. Use the companion protocol for offline repair of bundled Dougle files. Never broaden connector scopes, install external tools, launch another agent/runtime, or obtain credentials unless the user requested that setup and the host documents the action. Never ask for tokens in chat. Missing capability means blocked or explicitly limited, not emulated success.
 
 ## Add a host
 

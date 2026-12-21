@@ -30,7 +30,8 @@
 
    ```text
    https://github.com/thisisnew/dougle 저장소에서
-   skills/ 안의 모든 스킬과 참조 파일을 함께 설치해 줘.
+   skills/ 안의 모든 스킬과 참조 파일, scripts, assets를 함께 설치해 줘.
+   개인 수정본은 보존하고 dougle-ask/references/companions.md에 따라 동반 스킬을 점검해 줘.
    ```
 
 2. 설치 후 새 세션에서 자료를 연결합니다. `연결할_URL`을 읽고 싶은 자료 링크로 바꾸세요.
@@ -54,13 +55,15 @@ Claude Code와 Codex 외의 호스트에는 `skills/` 안의 전체 스킬 폴�
 
 로드된 스킬이 파일을 수정하거나 Slack에 게시하는 작업은 각 스킬의 별도 승인 규칙과 호스트 권한 검사를 모두 거쳐야 합니다. 새 호스트 지원을 배포에 포함하려면 그 호스트의 등록 설정과 격리된 로딩 검증도 함께 추가하세요.
 
-현재 프리뷰 **스킬 0.8.90 / 봇 0.1.30**는 등록된 GitHub 코드에서 선택형 Graphify 탐색을 지원합니다. 그래프는 파일·호출 관계의 후보만 제공하고 원격 커밋의 원문 확인은 유지합니다. 기존 `Fact-v1` 정리·퍼블리시 비교, 선택형 압축 정책, BigQuery 전체 0건 안내도 유지합니다. [봇 코드 그래프 준비](../../dougle-bot/README.md#선택형-코드-그래프-탐색)
+현재 프리뷰 **스킬 0.8.101 / 봇 0.1.31**는 등록된 GitHub 코드에서 선택형 Graphify 탐색을 지원합니다. 그래프는 파일·호출 관계의 후보만 제공하고 원격 커밋의 원문 확인은 유지합니다. 기존 `Fact-v1` 정리·퍼블리시 비교, 선택형 압축 정책, BigQuery 전체 0건 안내도 유지합니다. [봇 코드 그래프 준비](../../dougle-bot/README.md#선택형-코드-그래프-탐색)
 
 봇 업데이트 시 표식 없는 이전 `max_parallel = 1`은 메모리에서만 4로 적용됩니다. 명시적으로 1을 유지하려면 `[engine]`의 `max_parallel = 1`과 `parallelism_version = 1`을 함께 설정하세요. 기존 설정 파일을 읽는 것만으로 파일을 변경하지 않습니다. [설정 안내](../../dougle-bot/README.md)를 참고하세요.
 
 공개 후 직접 설치하려면 [배포 목록](https://github.com/thisisnew/dougle/releases)의 최신 ZIP을 풀고 `Dougle/skills/` 안의 모든 스킬 폴더를 `~/.agents/skills/`에 복사하세요.
 
-설치할 때 `SKILL.md`만 복사하지 말고 각 스킬의 `references/`, `scripts/`, `assets/`도 함께 포함하세요. publish의 번들 셸 검사가 빠지면 게시할 수 없습니다. 내부 답변 스킬인 `i-have-adhd/`, `plain-language/` 폴더의 SKILL.md와 LICENSE.md도 포함하세요. 기존 개인 수정본은 백업하고 변경 내용을 비교하세요.
+설치할 때 `SKILL.md`만 복사하지 말고 각 스킬의 `references/`, `scripts/`, `assets/`도 함께 포함하세요. publish의 번들 셸 검사가 빠지면 게시할 수 없습니다. [내부 답변 스킬](skill-activation.md)인 `i-have-adhd`, `plain-language`, `dougle-humanize-korean`도 폴더 전체를 함께 설치합니다. 같은 이름의 개인 설치본이 있으면 덮어쓰지 말고 더글 플러그인 전용 경로를 사용합니다.
+
+설치나 업데이트가 끝나면 [동반 스킬 점검 절차](../../skills/dougle-ask/references/companions.md)를 따릅니다. 다음 실행에서도 더글이 로컬 사본을 확인합니다. 호스트 권한이나 설치 경로가 읽기 전용이라 복구할 수 없으면 해당 스킬을 건너뜁니다. GUI와 봇의 실행 환경에서는 `DOUGLE_DISABLED_SKILLS`에 제외할 스킬 이름을 쉼표로 구분해 설정할 수 있습니다. 호스트에서 명시적으로 비활성화한 스킬도 다시 켜지 않습니다.
 
 브라우저 화면은 `/dougle:dougle-gui`로 실행합니다. 플러그인에 들어 있어 따로 설치하지 않습니다. [GUI 사용법](../../skills/dougle-gui/README.md)
 
@@ -115,7 +118,9 @@ Codex 대화창에서 갱신을 요청합니다.
 ```text
 https://github.com/thisisnew/dougle 의 최신 main 기준으로
 현재 설치된 dougle-connect, dougle-ask, dougle-review-code, dougle-review-plan, dougle-review-ticket,
-dougle-publish, dougle-fetch, dougle-schedule, dougle-bot, i-have-adhd, plain-language를 갱신해 줘.
+dougle-publish, dougle-fetch, dougle-remove, dougle-schedule, dougle-gui, dougle-bot,
+i-have-adhd, plain-language, dougle-humanize-korean을 갱신해 줘.
+설치한 dougle-ask/references/companions.md에 따라 누락된 동반 스킬을 확인해 줘.
 
 실제로 로드되는 설치 경로를 먼저 확인하고 그 위치를 업데이트해.
 개인 수정본은 보존하고, ~/.dougle/의 업무 지식은 건드리지 마.

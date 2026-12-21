@@ -20,10 +20,12 @@ def option(command, name):
     return command[command.index(name) + 1]
 
 
-def test_default_contract_still_requires_three_skills():
+def test_default_contract_requires_ask_but_permits_independent_companions():
     config = EngineConfig()
     assert config.compact_policy is False
-    assert config.execution_skills == config.required_skills
+    assert config.required_skills == (config.ask_skill,)
+    assert set(config.execution_skills) == {config.ask_skill, config.style_skill,
+                                            config.plain_language_skill, "dougle:dougle-humanize-korean"}
     assert EngineResult(SESSION, {}, 0.0, set()).policy_digest is None
 
 

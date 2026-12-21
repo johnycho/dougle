@@ -5,6 +5,8 @@ description: Review a work plan against Dougle's connected domain knowledge befo
 
 # Dougle plan review
 
+작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
+
 코드가 생기기 전에 계획이 가정하고 의도하는 것을 같은 영역의 더글 지식과 대조하는 가벼운 검토입니다. 일정·추정·기술 설계 취향은 계획 작성자에게 맡깁니다.
 
 [공통 조직 규칙](../dougle-ask/references/organization.md)과 [dougle-ask](../dougle-ask/SKILL.md)의 저장소 조회·신선도·읽기 전용 한계·출처 형식을 따르고, 모든 안내·질문·오류에 존댓말을 씁니다. `dougle-ask`를 직접 호출하지 않고 답변 정리 동반 스킬도 켜지 않습니다.

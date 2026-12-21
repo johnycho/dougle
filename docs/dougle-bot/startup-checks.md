@@ -8,17 +8,17 @@
 |---|---|---|
 | Slack 봇·채널 | 봇 인증과 허용 채널 읽기 | 시작 중단, 토큰·채널 초대·앱 권한 안내 |
 | Claude | 설정된 실행 명령·작업 폴더에서 제한된 진단 실행 | 로그인·네트워크·사용 한도 확인 안내 |
-| 실행 정책 | 기본 모드에서는 dougle-ask, i-have-adhd, plain-language의 실제 Skill 호출 성공 기록. 축약 모드에서는 구조화 응답 가능 여부 | 기본 모드는 플러그인·스킬 확인, 축약 모드는 Claude 실행 확인 |
+| 실행 정책 | 기본 모드에서는 dougle-ask의 실제 Skill 호출 성공 기록. 축약 모드에서는 구조화 응답 가능 여부 | 기본 모드는 플러그인·스킬 확인, 축약 모드는 Claude 실행 확인 |
 | 선택 자료 연결 | CLI 초기화 이벤트가 보고한 등록 MCP 중 봇의 읽기 허용 목록과 일치하는 연결 | 복구하거나 이번 시작에 한해 미확인 상태로 계속 |
 | Slack 앱 토큰 | 실제 Socket Mode 연결 상태 | 시작 중단, 앱 토큰·연결 권한 확인 안내 |
 
 진단은 새 AI 세션에서 한 번만 실행합니다. 기본 시간·턴·비용 상한은 없습니다. 사용자가 명시한 설정만 적용합니다. 설정한 호출 한도·남은 일일 예산을 따릅니다. 비용 한도에 걸리면 `engine_budget_exceeded`로 구분해 표시합니다. 실패해 비용을 알 수 없으면 예약 예산을 유지합니다. 진단 세션을 고객 대화에 이어 붙이지 않습니다.
 
-기본 모드의 진단 도구는 지정된 세 스킬과 결과 출력만 허용합니다. 축약 모드는 스킬 없이 구조화 응답만 확인합니다. 두 모드 모두 진단 중 업무 파일·DB 조회, 파일 수정, Slack 메시지 전송은 허용하지 않습니다. CLI 자체가 MCP 연결을 시도하는 것은 별개입니다. 자동 로그인·권한 부여·키체인 수정은 하지 않습니다.
+기본 모드의 진단 도구는 지정된 스킬과 결과 출력만 허용합니다. 축약 모드는 스킬 없이 구조화 응답만 확인합니다. 두 모드 모두 진단 중 업무 파일·DB 조회, 파일 수정, Slack 메시지 전송은 허용하지 않습니다. CLI 자체가 MCP 연결을 시도하는 것은 별개입니다. 자동 로그인·권한 부여·키체인 수정은 하지 않습니다.
 
 ## 축약 정책의 CLI 설정 격리
 
-`compact_policy=true`는 자동 게시 모드에서도 명시적으로 선택할 수 있습니다. 기본값은 `false`입니다. 축약 모드의 실제 질문 호출은 세 스킬을 로드하는 대신 검토한 공통 정책을 CLI의 `--append-system-prompt`로 전달하고, `--setting-sources ""`로 사용자·프로젝트·로컬 설정을 제외합니다. `isolated_cli=true`를 함께 설정해도 이 동작은 같습니다. 호출별 `--settings` 파일의 읽기·쓰기 방어 hook과 등록 GitHub 읽기 전용 MCP는 계속 전달합니다. BigQuery·Confluence·Slack의 허용된 reader 이름도 `--allowedTools`에 남깁니다.
+`compact_policy=true`는 자동 게시 모드에서도 명시적으로 선택할 수 있습니다. 기본값은 `false`입니다. 축약 모드의 실제 질문 호출은 스킬을 로드하는 대신 검토한 공통 정책을 CLI의 `--append-system-prompt`로 전달하고, `--setting-sources ""`로 사용자·프로젝트·로컬 설정을 제외합니다. `isolated_cli=true`를 함께 설정해도 이 동작은 같습니다. 호출별 `--settings` 파일의 읽기·쓰기 방어 hook과 등록 GitHub 읽기 전용 MCP는 계속 전달합니다. BigQuery·Confluence·Slack의 허용된 reader 이름도 `--allowedTools`에 남깁니다.
 
 **허용 목록에 이름이 남는 것과 MCP 연결이 실제로 되는 것은 다릅니다.** Claude Code 공식 문서에 따르면 claude.ai 커넥터는 구독 계정으로 로그인한 터미널 CLI가 별도로 가져옵니다. API key, 인증 토큰, 별도 프로필, Bedrock·Vertex 같은 인증 방법에서는 이 커넥터가 로드되지 않습니다. `--setting-sources`는 설정 파일의 출처를 고르는 옵션이고, `--strict-mcp-config`는 사용하지 않습니다. 회사 PC에서 커넥터가 유지되는지는 계정 인증 상태와 CLI 초기화 기록을 확인해야 합니다. [CLI 옵션](https://code.claude.com/docs/en/cli-reference), [claude.ai 커넥터](https://code.claude.com/docs/en/mcp)
 

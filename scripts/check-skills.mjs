@@ -11,7 +11,7 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.100', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.101', `${host} manifest`)
 }
 // Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
 // never part of a skill, in skills/ or in the plugin copy.
@@ -29,20 +29,22 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language','dougle-humanize-korean']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?121:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?2:name==='dougle-humanize-korean'?3:name==='dougle-ask'?16:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
+ check(all.length===(name==='dougle-gui'?121:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?3:name==='dougle-humanize-korean'?18:name==='dougle-ask'?19:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
  for(const p of all) {
-  const isViewAsset = name==='dougle-ask' && ['session.mjs','scene.mjs','view.mjs','client.mjs','view.css'].some(file=>p===resolve(dir,'assets',file))
+  const isViewAsset = name==='dougle-ask' && ['companions.pl','companions.tsv.gz','session.mjs','scene.mjs','view.mjs','client.mjs','view.css'].some(file=>p===resolve(dir,'assets',file))
+  const isEditorAsset = name==='dougle-humanize-korean' && /^(scripts\/(checks|console|restore_modality|verify|verify_gates)\.py|references\/(metrics(_v2)?\.py|baseline(_v2)?\.json))$/.test(p.slice(dir.length+1))
   const isPublishScanner = name==='dougle-publish' && ['scripts/check-publication.pl','scripts/check-sensitive.sh','scripts/check-sensitive-fast.pl','scripts/sensitive-rules.awk'].includes(p.slice(dir.length+1))
-  const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.30-py3-none-any.whl'].includes(p.slice(dir.length+1))
+  const isBotResource = name==='dougle-bot' && ['scripts/bot.sh','assets/slack-manifest.yaml','assets/requirements.txt','assets/runtime.sha256','assets/dougle_bot-0.1.31-py3-none-any.whl'].includes(p.slice(dir.length+1))
   // The GUI keeps its runtime (assets), its built page (static: app.js and app.css are the build output of web/),
   // the React source with its lock file and tests (web/), and the Python tests and settings in the skill folder.
   const isGuiResource = name==='dougle-gui' && /^(scripts\/gui\.sh|pyproject\.toml|assets\/dougle_gui\/(\w+\.py|agents\/\w+\.py|static\/(app\.js|app\.css|index\.html|theme\.js|favicon\.png))|tests\/\w+\.py|web\/(package\.json|package-lock\.json|tsconfig\.json|vite\.config\.ts|src\/([\w-]+\/)?[\w.-]+\.(tsx?|css)))$/.test(p.slice(dir.length+1))
-  check(p.endsWith('.md') || isViewAsset || isPublishScanner || isBotResource || isGuiResource,'only declared skill resources and optional bot and GUI runtimes')
+  check(p.endsWith('.md') || isViewAsset || isEditorAsset || isPublishScanner || isBotResource || isGuiResource,'only declared skill resources and optional bot and GUI runtimes')
   // Every file, text or binary (wheel, icon, built GUI bundle), is compared byte for byte with the plugin copy.
   const relative=p.slice(resolve(root,'skills').length+1)
   const bytes=await readFile(p)
   check(bytes.equals(await readFile(resolve(root,'plugins/dougle/skills',relative))),'plugin copy current (bytes identical)')
   if(p.endsWith('.whl') || p.endsWith('.png')) continue
+  if(p.endsWith(".gz")) continue
   const text=bytes.toString('utf8')
   for(const match of (p.endsWith('.md') ? text : '').matchAll(/\]\(([^)]+)\)/g)) {
    if(match[1].includes('://') || match[1].startsWith('#')) continue
@@ -50,6 +52,8 @@ for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-r
   }
  }
  const skill=await readFile(resolve(dir,'SKILL.md'),'utf8')
+ if(name.startsWith('dougle-') && name!=='dougle-humanize-korean')
+  check(skill.includes('references/companions.md'), name+' includes offline recovery and permission rules')
  check(skill.startsWith(`---\nname: ${name}\ndescription: `),'skill metadata')
 }
 check(await readFile(resolve(root,'skills/dougle-connect/references/organization.md'),'utf8')===await readFile(resolve(root,'skills/dougle-ask/references/organization.md'),'utf8'),'shared protocol')

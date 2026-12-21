@@ -5,6 +5,8 @@ description: Connect and organize requested work material into Dougle's shared d
 
 # Dougle connect
 
+작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
+
 Always use respectful Korean 존댓말 in explanations, confirmations, follow-ups and errors. Do not mirror casual user wording; review every authored sentence before sending. Preserve clearly marked original quotes and code.
 
 Use the current AI session and its existing tools. Do not install a runtime, start a server, run a Dougle executable, create SQLite, or launch another AI. Read [the organization protocol](references/organization.md) before creating or updating memory in the common user store, independent of cwd. It defines the shared format used by all Dougle skills.

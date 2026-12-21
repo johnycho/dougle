@@ -208,7 +208,7 @@ def test_invalid_style_gets_one_retry_and_never_becomes_approvable(setup, invali
         SESSION,
         answer("하면 돼." if invalid == "casual" else "저장됩니다. [1]"),
         0.02,
-        SKILLS if invalid == "casual" else {cfg.engine.ask_skill},
+        SKILLS if invalid == "casual" else SKILLS - {cfg.engine.ask_skill},
         READS,
     )
     engine = FakeEngine([bad, bad])
@@ -238,12 +238,12 @@ def test_corrected_style_becomes_approval_draft_without_auto_post(setup):
     assert not any(c[0] == "post" for c in slack.calls)
 
 
-def test_resume_still_requires_current_call_style_activation(setup):
+def test_resume_only_requires_current_call_ask_activation(setup):
     cfg, store, ident, slack = setup
     with store.tx() as db:
         db.execute("UPDATE threads SET engine_session_id=?", (SESSION,))
     engine = FakeEngine([EngineResult(SESSION, answer(), 0.02, {cfg.engine.ask_skill}, READS)] * 2)
     assert Worker(store, cfg, engine, slack, memory_root=cfg.home / ".dougle").run_once()
     # A session with no matching execution-policy audit is discarded before use.
-    assert [call[1] for call in engine.calls] == [None, SESSION]
-    assert store.inquiry(ident)["error"] == "required_skill_not_activated"
+    assert [call[1] for call in engine.calls] == [None]
+    assert store.inquiry(ident)["status"] == "awaiting_approval"

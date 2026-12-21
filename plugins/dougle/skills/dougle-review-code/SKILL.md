@@ -5,6 +5,8 @@ description: Review a code change (worktree against a base ref, pull request or 
 
 # Dougle code review
 
+작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
+
 코드 변경이 시스템에 시키는 동작을 더글 지식이 말하는 동작과 대조하는 가벼운 도메인 리뷰입니다. 문체·일반 정확성은 일반 코드 리뷰에 맡기고, 이 스킬은 업무 규칙과 어긋나는 변경만 찾습니다.
 
 [공통 조직 규칙](../dougle-ask/references/organization.md)과 [dougle-ask](../dougle-ask/SKILL.md)의 저장소 조회·신선도·읽기 전용 한계·출처 형식을 따르고, 모든 안내·질문·오류에 존댓말을 씁니다. `dougle-ask`를 직접 호출하지 않고 답변 정리 동반 스킬도 켜지 않습니다.

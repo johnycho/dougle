@@ -1,5 +1,13 @@
 # 작업 인계
 
+## 0.8.101 Preview
+
+[조사 화면](skills/dougle-ask/references/visualization.md)은 Claude Code와 Codex에서 현재 세션의 조사 결과를 브라우저로 열어 볼 수 있게 합니다. 개인 Slack 전송은 0.8.100의 에이전트별 경로와 승인한 본문·서명을 유지합니다.
+
+- [동반 스킬](docs/adr/0002-independent-companion-skills.md) 세 개를 함께 배포합니다. 복구용 파일은 `node scripts/build-companions.mjs`로 만들고 `--check`로 확인합니다. 정본과 플러그인 사본을 함께 갱신합니다.
+- 봇 0.1.31은 기본 모드에서 `dougle-ask` 호출과 필요한 근거를 확인합니다. 문체 스킬이 없어도 시작과 답변을 계속합니다. 실행 중인 이전 봇은 새 런타임을 준비한 뒤 재시작합니다.
+- [외부 도구](docs/adr/0003-external-tools-on-demand.md)는 필요한 시점에 동의를 받습니다. 무인 실행에서 설치나 연결을 진행하지 않습니다.
+
 ## 0.8.100 Preview
 
 [개인 Slack 수동 전송](skills/dougle-gui/README.md#slack)은 전송 시점에 선택한 Claude Code의 Slack MCP 또는 Codex의 브라우저 전송 프로그램(`manual-slack-command`)을 사용합니다. 실패해도 다른 경로로 다시 보내지 않습니다. 자동 Q&A는 기존 본인 DM 전용 경로를 유지합니다.

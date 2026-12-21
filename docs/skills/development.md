@@ -9,7 +9,7 @@
 | `skills/dougle-connect`, `dougle-ask` | 자료 연결·질문 시 갱신·답변 |
 | `skills/dougle-publish`, `dougle-fetch` | 지식 공유·병합 |
 | `skills/dougle-schedule`, `dougle-bot` | Slack 문의 확인·봇 관리 |
-| `skills/i-have-adhd`, `plain-language` | 내부 답변 정리 |
+| `skills/i-have-adhd`, `plain-language`, `dougle-humanize-korean` | 내부 답변 정리 |
 | `skills/dougle-gui` | 선택형 로컬 GUI 한 폴더: 실행 코드 `assets/`, 화면 React 소스 `web/`, Python 테스트 `tests/`, 개발 설정 `pyproject.toml` |
 | `dougle-bot/` | 선택형 Python 봇 실행기·테스트 |
 
@@ -46,6 +46,6 @@ rsync -a --delete skills/ plugins/dougle/skills/ --exclude node_modules --exclud
 
 ## 외부 스킬과 검증 범위
 
-`i-have-adhd`와 `plain-language`에는 원본 출처·라이선스를 포함합니다. 적용 범위와 호출 메타데이터를 조정한 배포본이므로 수정 없는 원본이라고 표시하지 않습니다. 원본 스냅샷을 바꾸면 출처·라이선스·해시도 검토합니다.
+`i-have-adhd`, `plain-language`, `dougle-humanize-korean`에는 원본 출처·라이선스를 포함합니다. 적용 범위와 호출 메타데이터를 조정한 배포본이므로 수정 없는 원본이라고 표시하지 않습니다. 원본 스냅샷을 바꾸면 출처·라이선스·해시도 검토합니다.
 
 구조 검사·가짜 서비스 검사·실제 모델 평가·회사 수용 검증은 구분합니다. 실제 모델 평가는 승인된 범위와 호출 예산을 따르며 호출·실패·비용을 기록합니다. 정적 검사를 통과했다고 의미 판단이나 회사 연결까지 검증한 것은 아닙니다. [검증 범위](verification.md) · [저장소 구성](../repository.md)

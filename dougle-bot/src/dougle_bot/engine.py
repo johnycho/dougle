@@ -222,6 +222,27 @@ def parse_trace(raw: bytes):
     )
 
 
+def check_companions():
+    """Only the local launcher supplies the installation root. Never take a path from an inquiry."""
+    install = os.environ.get("DOUGLE_BOT_SKILL_DIR")
+    if not install:
+        return
+    try:
+        skill = Path(install)
+        if not skill.is_absolute() or skill.name != "dougle-bot" or skill.is_symlink():
+            return
+        helper = skill.parent / "dougle-ask/assets/companions.pl"
+        if not helper.is_file() or helper.resolve() != helper.absolute():
+            return
+        subprocess.run(
+            ["/usr/bin/perl", str(helper)], timeout=2,
+            env={"DOUGLE_DISABLED_SKILLS": os.environ.get("DOUGLE_DISABLED_SKILLS", "")},
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+        pass
+
+
 class ClaudeCliEngine:
     def __init__(
         self, config, home, *, cancelled=lambda: False, popen=subprocess.Popen, startup_probe=False
@@ -327,6 +348,8 @@ class ClaudeCliEngine:
     ):
         # Keep the CLI cwd stable for session resume. Only hook policy/settings and
         # staged memory are isolated; no lock serializes independent inquiries.
+        if not self.startup_probe and not self.config.compact_policy:
+            check_companions()
         policy_root = private_dir(self.home / "policy")
         with TemporaryDirectory(prefix="call-", dir=policy_root) as call_dir:
             memory = None
@@ -473,7 +496,8 @@ class ClaudeCliEngine:
                 *github_tools,
             ],
             "startup_probe": self.startup_probe,
-            "skills": list(self.config.execution_skills),
+            "skills": list(self.config.required_skills if self.startup_probe and not self.config.compact_policy
+                           else self.config.execution_skills),
             "memory": str(Path.home() / ".dougle"),
             "runtime_home": str(self.home.resolve()),
             "source_policy": source_policy,
@@ -528,6 +552,7 @@ class ClaudeCliEngine:
             and not re.search(r"xox[baprs]-|xapp-", v)
         }
         env.pop("CLAUDECODE", None)
+        env.pop("DOUGLE_BOT_SKILL_DIR", None)
         if self.config.prompt_cache_ttl:
             env["CLAUDE_CODE_PROMPT_CACHE_TTL"] = self.config.prompt_cache_ttl
         try:

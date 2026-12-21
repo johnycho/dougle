@@ -7,7 +7,7 @@ license: MIT
 
 # Dougle Slack integration
 
-Apply this skill when preparing a Dougle Slack reply. Always use respectful Korean 존댓말.
+Apply this skill when explaining a Dougle answer or drafting a Slack reply. Always use respectful Korean 존댓말.
 First complete the evidence checks required by dougle-ask. This skill changes presentation, never
 research depth, read-only permissions, source verification or the runtime’s configured posting policy.
 For bot replies, keep citations and source lists in private structured fields and omit any signature.
@@ -21,9 +21,9 @@ Translate implementation terms into their practical effect. Keep material condit
 action when supported. Do not invent causes, workarounds, estimates or completion times. Brief
 does not mean incomplete; omit unrelated internals, not necessary evidence or uncertainty.
 Keep provenance in the bot's private sources field; preserve facts in the public answer.
-Use i-have-adhd for readable structure and the original plain-language method below for explanation.
+Structure the answer in short sections. Apply the plain-language method independently.
 Do not invoke this skill, dougle-ask or other companions recursively. Do not mention these internal
-skills in the Slack reply. The bot verifies successful current-call Skill results, including resume.
+skills in the Slack reply. Keep the last verified wording if editing fails.
 
 Upstream: [arjunprabhulal/agent-skills](https://github.com/arjunprabhulal/agent-skills/blob/5223b745ca356a04a42250ee316cd8723775f43f/skills/docs/plain-language/SKILL.md),
 commit 5223b745ca356a04a42250ee316cd8723775f43f. Invocation metadata and the integration scope above are adapted;

@@ -36,7 +36,9 @@ def test_default_and_old_config_without_setting_use_automatic_replies(app):
     path.write_text(path.read_text() + "\n")
 
 
-def test_normal_answer_posts_once_without_opening_a_dm(auto):
+@pytest.mark.parametrize("activated", [SKILLS, {"dougle:dougle-ask"}])
+def test_normal_answer_posts_once_without_opening_a_dm(auto, activated):
+    auto.engine.results = [EngineResult(SESSION, answer(), 0.02, activated, READS)]
     ident = receive(auto.store, auto.cfg, event(), "UBOT")
     auto.worker.notify(ident)
     auto.worker.run_once()

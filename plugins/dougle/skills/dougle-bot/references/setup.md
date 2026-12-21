@@ -22,7 +22,7 @@ scripts/bot.sh setup --approver U승인자ID --channel 채널URL또는ID --claud
 scripts/bot.sh doctor --online
 ```
 
-doctor는 AI를 실행하거나 채널에 메시지를 쓰지 않습니다. Slack 조회 성공과 실제 Claude 답변 성공은 별개입니다. 설치된 개인 스킬 이름을 쓰는 경우 config.toml의 engine.ask_skill/style_skill/plain_language_skill을 호스트에 등록된 정확한 이름으로 설정합니다. 기본은 Claude 플러그인의 dougle:dougle-ask / dougle:i-have-adhd / dougle:plain-language입니다. plain-language는 함께 설치되는 내부 스킬이며 사용자 명령 목록에는 표시하지 않습니다. 이전 설정에 새 항목이 없어도 기본값이 적용됩니다.
+doctor는 AI를 실행하거나 채널에 메시지를 쓰지 않습니다. Slack 조회 성공과 실제 Claude 답변 성공은 별개입니다. 설치된 개인 스킬 이름을 쓰는 경우 config.toml의 engine.ask_skill/style_skill/plain_language_skill을 호스트에 등록된 정확한 이름으로 설정합니다. 기본은 Claude 플러그인의 dougle:dougle-ask / dougle:i-have-adhd / dougle:plain-language입니다. 기본 모드에서 실행 확인이 필수인 스킬은 dougle-ask입니다. i-have-adhd, plain-language, dougle-humanize-korean은 각각 가능할 때만 적용합니다. 이전 설정에 새 항목이 없어도 기본값이 적용됩니다.
 
 모든 준비가 끝나면 **1. 시작 / 2. 상태 확인 / 3. 중지 / 4. 채널 추가**를 보여 줍니다. 최초 설정만으로 봇을 시작하지 않습니다.
 
@@ -43,7 +43,7 @@ doctor는 AI를 실행하거나 채널에 메시지를 쓰지 않습니다. Slac
 
 1. `scripts/bot.sh status`에서 새 실행 환경 준비가 필요하면 `scripts/bot.sh prepare`를 실행합니다. 기존 설정·키체인·지식은 재등록하지 않습니다.
 2. 실행 중이면 업데이트 적용을 위해 중지하고 다시 시작할 것을 안내합니다. 사용자가 업데이트 적용을 요청했다면 `scripts/bot.sh stop` 후 실제 중지를 확인합니다.
-3. `scripts/bot.sh start` 후 `status`에서 `healthy=true`, `update_required=false`, 실행 버전 `0.1.30`를 확인합니다. 멈추는 중이면 시작하지 않습니다.
+3. `scripts/bot.sh start` 후 `status`에서 `healthy=true`, `update_required=false`, 실행 버전 `0.1.31`를 확인합니다. 멈추는 중이면 시작하지 않습니다.
 
 0.1.27의 기본 문의 동시 처리 수는 4입니다. `[engine]`에 `parallelism_version`이 없고 정수 `max_parallel = 1`인 이전 설정은 읽을 때 **메모리에서만 4로 적용**합니다. 이 읽기만으로 기존 config.toml을 다시 쓰지 않습니다. 한 문의씩 처리하려면 다음 두 값을 함께 명시합니다. 표식이 있는 새 설정의 1은 그대로 존중하며, 정상 설정 저장 시 표식도 저장합니다.
 
@@ -82,7 +82,7 @@ Claude 점검은 설정한 `claude_bin`과 `workdir`에서 새 세션으로 한 
 |---|---|
 | Slack 확인 실패 | 기존 키체인 등록, 앱 토큰의 connections:write, 채널 초대·앱 권한을 확인합니다. 토큰을 대화로 받지 않습니다. |
 | Claude 실행 점검 실패 | 설정한 Claude를 같은 workdir에서 열어 로그인·네트워크·사용 한도를 확인합니다. 실패만으로 인증 만료라고 단정하지 않습니다. |
-| 필수 스킬 실행 실패 | Dougle 플러그인을 업데이트하고 ask/style/plain_language 스킬 이름을 확인합니다. |
+| 필수 스킬 실행 실패 | Dougle 플러그인을 업데이트하고 ask 스킬 이름을 확인합니다. |
 | 자료 연결 확인 필요 | 실제 표시된 연결을 Claude의 `/mcp`나 기존 제공자 로그인 화면에서 복구합니다. pending은 연결 대기·미확인입니다. |
 | 오늘 예산 소진 | 일일 예산 설정을 확인합니다. 시작 점검도 예산에 포함합니다. |
 

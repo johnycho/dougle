@@ -5,6 +5,7 @@ import pytest
 
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
+    GUI_COMPANION_NOTE,
     GUI_NOTE_NO_ASK,
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
@@ -88,7 +89,7 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
-    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK + GUI_VIEW_NOTE
+    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + GUI_VIEW_NOTE
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 

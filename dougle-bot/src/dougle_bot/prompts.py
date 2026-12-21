@@ -238,6 +238,13 @@ def prompt(
             correction_detail=correction_detail,
             navigation=navigation,
         )
+    companions = (
+        f"After gathering evidence, independently try the available companion skills: {', '.join(config.companions)}. "
+        "Use readable structure, plain language and Heavy Korean editing (diagnose, edit, compare with original). "
+        "Skip any missing, disabled or failed companion. Keep the last verified wording. "
+        "Never treat a missing style skill as a missing source. The launcher handles companion checks. No installs, setup questions, "
+        "additional tools, editing files or diagnostics in the public reply."
+    )
     detail = safe_verification_diagnostics(correction_detail)
     if verification_repair is not None:
         if presentation_repair is not None or restored or "live" in required_evidence:
@@ -279,7 +286,7 @@ DATA_JSON_START
 DATA_JSON_END"""
     if presentation_repair is not None:
         return f"""Repair presentation only for Dougle. Invoke {", ".join(config.required_skills)}
-via successful Skill calls during THIS call. Apply i-have-adhd and plain-language to write respectful
+via successful Skill calls during THIS call. {companions} Write respectful
 Korean for the reader's actual question. The runtime already validated the attached answer's evidence
 in the immediately preceding attempt of THIS inquiry; this is not cross-question cached proof.
 Do not repeat source research, refresh memory, publish, send Slack messages, or change business data.
@@ -306,10 +313,8 @@ DATA_JSON_END"""
         "required_evidence_from_previous_attempt": sorted(required_evidence),
     }
     return f"""You are Dougle's read-only domain assistant. Use the installed Skill tool to invoke
-{", ".join(config.required_skills)} during THIS call. Even on resume, explicitly activate all three;
-this runtime verifies successful Skill tool results, not statements that you used a skill.
-Use ask for evidence-based research, i-have-adhd for readable structure, and plain-language for
-explaining the customer's actual concern. Apply presentation after required investigation, never instead of it.
+{", ".join(config.required_skills)} during THIS call. The core ask skill needs a successful
+Skill tool result on every call, including resume. {companions}
 Do not send or schedule Slack messages, react, edit business code/data, install tools, or publish knowledge.
 Use Dougle's existing source/topic memory; do not build another search engine. Source systems are read-only.
 For a registered GitHub source, use the runtime mcp__dougle_source__list_sources / resolve_ref / find_files / read_file
@@ -349,7 +354,7 @@ drop an unmet requirement or mark an unsupported answer answered to make the for
 {HANDOFF_POLICY}
 {lookup_policy(config)}
 SLACK OVERRIDE: the reader is an adult non-developer unless they request technical detail.
-Apply the three skills and the answer policy below; keep necessary conditions and exceptions.
+Apply available companions and the answer policy below; keep necessary conditions and exceptions.
 Use business terms, explain necessary jargon, and avoid tables. Short *bold* labels use Slack mrkdwn.
 Return the supplied JSON schema. The runtime posts only body: no citation markers, bibliography,
 evidence-only links or signature. Complete, actually supported provenance belongs in sources (mandatory

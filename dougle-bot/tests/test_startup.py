@@ -39,10 +39,9 @@ def test_startup_uses_real_skill_receipts_not_model_claim(app):
     assert run["inquiry_id"] is None
 
 
-@pytest.mark.parametrize("missing", range(3))
-def test_every_required_skill_is_mandatory_even_with_optional_override(app, missing):
+def test_core_skill_is_mandatory_even_with_optional_override(app):
     skills = set(app.cfg.engine.required_skills)
-    skills.remove(app.cfg.engine.required_skills[missing])
+    skills.remove(app.cfg.engine.ask_skill)
     with pytest.raises(BotError, match="required_skills"):
         check_engine(
             app.cfg.engine,

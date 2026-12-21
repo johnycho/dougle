@@ -104,7 +104,7 @@ def check_engine(config, store, engine, *, allow_unverified_readers=False):
                 + json.dumps(list(config.required_skills), ensure_ascii=False)
             )
         result = engine.run(prompt, None, budget, timeout_seconds=config.timeout_seconds)
-        if not set(config.execution_skills).issubset(result.activated):
+        if not (config.compact_policy or set(config.required_skills).issubset(result.activated)):
             raise BotError("required_skills")
         if (
             not isinstance(result.output, dict)

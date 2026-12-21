@@ -513,7 +513,7 @@ def test_repair_never_waives_missing_or_live_investigation(app, missing):
     assert row["status"] == "failed"
 
 
-def test_repair_still_requires_current_style_skill_activation(app):
+def test_repair_still_requires_current_ask_skill_activation(app):
     corrected = result(reads={})
     corrected.activated = set()
     app.engine.results = [result("하면 돼."), corrected]

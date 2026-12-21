@@ -35,7 +35,9 @@ Slack 링크와 함께 “조사해 줘”라고 하면 출처가 있는 답변�
 
 대화에서 더글이 한국어로 답하거나 개인 Slack 답글을 작성할 때 [im-not-ai의 humanize-korean](https://github.com/epoko77-ai/im-not-ai)을 자동으로 적용합니다. 조사 화면에도 같은 편집 규칙을 씁니다. 여러 근거는 한 줄에 하나씩 나눠 표시합니다.
 
-Claude Code와 Codex 플러그인에는 [단일 호출판](skills/dougle-humanize-korean/SKILL.md)과 원본 규칙이 들어 있습니다. 더글에서는 현재 대화 안에서 문장을 다듬고 별도 편집 파일을 남기지 않습니다. 개별 설치 시에는 `dougle-humanize-korean` 폴더도 함께 설치하세요.
+Claude Code와 Codex 모두 [세 가지 동반 스킬](docs/skills/skill-activation.md)을 더글과 함께 설치하고 업데이트합니다. 빠진 파일은 더글에 포함된 사본으로 복구합니다. 복구가 안 돼도 조사와 Slack 답변을 계속합니다. 일반 답변은 어색한 부분을 다듬고, 장애 조사와 Slack 답글은 다듬은 뒤 원문과 다시 대조합니다.
+
+BigQuery, MCP for Database, Slack, Confluence, `ego-browser` 등은 이미 연결한 도구로 확인하기 어려울 때만 [설치나 연결 여부](docs/adr/0003-external-tools-on-demand.md)를 묻습니다. 거절하면 같은 대화에서 다시 권하지 않습니다.
 
 ### 조사 화면 열기
 

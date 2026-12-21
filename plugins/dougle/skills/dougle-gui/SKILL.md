@@ -5,6 +5,8 @@ description: 'Start, check or stop the optional local Dougle browser GUI that sh
 
 # Dougle GUI
 
+작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
+
 Use respectful Korean 존댓말 for all guidance and failures. Keep it short.
 
 The GUI code is in `assets/dougle_gui` and is started by the bundled `scripts/gui.sh`. Run the script by its absolute path, resolved from this installed skill, never the current project. Do not copy the code elsewhere or install it with pip.

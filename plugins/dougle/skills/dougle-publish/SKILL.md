@@ -5,6 +5,8 @@ description: Publish selected curated Dougle domain knowledge to a user-designat
 
 # Dougle publish
 
+작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
+
 Always use respectful Korean 존댓말 in explanations, confirmations, follow-ups and errors. Do not mirror casual user wording; review every authored sentence before sending. Preserve clearly marked original quotes and code.
 
 Read [the organization protocol](references/organization.md), [the sharing protocol](references/sharing.md) and [the required sensitive-data gate](references/sensitive.md). Before reconciling claims, read and apply the [ordered merge decisions](references/merge.md); record the matched decision for every changed claim. Use the host's existing tools; do not install a runtime or generate an uploader.

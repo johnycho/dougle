@@ -1,6 +1,6 @@
 """Opt-in candidate for a compact bot instruction.
 
-The default engine still uses three Skill activations. This policy is used only
+The default engine requires the core ask skill. This policy is used only
 when compact_policy is explicitly enabled; evaluate its behavior before making
 it a default. The map below is an audit checklist of authoritative sources.
 """
@@ -163,6 +163,7 @@ time is not observation time. A posted manual correction is the published answer
 an unposted draft is not proven truth.
 
 PRESENTATION
+Diagnose Korean, edit, check meaning. Keep edits private.
 Finish research before shortening the public body. Answer the latest concern
 first, then only the conditions, impact and next action needed for this case.
 Handle every requested fact; expand for explicit detail/all/exceptions requests.

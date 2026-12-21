@@ -45,7 +45,7 @@ DM 전송이 확인되지 않으면 안내를 보내지 않습니다. 안내에 
 
 `claude -p`를 고정 cwd에서 실행하고 질문은 stdin으로 전달합니다. 회사 별칭은 zsh 로그인·대화형 초기화를 거친 고정 명령 이름으로 실행하며 질문을 셸 코드에 넣지 않습니다. stream-json 최종 `result.structured_output`을 답변 후보로 사용합니다.
 
-매 호출의 Skill 요청과 성공 응답을 연결해 `dougle-ask`·`i-have-adhd`·`plain-language` 실행을 확인합니다. 출력 계약은 [prompts.py](src/dougle_bot/prompts.py)의 `OUTPUT_SCHEMA`이며 `answered`·`cannot_answer`·`needs_lookup`, 본문, 출처, 조회 요청, 검증 정보를 검사합니다. [근거 확인 문서](../docs/dougle-bot/research-verification.md)에 읽기 기록과 필수 근거 계약을 정리했습니다.
+매 호출의 Skill 요청과 성공 응답을 연결해 `dougle-ask` 실행을 확인합니다. 문체 스킬은 하나씩 독립적으로 적용하며 누락돼도 답변을 계속합니다. 출력 계약은 [prompts.py](src/dougle_bot/prompts.py)의 `OUTPUT_SCHEMA`이며 `answered`·`cannot_answer`·`needs_lookup`, 본문, 출처, 조회 요청, 검증 정보를 검사합니다. [근거 확인 문서](../docs/dougle-bot/research-verification.md)에 읽기 기록과 필수 근거 계약을 정리했습니다.
 
 세션이 없으면 새 세션으로 한 번 재시도합니다. 스키마·말투·스킬·근거 검증 실패는 한 번의 보완 예산을 공유합니다. 각 실행은 예산을 따로 예약하며 인증·네트워크 실패를 세션 없음으로 취급하지 않습니다. 이미 선언한 조사 요구는 스킬 확인 실패나 개발자 결과 반영 후에도 유지합니다.
 

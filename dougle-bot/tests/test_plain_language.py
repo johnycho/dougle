@@ -18,17 +18,17 @@ PLAIN = "dougle:plain-language"
 
 
 @pytest.mark.parametrize("resume", [False, True])
-def test_missing_plain_language_never_becomes_approvable(app, resume):
+def test_missing_style_does_not_block_a_verified_answer(app, resume):
     ident = receive(app.store, app.cfg, event(), "UBOT")
     if resume:
         with app.store.tx() as db:
             db.execute("UPDATE threads SET engine_session_id=?", (SESSION,))
     app.engine.results = [EngineResult(SESSION, answer(), 0.02, SKILLS - {PLAIN}, READS)] * 2
     assert app.worker.run_once()
-    assert len(app.engine.calls) == 2
+    assert len(app.engine.calls) == 1
     row = app.store.inquiry(ident)
-    assert row["error"] == "required_skill_not_activated"
-    assert app.store.current(row) is None
+    assert row["status"] == "awaiting_approval"
+    assert app.store.current(row)["body"] == answer()["body"]
     assert not any(c[0] == "post" for c in app.slack.calls)
     assert all(PLAIN in c[0] for c in app.engine.calls)
 
@@ -63,19 +63,19 @@ def test_failed_or_claimed_activation_is_not_a_successful_call(mode):
     assert PLAIN not in parse_trace(trace(calls)).activated
 
 
-def test_successful_correction_can_be_approved_but_never_auto_posts(app):
+def test_verified_answer_can_be_approved_without_style_retry(app):
     app.engine.results = [
         EngineResult(SESSION, answer(), 0.02, SKILLS - {PLAIN}, READS),
         EngineResult(SESSION, answer(), 0.02, SKILLS, READS),
     ]
     ref = ready(app)
-    assert len(app.engine.calls) == 2
+    assert len(app.engine.calls) == 1
     assert not any(c[0] == "post" for c in app.slack.calls)
     post(app, ref)
     assert app.store.inquiry(ref[0])["status"] == "posted"
 
 
-def test_lookup_result_requires_activation_again(app):
+def test_lookup_result_without_live_evidence_still_fails(app):
     ref = ready(app)
     app.store.enqueue(
         ref[0],
@@ -87,7 +87,7 @@ def test_lookup_result_requires_activation_again(app):
     )
     app.engine.results = [EngineResult(SESSION, answer(), 0.02, SKILLS - {PLAIN}, READS)] * 2
     app.worker.run_once()
-    assert app.store.inquiry(ref[0])["error"] == "required_skill_not_activated"
+    assert app.store.inquiry(ref[0])["status"] == "failed"
     assert not any(c[0] == "post" for c in app.slack.calls)
 
 
@@ -119,7 +119,7 @@ def test_explicit_personal_skill_names_are_allowed_without_allowing_arbitrary_sk
         plain_language_skill="plain-language",
     )
     replace(app.cfg, engine=cfg).validate()
-    policy = {"allowed": ["Skill"], "skills": list(cfg.required_skills), "memory": "/tmp/memory"}
+    policy = {"allowed": ["Skill"], "skills": list(cfg.execution_skills), "memory": "/tmp/memory"}
     assert permitted(policy, "Skill", {"skill": "plain-language"})
     assert not permitted(policy, "Skill", {"skill": "unapproved-skill"})
 
@@ -133,3 +133,32 @@ def test_companion_ships_hidden_model_callable_and_with_license():
         assert "user-invocable: false" in header
         assert "disable-model-invocation:" not in header
         assert "Copyright (c) 2026 Arjun Prabhulal" in (directory / "LICENSE.md").read_text()
+
+
+def test_next_bot_call_can_repair_offline_without_passing_credentials(tmp_path, monkeypatch):
+    import shutil
+
+    from dougle_bot.engine import check_companions
+
+    install = tmp_path / "skills"
+    bot = install / "dougle-bot"
+    bot.mkdir(parents=True)
+    assets = Path(__file__).resolve().parents[2] / "skills/dougle-ask/assets"
+    shutil.copytree(assets, install / "dougle-ask/assets")
+    monkeypatch.setenv("DOUGLE_BOT_SKILL_DIR", str(bot.resolve()))
+    monkeypatch.setenv("DOUGLE_DISABLED_SKILLS", "plain-language")
+    check_companions()
+    assert not (install / "plain-language").exists()
+    entry = install / "dougle-humanize-korean/SKILL.md"
+    assert entry.is_file()
+    entry.unlink()
+    check_companions()
+    assert entry.is_file()
+    (install / "dougle-ask/assets/companions.pl").unlink()
+    check_companions()
+
+
+def test_invalid_ask_name_does_not_break_companion_resolution(app):
+    cfg = replace(app.cfg, engine=replace(app.cfg.engine, ask_skill=None))
+    with pytest.raises(BotError, match="invalid_skill_name"):
+        cfg.validate()

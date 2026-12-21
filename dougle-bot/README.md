@@ -80,7 +80,7 @@ Claude 점검에는 기본 시간·턴·비용 상한이 없으며 설정한 호
 
 기존 설정에 `require_approval`이 없어도 기본은 자동 답변입니다. 예전 승인 대기 답변은 업데이트만으로 게시하지 않습니다. 검토 모드를 유지하려면 `config.toml`의 `[slack]`에 `require_approval = true`를 지정하세요. 이 모드에서는 최신 답변을 승인한 뒤 게시하며 자동 대기 안내도 보내지 않습니다.
 
-압축 정책은 기존 설정을 바꾸지 않는 선택 기능입니다. 시험하려면 기존 `~/.dougle-bot/config.toml`의 `[engine]`에 `compact_policy = true`를 넣고 봇을 재시작합니다. `[slack] require_approval = false`인 자동 모드에서도 동작합니다. 이 설정은 세 스킬을 매번 다시 호출하는 대신 고정 정책과 실행 범위 검사를 사용합니다. 계정에 연결된 MCP 읽기 도구가 실제로 보이는지 개인 시험 채널에서 확인해 주세요. [시작 점검의 범위](../docs/dougle-bot/startup-checks.md)
+압축 정책은 기존 설정을 바꾸지 않는 선택 기능입니다. 시험하려면 기존 `~/.dougle-bot/config.toml`의 `[engine]`에 `compact_policy = true`를 넣고 봇을 재시작합니다. `[slack] require_approval = false`인 자동 모드에서도 동작합니다. 이 설정은 스킬을 매번 다시 호출하는 대신 고정 정책과 실행 범위 검사를 사용합니다. 계정에 연결된 MCP 읽기 도구가 실제로 보이는지 개인 시험 채널에서 확인해 주세요. [시작 점검의 범위](../docs/dougle-bot/startup-checks.md)
 
 ## 답변과 이미지
 
@@ -131,7 +131,7 @@ uv run --project dougle-bot dougle-bot stop
 
 `approver_user_id`는 호환을 위해 유지한 내부 확인 담당자 설정입니다. 자동 모드 전환에 새 토큰이나 Slack 권한은 필요하지 않습니다. 조회 요청의 SQL은 런타임이 실행하지 않으며, 허용된 읽기 도구를 통한 AI 조회와 개발자 보고를 구분합니다. 환경을 고쳤다는 보고만으로 원본 확인을 대신하지 않습니다.
 
-`doctor`는 로컬 준비 상태를, `doctor --online`은 Slack 읽기 접근까지 확인합니다. 둘 다 모델 호출이나 답변 게시를 하지 않습니다. 기본 정책은 매 AI 호출에서 `dougle-ask`, `i-have-adhd`, `plain-language`의 성공 기록을 검사하고, 압축 정책은 정책 digest와 출처 범위를 검사합니다.
+`doctor`는 로컬 준비 상태를, `doctor --online`은 Slack 읽기 접근까지 확인합니다. 둘 다 모델 호출이나 답변 게시를 하지 않습니다. 기본 정책은 매 AI 호출에서 `dougle-ask`의 성공 기록을 검사하고, 압축 정책은 정책 digest와 출처 범위를 검사합니다.
 
 `recent_timings`는 관측한 단계별 시간이며 순수 추론 시간이나 토큰 수가 아닙니다. 진행 로그는 최대 1MiB씩 3개로 순환하며 질문·자료 원문·토큰을 남기지 않습니다.
 

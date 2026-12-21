@@ -82,7 +82,7 @@ class EngineConfig:
     # user/project/local Claude settings on the installation that runs the bot.
     isolated_cli: bool = False
     isolated_plugin_dir: str = ""
-    # Experimental: use one reviewed policy instead of loading three skills.
+    # Experimental: use one reviewed policy instead of loading skills.
     # Keep off until its connector and answer-quality checks pass on the bot Mac.
     compact_policy: bool = False
     # Old releases serialized max_parallel=1 because no other value was allowed.
@@ -90,12 +90,21 @@ class EngineConfig:
     parallelism_version: int = 1
 
     @property
-    def required_skills(self) -> tuple[str, str, str]:
-        return self.ask_skill, self.style_skill, self.plain_language_skill
+    def required_skills(self) -> tuple[str, ...]:
+        # Only the core skill authorizes research. Formatting cannot grant or revoke that.
+        return (self.ask_skill,)
+
+    @property
+    def companions(self) -> tuple[str, ...]:
+        if not isinstance(self.ask_skill, str):
+            raise BotError("invalid_skill_name")
+        namespace = self.ask_skill.rpartition(":")[0]
+        editor = f"{namespace}:dougle-humanize-korean" if namespace else "dougle-humanize-korean"
+        return self.style_skill, self.plain_language_skill, editor
 
     @property
     def execution_skills(self) -> tuple[str, ...]:
-        return () if self.compact_policy else self.required_skills
+        return () if self.compact_policy else self.required_skills + self.companions
 
 
 @dataclass(frozen=True)
@@ -167,10 +176,11 @@ class Config:
             raise BotError("invalid_engine_path")
         if not isinstance(self.engine.model, str) or any(ord(c) < 32 for c in self.engine.model):
             raise BotError("invalid_model")
-        for name in self.engine.required_skills:
+        names = self.engine.required_skills + self.engine.companions
+        for name in names:
             if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9:_-]{1,100}", name):
                 raise BotError("invalid_skill_name")
-        if len(set(self.engine.required_skills)) != 3:
+        if len(set(names)) != len(names):
             raise BotError("invalid_skill_name")
         if type(self.engine.isolated_cli) is not bool or type(self.engine.compact_policy) is not bool:
             raise BotError("invalid_config")

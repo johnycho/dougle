@@ -45,7 +45,7 @@ class CodexAdapter:
         if instructions:
             prompt = f"{instructions}\n\n{prompt}"
         kind, phase = settings.get("kind"), settings.get("phase")
-        skill = "plain-language" if phase == "compose" else f"dougle-{kind}"
+        skill = f"dougle-{kind}"
         skill_path = Path(__file__).resolve().parents[4] / skill / "SKILL.md"
         tools = []
         if kind and phase != "compose" and not settings.get("qna") and settings.get("mcp_config"):
@@ -56,10 +56,12 @@ class CodexAdapter:
                 tools.append(github.REPORT)
                 prompt += ("\n준비 및 변경안 단계의 JSON 파일 저장은 dougle_report에 report 객체를 전달하세요. "
                            "확인 단계에서는 선택 범위와 검사 통과를 재확인하고 Git Data API로 게시하세요.")
-        if kind:
+        if kind and phase != "compose":
             prompt = prompt.replace(f"/dougle:dougle-{kind}", f"$dougle-{kind}", 1)
-            prompt = (f"${skill} 스킬({skill_path})을 읽고 적용하세요. 필수 도구가 없으면 그 이름과 설정 방법을 "
-                      "알리고 중단하세요. 다른 CLI로 대체하지 마세요.\n" + prompt)
+            prompt = (f"${skill} 스킬({skill_path})을 읽고 적용하세요. 필요한 연결이 없으면 스킬의 동의 절차를 "
+                      "따르고 가능한 작업은 계속하세요. 다른 CLI로 대체하지 마세요.\n" + prompt)
+        elif phase == "compose":
+            prompt = f"사용 가능한 문체 스킬은 {skill_path.parent.parent}에서만 읽으세요.\n" + prompt
         workspace = Path(workdir).expanduser().resolve()
         workspace.mkdir(parents=True, exist_ok=True)
         args = [binary, "app-server", "--listen", "stdio://"]
@@ -84,7 +86,7 @@ class CodexAdapter:
                                     "store": str(Path(write_dir).resolve()) if write_dir else None,
                                     "tools": tools, "publish": kind == "publish", "confirm": phase == "confirm",
                                     "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
-                                                                          "path": str(skill_path)} if kind else None,
+                                                                          "path": str(skill_path)} if kind and phase != "compose" else None,
                                     "qna": settings.get("qna"), "model": settings.get("model"),
                                     "approvalPolicy": policy, "sandbox": {
                                         "type": "workspaceWrite", "writableRoots": roots, "networkAccess": False,

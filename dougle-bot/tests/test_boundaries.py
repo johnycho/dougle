@@ -403,7 +403,7 @@ def test_lookup_result_returns_new_draft_with_timestamp_and_requires_approval(ap
             SESSION,
             completed,
             0.02,
-            SKILLS,
+            {"dougle:dougle-ask"},  # Verified developer evidence needs no style activation.
             READS,
         ),
     ]

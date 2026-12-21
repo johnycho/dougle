@@ -128,7 +128,8 @@ if publishing:
         assert "dynamicTools" not in config
         assert ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
 if "서명 없음" not in prompt and "이 대화에 다른 질문과 답변" in prompt:
-    assert turn["params"]["input"][1]["name"] == "plain-language"
+    assert len(turn["params"]["input"]) == 1
+    assert "plain-language" in prompt and "dougle-humanize-korean" in prompt and "Heavy" in prompt
     assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
     answer = "격리 DM\n\n**✦ dougle**"
 send(method="item/completed", params={"threadId": thread, "turnId": "turn",
