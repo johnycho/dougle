@@ -3,6 +3,20 @@ import { api, errorCode, message, type Err } from '../lib/api';
 
 export type Agent = 'claude' | 'codex';
 export const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
+export function modelLabel(agent: Agent, id: string) {
+  if (agent !== 'claude') return id;
+  const alias = /^(opus|sonnet|haiku)$/.exec(id);
+  const versioned = /^claude-(opus|sonnet|haiku)-(\d{1,2})(?:[-.](\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  const legacy = /^claude-(\d{1,2})(?:[-.](\d{1,2}))?-(opus|sonnet|haiku)(?:-\d{8})?$/.exec(id);
+  const family = alias?.[1] || versioned?.[1] || legacy?.[3];
+  if (!family) return id;
+  const name = family[0].toUpperCase() + family.slice(1);
+  if (alias) return name + ' (자동)';
+  const major = versioned?.[2] || legacy?.[1];
+  const minor = versioned?.[3] || legacy?.[2];
+  return name + ' ' + major + (minor ? '.' + minor : '');
+}
+
 export interface AgentStatus {
   path: string | null;
   version: string | null;
@@ -18,7 +32,12 @@ export interface Preferences {
   slack?: string;
 }
 
-export function AgentSettings({ children, onUpdate }: { children: ReactNode; onUpdate: (settings: Preferences) => void }) {
+export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
+  children: ReactNode;
+  onUpdate: (settings: Preferences) => void;
+  onOpenChange?: (open: boolean) => void;
+  label?: string;
+}) {
   const [saved, setSaved] = useState<Preferences>();
   const [agent, setAgent] = useState<Agent>('claude');
   const [model, setModel] = useState('');
@@ -67,24 +86,22 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
   if (savedModel) options.add(savedModel);
   options.delete('');
   return (
-    <details ref={details} className="agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}
+    <details ref={details} id="agent-settings" className="agent-settings" onToggle={ev => {
+      onOpenChange?.(ev.currentTarget.open);
+      if (ev.currentTarget.open) void load();
+    }}
       onKeyDown={ev => {
         if (ev.key !== 'Escape' || !ev.currentTarget.open || ev.defaultPrevented) return;
         ev.stopPropagation();
         ev.currentTarget.open = false;
         ev.currentTarget.querySelector('summary')?.focus();
       }}>
-      <summary>
+      <summary aria-label={label}>
         {children}
-        <span className="agent-action">
-          <span className="agent-expand">설정</span>
-          <span className="agent-collapse">접기</span>
-          <span className="caret" aria-hidden="true" />
-        </span>
       </summary>
       {saved ? (
         <form onSubmit={save}>
-          <label>에이전트
+          <label>Agent
             <select value={agent} disabled={busy || saved.agent_locked} onChange={ev => {
               const selected = ev.target.value as Agent;
               setAgent(selected);
@@ -104,7 +121,7 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
             <select value={model} disabled={busy} title={model || 'CLI 기본 모델'}
               onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}>
               <option value="">CLI 기본 모델</option>
-              {Array.from(options, id => <option key={id} value={id}>{id}</option>)}
+              {Array.from(options, id => <option key={id} value={id}>{modelLabel(agent, id)}</option>)}
             </select>
           </label>
           <button type="submit" className="mini primary" disabled={busy || !saved.available[agent]}>저장</button>

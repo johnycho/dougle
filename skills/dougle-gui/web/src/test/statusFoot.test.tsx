@@ -28,6 +28,46 @@ const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 const posts = (calls: { url: string; method: string }[], url: string) => calls.filter(c => c.method === 'POST' && c.url === url).length;
 
 describe('agent status', () => {
+  it.each([
+    ['claude', 'opus', 'Opus (자동)'],
+    ['claude', 'claude-opus-5-5', 'Opus 5.5'],
+    ['claude', 'claude-sonnet-4-20250514', 'Sonnet 4'],
+    ['claude', 'claude-3-5-haiku-20241022', 'Haiku 3.5'],
+    ['claude', 'custom-opus-5-5', 'custom-opus-5-5'],
+    ['codex', 'opus', 'opus'],
+  ])('shows %s model %s in both tables', async (agent, model, label) => {
+    stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent, agent_status: { ...WHO.claude, model } } });
+    const { container } = render(<StatusFoot />);
+    await flush();
+    const tables = container.querySelectorAll('.agent-table');
+    expect(tables.length).toBe(2);
+    tables.forEach(table => {
+      expect(table.previousElementSibling?.textContent).toBe('Agent');
+      expect(table.nextElementSibling).toBeNull();
+      expect(table.querySelector('.agent-model')?.textContent).toBe(label);
+      expect(table.querySelector('.agent-model')?.getAttribute('title')).toBe(model);
+    });
+  });
+
+  it('opens settings directly from the summary table and closes them independently', async () => {
+    stubFetch({ ...BASE, '/api/agent-settings': { agent: 'claude', models: {}, available: { claude: true } } });
+    const { container } = render(<StatusFoot />);
+    await flush();
+    const shortcut = within(container).getByRole('button', { name: /Agent 설정/ });
+    const panel = container.querySelector<HTMLElement>('#status-panel')!;
+    const details = panel.querySelector('details')!;
+    fireEvent.click(shortcut);
+    await wait(20);
+    expect(panel.hidden).toBe(false);
+    expect(details.open).toBe(true);
+    expect(shortcut.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(details.querySelector('.agent-model')!);
+    await wait(20);
+    expect(details.open).toBe(false);
+    expect(panel.hidden).toBe(false);
+    expect(shortcut.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
     const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
@@ -50,18 +90,18 @@ describe('agent status', () => {
     const card = details.closest('.foot-card')!;
     expect(card.previousElementSibling?.id).toBe('plugin');
     expect(card.nextElementSibling?.querySelector('#env-store')).toBeTruthy();
-    expect(row.querySelector('.agent-heading')?.textContent).toBe('Claude Code v2.0.0');
+    expect(row.querySelector('.agent-heading')?.textContent).toBe('Claude v2.0.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('CLI 기본 모델');
     expect(row.getAttribute('title')).toBe(WHO.claude.path);
 
     fireEvent.keyDown(summary, { key: 'Enter' });
     expect(panel.hidden).toBe(false);
     expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
-    expect(disclosure.querySelector('.kv')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
+    expect(disclosure.querySelector('.agent-model-row')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
     fireEvent.click(disclosure);
     await wait(20);
     const form = within(details);
-    const agent = form.getByRole('combobox', { name: '에이전트' });
+    const agent = form.getByRole('combobox', { name: 'Agent' });
     const model = form.getByRole('combobox', { name: '모델' });
     await wait(60000);
     expect(requests).toBe(2);
@@ -74,7 +114,7 @@ describe('agent status', () => {
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     expect(row.getAttribute('title')).toBe('/custom/codex');
     expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
-    expect(disclosure.querySelector('.kv')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
+    expect(disclosure.querySelector('.agent-model-row')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
     expect(slack.textContent).toBe('Slack전송 설정됨');
     expect(container.querySelector('#slack-connect')).toBeNull();
     expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
-import { AGENT_LABELS, AgentSettings, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
+import { AGENT_LABELS, AgentSettings, modelLabel, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
 import { CheckingText, RunningIcon } from './ui';
 
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
@@ -14,7 +14,7 @@ interface PluginState { installed?: string | null; latest?: string | null; updat
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 const SLACK_STATE: Record<string, [string, string]> = { setup: ['warn', '전송 설정 필요'], configured: ['ok', '전송 설정됨'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
-const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', '에이전트'];
+const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', 'Agent'];
 const LOGIN_WAIT_MS = 11 * 60 * 1000;
 
 // The GitHub account menu; one sits in the status panel and one in the summary's GitHub row.
@@ -50,6 +50,7 @@ export function StatusFoot() {
   const [phase, setPhase] = useState<'placeholder' | 'empty' | 'loaded'>('placeholder');
   const [data, setData] = useState<{ who: Who; cfg: Config; seq: number } | null>(null);
   const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [auto, setAuto] = useState(false);
   const [awsLeft, setAwsLeft] = useState<number | null>(null);
   const [awsExpiry, setAwsExpiry] = useState<{ text: string; bad: boolean } | null>(null);
@@ -214,8 +215,19 @@ export function StatusFoot() {
   const agentTone = !cli ? 'warn' : !cli.path ? 'bad' : cli.version ? 'ok' : 'warn';
   const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
   const model = cfg.agent_status?.model || 'CLI 기본 모델';
-  const agentHeading = (
-    <span className="agent-heading"><b>{AGENT_LABELS[agent]}</b> <span className="agent-version">{cliVersion}</span></span>
+  const name = agent === 'claude' ? 'Claude' : AGENT_LABELS[agent];
+  const displayModel = modelLabel(agent, model);
+  const settingsLabel = `Agent 설정, ${name} ${cliVersion}, 모델 ${displayModel}`;
+  const agentLabel = <><i className={`dot ${agentTone}`} /><span className="k">Agent</span></>;
+  const agentCells = (
+    <>
+      <span className="agent-heading">
+        <b>{name}</b> <span className="agent-version">{cliVersion}</span>
+      </span>
+      <span className="agent-model-row">
+        <span>모델</span><span className="v agent-model" title={model}>{displayModel}</span>
+      </span>
+    </>
   );
   const slackState = who.slack ? SLACK_STATE[who.slack] || ['', ''] : null;
 
@@ -371,24 +383,28 @@ export function StatusFoot() {
         if (!open || ev.key !== 'Escape' || document.querySelector('#whoami .switch-menu:not([hidden])')) return;
         ev.stopPropagation();
         setOpen(false);
-        summaryRef.current?.focus();
+        summaryRef.current?.querySelector<HTMLElement>('#status-summary')?.focus();
       }}>
-      <div className="status-summary" id="status-summary" role="button" tabIndex={0} aria-controls="status-panel" aria-expanded={open} ref={summaryRef}
-        title="계정·스킬·환경 상태. 누르면 자세히 보고 에이전트·모델을 설정할 수 있습니다."
-        onClick={ev => { if (!(ev.target as Element).closest('.switcher, .switch-menu')) toggle(); }}
-        onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(); } }}>
-        <div className="status-items" id="status-items">{summary.map(([k, c, v]) => (
-          <div key={k} className={`srow ${c}`} data-k={k} hidden={!c}><i className={`dot ${c}`}></i><span className="k">{k}</span>
-            <span className="v">{c === 'checking' ? <CheckingText /> : v || ''}</span>{k === 'GitHub' ? ghSw : null}</div>
-        ))}
-          <div className={`srow agent-row ${agentTone}`} data-k="agent" title={cli?.path || undefined}>
-            <i className={`dot ${agentTone}`}></i>
-            <span className="agent-label">
-              {agentHeading}
-              <span className="v agent-model" title={model}>{model}</span>
-            </span>
-            <span className="caret" aria-hidden="true" />
-          </div>
+      <div className="status-summary" ref={summaryRef}
+        onClick={ev => { if (!(ev.target as Element).closest('.switcher, .switch-menu, .agent-table')) toggle(); }}>
+        <div className="status-items" id="status-summary" role="button" tabIndex={0} aria-controls="status-panel" aria-expanded={open}
+          title="계정·스킬·환경 상태 자세히 보기"
+          onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(); } }}>
+          {summary.map(([k, c, v]) => (
+            <div key={k} className={`srow ${c}`} data-k={k} hidden={!c}><i className={`dot ${c}`}></i><span className="k">{k}</span>
+              <span className="v">{c === 'checking' ? <CheckingText /> : v || ''}</span>{k === 'GitHub' ? ghSw : null}</div>
+          ))}
+        </div>
+        <div className={`srow agent-row ${agentTone}`} data-k="agent" title={cli?.path || undefined}>
+          {agentLabel}
+          <button type="button" className="agent-table" aria-label={settingsLabel} aria-controls="agent-settings"
+            aria-expanded={open && settingsOpen} onClick={() => {
+              const settings = panelRef.current?.querySelector<HTMLDetailsElement>('#agent-settings');
+              if (settings) settings.open = !open || !settings.open;
+              setOpen(true);
+            }}>
+            {agentCells}
+          </button>
         </div>
       </div>
       <div className="status-panel" id="status-panel" hidden={!open} ref={panelRef}>
@@ -417,9 +433,9 @@ export function StatusFoot() {
           <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? st.installed === 'local' ? '로컬' : 'v' + st.installed : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
         ) : <div className="kv" title="Dougle 버전 (스킬과 GUI)"><span className="k">Dougle</span><span className="v"><CheckingText /></span></div>}</div>
         <div className="foot-card" id="env">
-          <AgentSettings onUpdate={updateAgent}>
-            <span className="agent-row" title={cli?.path || undefined}><i className={`dot ${agentTone}`}></i>{agentHeading}</span>
-            <span className="kv"><span className="k">모델</span><span className="v agent-model">{model}</span></span>
+          <AgentSettings onUpdate={updateAgent} onOpenChange={setSettingsOpen} label={settingsLabel}>
+            {agentLabel}
+            <span className="agent-table" title={cli?.path || undefined}>{agentCells}</span>
           </AgentSettings>
         </div>
         <div className="foot-card">

@@ -24,10 +24,10 @@ it('loads saved models per agent and submits the selected model', async () => {
   const { container } = render(<AgentSettings onUpdate={onUpdate}>Claude Code</AgentSettings>);
   const settings = container.querySelector('details')!;
   settings.open = true;
-  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const agent = await screen.findByRole('combobox', { name: 'Agent' });
   const model = modelSelect();
   expect(container.querySelector('input, datalist')).toBeNull();
-  expect(Array.from(model.options, option => option.text)).toEqual(['CLI 기본 모델', 'sonnet']);
+  expect(Array.from(model.options, option => option.text)).toEqual(['CLI 기본 모델', 'Sonnet (자동)']);
   expect(model.value).toBe('sonnet');
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
@@ -45,7 +45,7 @@ it('keeps the pinned agent and shows a save failure without publishing a new sel
     .mockRejectedValueOnce({ error: 'another_run_active' });
   const { container } = render(<AgentSettings onUpdate={onUpdate}>Claude Code</AgentSettings>);
   container.querySelector('details')!.open = true;
-  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const agent = await screen.findByRole('combobox', { name: 'Agent' });
   expect(agent).toHaveProperty('disabled', true);
   expect(screen.getByRole('option', { name: 'Codex · CLI 없음' })).toHaveProperty('disabled', true);
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
@@ -62,7 +62,7 @@ it('offers only the default with no models and disables saving for a missing CLI
     available: { claude: false, codex: true } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
   container.querySelector('details')!.open = true;
-  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const agent = await screen.findByRole('combobox', { name: 'Agent' });
   const save = screen.getByRole('button', { name: '저장' });
   expect(save).toHaveProperty('disabled', true);
   expect(modelSelect().options).toHaveLength(1);
@@ -78,7 +78,7 @@ it('keeps unlisted saved IDs per agent, reloads on reopen and saves an empty def
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
   const details = container.querySelector('details')!;
   details.open = true;
-  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const agent = await screen.findByRole('combobox', { name: 'Agent' });
   const model = modelSelect();
   expect(model.value).toBe('sonnet');
   expect(Array.from(model.options, option => option.value)).toEqual(['', 'opus', 'sonnet']);
