@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.96 Preview
+
+[#71](https://github.com/thisisnew/dougle/pull/71)의 GUI 에이전트·모델 선택과 [#72](https://github.com/thisisnew/dougle/pull/72)의 호스트별 스킬 등록·실행 안내를 포함합니다. Claude Code와 Codex 플러그인 선언을 0.8.96으로 맞췄습니다.
+
 ## 0.8.95: GUI 질문 실행에서 Slack 쓰기 도구를 막지 않음
 
 2026-12-20 요청입니다.
