@@ -45,5 +45,23 @@ it('keeps the pinned agent and shows a save failure without publishing a new sel
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByRole('status')).toBeNull();
+  fireEvent.change(screen.getByLabelText('모델'), { target: { value: 'custom-id' } });
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(onUpdate).toHaveBeenCalledTimes(1);
+});
+
+it('allows a custom ID without suggestions and disables saving when the CLI is missing', async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, model_options: {}, available: { claude: false, codex: true } });
+  const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
+  container.querySelector('details')!.open = true;
+  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const save = screen.getByRole('button', { name: '저장' });
+  expect(save).toHaveProperty('disabled', true);
+  fireEvent.change(agent, { target: { value: 'codex' } });
+  expect(save).toHaveProperty('disabled', false);
+  const model = screen.getByLabelText('모델');
+  expect(model).toHaveProperty('list', null);
+  expect(document.getElementById(model.getAttribute('aria-describedby')!)?.textContent).toContain('모델 ID');
+  fireEvent.change(model, { target: { value: 'custom-id' } });
+  expect(model).toHaveProperty('value', 'custom-id');
 });

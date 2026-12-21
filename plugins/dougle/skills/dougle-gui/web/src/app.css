@@ -195,20 +195,32 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot #active-run a { display: block; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .side-foot #whoami { display: flex; flex-direction: column; gap: 8px; }
 .side-foot .foot-card { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); }
-.side-foot .agent-row { display: flex; align-items: baseline; min-width: 0; }
-.side-foot .agent-label { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
-.side-foot .agent-label b { font-weight: 600; }
-.agent-settings summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; font-size: 12px; }
+.side-foot .agent-row { display: flex; align-items: flex-start; min-width: 0; }
+.side-foot .agent-row .dot { margin-top: 5px; }
+.side-foot .agent-label { flex: 1; min-width: 0; color: var(--text); line-height: 17px; overflow-wrap: anywhere; }
+.agent-heading { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 5px; }
+.agent-heading b { flex: none; font-weight: 600; }
+.agent-version { color: var(--muted); font-size: 11px; }
+.agent-row .dot.bad + .agent-label .agent-version { color: var(--bad); }
+.agent-model { display: block; font-size: 12px; color: var(--muted); }
+.agent-row .caret, .agent-action .caret { flex: none; margin: 6px 3px 0 6px; }
+.status-summary[aria-expanded="true"] .caret, .agent-settings[open] .caret { transform: rotate(45deg); }
+.agent-settings { overflow-wrap: anywhere; scroll-margin-block: 8px; }
+.agent-settings summary { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; font-size: 12px; margin: 0 -6px; padding: 5px 6px; border-radius: 8px; }
 .agent-settings summary::-webkit-details-marker { display: none; }
-.agent-settings summary::before { content: '▸'; color: var(--muted); flex: none; }
-.agent-settings[open] summary::before { content: '▾'; }
-.agent-settings summary small { margin-left: auto; white-space: nowrap; }
+.agent-settings summary:hover, .agent-settings summary:focus-visible { background: var(--accent-soft); }
+.agent-action { display: flex; margin-left: auto; white-space: nowrap; color: var(--accent); font-weight: 600; line-height: 17px; }
+.agent-settings[open] .agent-expand, .agent-settings:not([open]) .agent-collapse { display: none; }
+.agent-settings[open] { padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .agent-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding-top: 6px; }
-.agent-settings label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 12px; }
-.agent-settings input, .agent-settings select { width: 100%; min-width: 0; }
+.agent-settings label { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: 3px; color: var(--text); font-size: 12px; }
+.agent-settings input[type=text], .agent-settings select { width: 100%; min-width: 0; padding: 6px 28px 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 400; line-height: 18px; }
+.agent-settings input[type=text] { padding-right: 9px; }
+.agent-settings select:disabled { color: var(--muted); background-color: var(--panel-2); }
 .agent-settings form button { justify-self: end; }
-.agent-settings small { color: var(--muted); font-size: 11px; }
-.agent-settings [role="alert"] { color: var(--bad); }
+.agent-settings small { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; word-break: keep-all; }
+.agent-settings [role="alert"] { color: var(--bad); margin-top: 6px; }
+.agent-settings [role="status"] { color: var(--ok); margin-top: 6px; }
 .side-foot .kv { display: flex; align-items: baseline; gap: 6px; font-size: 12px; min-width: 0; }
 .side-foot .kv:has(button.mini) { align-items: center; }
 .side-foot .kv .k { flex: none; width: 44px; color: var(--muted); font-size: 11px; }
@@ -245,11 +257,17 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot .switch-menu .check { width: 12px; flex: none; }
 .side-foot .status-wrap { position: relative; }
 .side-foot .status-panel { position: absolute; left: 0; bottom: calc(100% + 8px); width: 264px; z-index: 20; display: flex; flex-direction: column; gap: 0; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 6px; }
+@media (min-width: 861px) and (min-height: 781px) {
+  .side-foot .status-panel { max-height: calc(100dvh - 100% - 36px); overflow-y: auto; }
+  .side-foot .status-panel .switch-menu { left: auto; right: 0; top: 100%; transform: none; }
+}
 .side-foot .status-panel[hidden] { display: none; }
 .side-foot .status-summary { display: block; width: 100%; text-align: left; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); font-size: 12px; color: var(--text); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
 .side-foot .status-summary:hover, .side-foot .status-summary[aria-expanded="true"] { border-color: var(--accent); box-shadow: var(--shadow-sm); }
 .side-foot .status-items { display: flex; flex-direction: column; }
 .side-foot .srow { position: relative; display: flex; align-items: center; gap: 0; padding: 4px 0; min-width: 0; min-height: 26px; }
+.side-foot .srow.agent-row { align-items: flex-start; }
+.side-foot .status-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .side-foot .srow + .srow { border-top: 1px solid var(--line); }
 .side-foot .srow[hidden] { display: none; }
 .side-foot .srow .k { flex: none; width: 48px; color: var(--muted); font-size: 11px; }
@@ -767,6 +785,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .nav-toggle { width: 38px; height: 38px; }
   .side a[data-nav] { min-height: 40px; }
   .side-foot .status-summary { min-height: 38px; }
+  .agent-settings input[type=text], .agent-settings select { min-height: 38px; }
   .side-foot .switcher { display: inline-grid; place-items: center; min-width: 38px; min-height: 38px; }
   .side-foot .switch-row { align-items: center; min-height: 38px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }

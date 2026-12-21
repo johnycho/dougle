@@ -49,7 +49,8 @@ describe('agent status', () => {
     const details = panel.querySelector('details')!;
     const disclosure = details.querySelector('summary')!;
     expect(container.querySelector('.foot-card.agent-settings')).toBeNull();
-    expect(row.textContent).toBe('Claude Code · v2.0.0 · CLI 기본 모델');
+    expect(row.querySelector('.agent-heading')?.textContent).toBe('Claude Code v2.0.0');
+    expect(row.querySelector('.agent-model')?.textContent).toBe('CLI 기본 모델');
     expect(row.getAttribute('title')).toBe(WHO.claude.path);
 
     fireEvent.keyDown(summary, { key: 'Enter' });
@@ -67,7 +68,8 @@ describe('agent status', () => {
     fireEvent.change(model, { target: { value: 'gpt-test' } });
     fireEvent.click(form.getByRole('button', { name: '저장' }));
     await flush();
-    expect(row.textContent).toBe('Codex · v0.121.0 · gpt-test');
+    expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
+    expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     expect(row.getAttribute('title')).toBe('/custom/codex');
     expect(disclosure.textContent).toContain(row.textContent);
     expect(slack.textContent).toBe('Slack연결 안 됨');
@@ -75,7 +77,8 @@ describe('agent status', () => {
 
     stale.resolve(config);
     await flush();
-    expect(row.textContent).toBe('Codex · v0.121.0 · gpt-test');
+    expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
+    expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     fireEvent.keyDown(model, { key: 'Escape' });
     expect(details.open).toBe(false);
     expect(panel.hidden).toBe(false);
@@ -93,7 +96,7 @@ describe('agent status', () => {
       agent_status: { path, version: null, model: null } } });
     const { container } = render(<StatusFoot />);
     await flush();
-    expect(container.querySelector('[data-k="agent"]')?.textContent).toBe(`Codex · ${label} · CLI 기본 모델`);
+    expect(container.querySelector('[data-k="agent"] .agent-version')?.textContent).toBe(label);
   });
 });
 

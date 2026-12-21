@@ -207,7 +207,12 @@ export function StatusFoot() {
   const cli = cfg.agent_status ?? (agent === 'claude' ? who.claude : undefined);
   const agentTone = !cli ? 'warn' : !cli.path ? 'bad' : cli.version ? 'ok' : 'warn';
   const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
-  const agentLabel = <span className="agent-label"><b>{AGENT_LABELS[agent]}</b> · {cliVersion} · {cfg.agent_status?.model || 'CLI 기본 모델'}</span>;
+  const agentLabel = (
+    <span className="agent-label">
+      <span className="agent-heading"><b>{AGENT_LABELS[agent]}</b> <span className="agent-version">{cliVersion}</span></span>
+      <span className="agent-model">{cfg.agent_status?.model || 'CLI 기본 모델'}</span>
+    </span>
+  );
   const slackState = who.slack ? SLACK_STATE[who.slack] || ['', ''] : null;
 
   const switchGh = async (to: string) => {
@@ -369,6 +374,7 @@ export function StatusFoot() {
         ))}
           <div className={`srow agent-row ${agentTone}`} data-k="agent" title={cli?.path || undefined}>
             <i className={`dot ${agentTone}`}></i>{agentLabel}
+            <span className="caret" aria-hidden="true" />
           </div>
         </div>
       </div>

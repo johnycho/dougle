@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
 
 export type Agent = 'claude' | 'codex';
@@ -24,6 +24,12 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
+
+  const details = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (details.current?.open && !busy) details.current.scrollIntoView?.({ block: 'nearest' });
+  }, [busy]);
 
   function update(settings: Preferences) {
     setSaved(settings);
@@ -57,14 +63,21 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
 
   const options = saved?.model_options?.[agent] ?? [];
   return (
-    <details className="agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}
+    <details ref={details} className="agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}
       onKeyDown={ev => {
         if (ev.key !== 'Escape' || !ev.currentTarget.open || ev.defaultPrevented) return;
         ev.stopPropagation();
         ev.currentTarget.open = false;
         ev.currentTarget.querySelector('summary')?.focus();
       }}>
-      <summary>{children}<small>설정</small></summary>
+      <summary>
+        {children}
+        <span className="agent-action">
+          <span className="agent-expand">설정</span>
+          <span className="agent-collapse">접기</span>
+          <span className="caret" aria-hidden="true" />
+        </span>
+      </summary>
       {saved ? (
         <form onSubmit={save}>
           <label>에이전트
@@ -72,6 +85,7 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
               const selected = ev.target.value as Agent;
               setAgent(selected);
               setModel(saved.models[selected] || '');
+              setError('');
               setConfirmation('');
             }}>
               {(Object.keys(AGENT_LABELS) as Agent[]).map(name => (
@@ -81,14 +95,15 @@ export function AgentSettings({ children, onUpdate }: { children: ReactNode; onU
               ))}
             </select>
           </label>
-          {saved.agent_locked && <small>이 GUI의 에이전트는 실행 옵션으로 지정됐습니다.</small>}
+          {saved.agent_locked && <small>실행 옵션으로 고정된 에이전트입니다.</small>}
           <label>모델
-            <input value={model} disabled={busy} onChange={ev => { setModel(ev.target.value); setConfirmation(''); }}
+            <input type="text" aria-describedby="agent-model-hint" value={model} disabled={busy}
+              onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}
               placeholder="CLI 기본 모델" maxLength={128} list={options.length ? 'agent-models' : undefined} />
           </label>
           {options.length > 0 && <datalist id="agent-models">{options.map(id => <option key={id} value={id} />)}</datalist>}
-          <small>목록에서 고르거나 모델 ID를 입력하세요. 비워 두면 CLI 기본 모델을 사용합니다.</small>
-          <button type="submit" className="mini" disabled={busy || !saved.available[agent]}>저장</button>
+          <small id="agent-model-hint">{options.length ? '목록에서 고르거나 ID를 입력하세요.' : '모델 ID를 입력하세요.'}<br />비우면 CLI 기본 모델을 사용합니다.</small>
+          <button type="submit" className="mini primary" disabled={busy || !saved.available[agent]}>저장</button>
         </form>
       ) : busy ? <small>설정을 확인하고 있습니다…</small> : null}
       {error && <small role="alert">{error}</small>}
