@@ -27,6 +27,7 @@ from pathlib import Path
 from . import agent_settings, personal_slack, slack_image, slack_signature
 from .agents import create_adapter
 from .agents.base import AgentEvent
+from .agents.claude import ClaudeLimit
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
 from .runstore import FIELDS, RunStore
 from .snippet import best_snippet, missing, search_words
@@ -380,6 +381,8 @@ class Run:
     # A Slack message step written from the answer quoted in its request (not from "the last answer" of the session).
     quotes_answer: bool = False
     unattended: bool = False  # Runtime only. A user-supplied source label cannot opt into this mode.
+    usage_limited: bool = False
+    slack_write_attempted: bool = False
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -868,6 +871,12 @@ class Runner:
                 self.qna_thread = self.qna_agent = None
                 self.slot.notify_all()
 
+    def fallback_qna(self) -> None:
+        with self.lock:
+            if self.qna_thread is not threading.current_thread() or self.qna_agent != "claude" or self.active():
+                raise RunError("qna_fallback_unavailable", 409)
+            self.qna_agent = "codex"
+
     def active(self) -> Run | None:
         for run in self.runs.values():
             if run.status == "running":
@@ -984,7 +993,7 @@ class Runner:
         return plan
 
     def compose_slack(self, run_id: str) -> Run:
-        """The Slack message for a finished ask, written in the same session; an earlier finished one is reused."""
+        """Quote the finished ask. Resume its session except when Q&A has changed agents."""
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
@@ -998,7 +1007,9 @@ class Runner:
         # The session holds every question of the conversation, so the answer to write is quoted, not "the last one".
         prompt = (f"{SLACK_COMPOSE_TEXT}\n\n### 질문\n{parent.title}\n\n### 답변\n--- 답변 시작 ---\n"
                   f"{parent.result.strip()}\n--- 답변 끝 ---")
-        run = self._launch("ask", "Slack 답변 정리", "compose", prompt, session=parent.session,
+        # A fallback composer receives the quoted successful answer, never a foreign session ID.
+        fresh = self.qna_thread is threading.current_thread() and self.qna_agent != parent.engine
+        run = self._launch("ask", "Slack 답변 정리", "compose", prompt, session=None if fresh else parent.session,
                            blocked=SLACK_WRITE_TOOLS, parent=parent)
         run.quotes_answer = True
         self.store.save(run)
@@ -1100,7 +1111,8 @@ class Runner:
 
     def _send_self_dm(self, parent: Run, target: dict, command: str) -> Run:
         run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
-                  created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine, model=parent.model, source=parent.source)
+                  created=time.time(), parent=parent.id, root=parent.root, engine=self.qna_agent,
+                  model=self.models.get(self.qna_agent), source=parent.source)
         with self.lock:
             self._reserve_delivery(parent, run.id, [target], False)
             self.store.save(run, required=True)
@@ -1450,6 +1462,7 @@ class Runner:
                     run.emit(connector_needed(name, down.get(name, "failed")))
 
         # An ask's own Slack messages; the send step's are recorded on its ask by the server instead.
+        limit = ClaudeLimit() if run.unattended and agent.name == "claude" else None
         records_sends = run.kind == "ask" and run.phase == "run"
         calls: dict[str, dict] = {}
         last_text = ""
@@ -1487,6 +1500,8 @@ class Runner:
                         self._record_send(run, outcome, len(calls))
             normalized = []
             for item in parsed:
+                if limit is not None:
+                    limit.observe(item)
                 if item.kind == "session":
                     normalized.append({"kind": "session", "session": agent.resume_session(item)})
                 elif item.kind == "text":
@@ -1539,6 +1554,8 @@ class Runner:
                     need(connectors_for_input(run.title, down))
                     continue
                 if event["kind"] in ("tool", "tool_error"):
+                    if run.unattended and event.get("name") in SLACK_WRITE_TOOLS:
+                        run.slack_write_attempted = True
                     need(connectors_used(event, down))
                 if event["kind"] == "session" and event.get("session"):
                     run.session = event["session"]
@@ -1559,6 +1576,8 @@ class Runner:
                 if event["kind"] in ("session", "result"):
                     self.store.save(run)
         code = run.process.wait()
+        if limit is not None:
+            run.usage_limited = limit.failed and code in (0, 1) and not run.cancel_requested
         if interaction and run.outcome == "done" and code == -signal.SIGTERM and not run.cancel_requested:
             # The server stays alive after a turn completes; this signal only closes its transport.
             code = 0

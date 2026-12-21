@@ -9,11 +9,14 @@ import re
 import sqlite3
 import stat
 import time
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
 from . import personal_slack
 from .runs import MAX_INPUT, Run, RunError, Runner
+
+QNA_RUN_SECONDS = 3500
 
 
 def command(home: Path) -> str:
@@ -30,15 +33,26 @@ def owner(destinations) -> dict:
     return entries[0]
 
 
-def completed(runner: Runner, run: Run, deadline: float) -> Run:
-    with run.cond:
-        if not run.cond.wait_for(lambda: run.closed, max(0, deadline - time.monotonic())):
-            runner.cancel(run.id)
+def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run:
+    while True:
+        if time.monotonic() >= deadline:
             raise RunError("qna_timeout", 504)
-        if run.status != "done" or not run.result.strip() or run.summary()["sends"]:
-            raise RunError(f"qna_{run.phase}_failed", 502)
-        runner.store.save(run, required=True)
-    return run
+        run = launch()
+        with run.cond:
+            if not run.cond.wait_for(lambda: run.closed, max(0, deadline - time.monotonic())):
+                runner.cancel(run.id)
+                raise RunError("qna_timeout", 504)
+            if time.monotonic() >= deadline:
+                raise RunError("qna_timeout", 504)
+            if run.cancel_requested or run.slack_write_attempted or run.summary()["sends"]:
+                raise RunError(f"qna_{run.phase}_failed", 502)
+            if run.status == "done" and run.result.strip():
+                runner.store.save(run, required=True)
+                return run
+            if not (run.status == "failed" and run.engine == "claude" and run.usage_limited):
+                raise RunError(f"qna_{run.phase}_failed", 502)
+        # The reserved flow can change agent once. Never retry the delivery stage.
+        runner.fallback_qna()
 
 
 def execute(runner: Runner, destinations, data: dict) -> dict:
@@ -52,7 +66,7 @@ def execute(runner: Runner, destinations, data: dict) -> dict:
     if destinations.path is None or runner.store.root is None:
         raise RunError("qna_storage_required", 503)
     # The local caller waits 3600 seconds for the single response. Leave time for the adapter and the final record.
-    deadline = time.monotonic() + 3500
+    deadline = time.monotonic() + QNA_RUN_SECONDS
     home = destinations.path.parent
     request_id = data["request_id"]
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -74,7 +88,9 @@ def execute(runner: Runner, destinations, data: dict) -> dict:
                     raise RunError("qna_request_conflict", 409)
                 if prior[1] is None:
                     raise RunError("qna_pending_or_uncertain", 409)
-                return json.loads(prior[1])
+                result = json.loads(prior[1])
+                result.setdefault("agent", data["agent"])  # Older records predate fallback.
+                return result
 
             binary = command(home)
             destination = owner(destinations)
@@ -85,17 +101,19 @@ def execute(runner: Runner, destinations, data: dict) -> dict:
                                           (request_id, fingerprint))
                     if not inserted.rowcount:
                         raise RunError("qna_pending_or_uncertain", 409)
-                ask = completed(runner, runner.start("ask", data["input"], source=data["source"]), deadline)
-                compose = completed(runner, runner.compose_slack(ask.id), deadline)
+                ask = completed(runner, lambda: runner.start("ask", data["input"], source=data["source"]), deadline)
+                compose = completed(runner, lambda: runner.compose_slack(ask.id), deadline)
                 if owner(destinations) != destination or command(home) != binary:
                     raise RunError("qna_settings_changed", 409)
                 text = compose.result.strip()
                 target = {"key": "t1", "destination": destination, "channel": destination["target"],
                           "thread_ts": None, "text": text}
+                if time.monotonic() >= deadline:
+                    raise RunError("qna_timeout", 504)
                 send = runner.send_slack(ask.id, [target], self_dm_command=binary)
                 if send.status != "done":
                     raise RunError("delivery_uncertain", 502)
-                result = {"status": "sent", "link": json.loads(send.result)["t1"], "text": text,
+                result = {"status": "sent", "agent": compose.engine, "link": json.loads(send.result)["t1"], "text": text,
                           "ask_run": ask.id, "compose_run": compose.id, "send_run": send.id}
                 with db:
                     db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(result), request_id))
