@@ -433,9 +433,11 @@ def test_qna_one_post(qna_app, agent, monkeypatch):
     if agent == "claude":
         (log.parent / "gui" / "self-dm-command").write_text(str(log.parent / "fake dm") + "\n")
         monkeypatch.delenv("DOUGLE_SELF_DM_COMMAND")
+    manual = install_manual(app)
     body = dict(QNA, agent=agent)
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
+    assert not manual.exists()
     assert response["text"] == "격리 DM\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
     assert app.runner.agent.name == "codex"
@@ -557,14 +559,53 @@ def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
     assert not log.exists()
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_manual_reviewed_multi_destination_transport(qna_app, agent, monkeypatch):
-    app, _, self_log = qna_app
+@pytest.mark.parametrize("broken", [False, True])
+def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, broken):
+    app, calls, self_log = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    manual = install_manual(app)
+    if broken:
+        monkeypatch.setenv("DOUGLE_MANUAL_SLACK_COMMAND", "/missing")
+    connects = []
+    monkeypatch.setattr(account, "slack_connector", lambda cli: "ok" if cli == app.runner.claude_bin else "missing")
+    monkeypatch.setattr(account, "open_slack_connect", lambda *args: connects.append(args) or False)
+    settings = "/api/agent-settings"
+    connect = "/api/slack/connect"
+    saved = request(app, "POST", settings, body={"agent": "claude", "model": "sonnet"})[1]
+    assert saved["slack"] == "ok"
+    assert request(app, "POST", connect, body={"connected": True})[0] == 200
+    me = app.destinations.list()["destinations"][0]
+    data = {"destinations": [me["id"]], "text": "격리 DM\n\n**✦ dougle**"}
+    url = f"/api/runs/{ask.id}/slack-send"
+    sent = request(app, "POST", url, body=data)[1]
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and run.engine == "claude" and run.model == "sonnet"
+    assert "--no-session-persistence" in calls()[-1]
+    # No tool receipt for this message. Even a configured browser sender must not take over.
+    other = app.destinations.list()["destinations"][1]
+    failed = request(app, "POST", url, body={"destinations": [other["id"]], "text": "답변\n**✦ dougle**"})[1]
+    child = app.runner.runs[failed["id"]]
+    wait(child, lambda: child.closed)
+    assert json.loads(child.result) == {"t1": None}
+    saved = request(app, "POST", settings, body={"agent": "codex", "model": ""})[1]
+    assert saved["slack"] == ("setup" if broken else "configured")
+    assert request(app, "POST", connect, body={})[0] == 409
+    assert connects == [(app.runner.claude_bin, True)]
+    monkeypatch.delenv("DOUGLE_MANUAL_SLACK_COMMAND", raising=False)
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
+    assert not self_log.exists() and not manual.exists()
+
+
+def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch):
+    agent = "codex"
+    app, calls, self_log = qna_app
     app.runner.set_agent_preferences(agent, "selected")
     ask = start(app, "합성 질문")
     wait(ask, lambda: ask.closed)
     log = install_manual(app)
-    assert app.sender_status() == "configured"
+    assert app.sender_status("codex") == "configured"
     app.destinations.change("add", {"type": "user", "name": "동료", "target": "UOTHER01"})
     destination = app.destinations.list()["destinations"]
     text = "검토한 메시지\n\n**✦ dougle**"
@@ -590,28 +631,22 @@ def test_manual_reviewed_multi_destination_transport(qna_app, agent, monkeypatch
     wait(run, lambda: run.closed)
     assert run.status == "failed" and all(v is None for v in json.loads(run.result).values())
     assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
+    assert not calls() and not self_log.exists()
     assert len(log.read_text().splitlines()) == 2 * (len(destination) + 1)
 
 
-def test_manual_self_only_fallback_cannot_be_used_for_others_or_retries(qna_app):
+def test_codex_without_browser_never_uses_self_command(qna_app):
     app, _, log = qna_app
     ask = start(app, "합성 질문")
     wait(ask, lambda: ask.closed)
     url = f"/api/runs/{ask.id}/slack-send"
     me, other = app.destinations.list()["destinations"][:2]
     data = {"destinations": [me["id"]], "text": "검토한 본문\n**✦ dougle**"}
-    assert app.sender_status() == "self_only"
-    for extra in ({"destinations": [other["id"]]}, {"destinations": [me["id"], other["id"]]},
+    assert app.sender_status("codex") == "setup"
+    for extra in ({}, {"destinations": [other["id"]]}, {"destinations": [me["id"], other["id"]]},
                   {"resend": True}, {"thread_link": "https://example.slack.com/archives/DABCDEF1/p1796370824000000"}):
         assert request(app, "POST", url, body=data | extra)[:2] == (409, {"error": "slack_sender_setup"})
-    assert not log.exists()
-    with app.runner.qna_flow("codex"):
-        assert request(app, "POST", url, body=data)[0] == 409
-    sent = request(app, "POST", url, body=data)[1]
-    run = app.runner.runs[sent["id"]]
-    wait(run, lambda: run.closed)
-    assert run.status == "done" and json.loads(log.read_text()) == {"target": me["target"], "text": data["text"]}
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
+    assert not log.exists() and not ask.summary()["sends"]
 
 
 def test_manual_invalid_command_never_falls_back(qna_app, monkeypatch):
@@ -657,3 +692,35 @@ def test_codex_cli_only_and_claude_only_keep_their_own_models(codex_app, monkeyp
             else:
                 for args in calls():
                     assert args[args.index("--model") + 1] == "sonnet"
+
+
+def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
+    app, calls, self_log = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    entered, release = threading.Event(), threading.Event()
+    log = install_manual(app)
+    deliver, command = personal_slack.deliver, personal_slack.command
+
+    def slow_send(run, target):
+        entered.set()
+        assert release.wait(5)
+        return deliver(run, target)
+
+    def resolve(home):
+        assert app.runner.lock.locked()
+        return command(home)
+
+    monkeypatch.setattr(personal_slack, "command", resolve)
+    monkeypatch.setattr(personal_slack, "deliver", slow_send)
+    data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
+    sent = request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[1]
+    run = app.runner.runs[sent["id"]]
+    try:
+        assert entered.wait(5)
+        with pytest.raises(RunError, match="another_run_active"):
+            app.runner.set_agent_preferences("claude", "")
+    finally:
+        release.set()
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and not self_log.exists() and not calls() and len(log.read_text().splitlines()) == 1

@@ -143,9 +143,9 @@ export function PageSlack() {
     <h1>개인 Slack 전송 대상</h1>
     <details className="panel">
       <summary>개인 전송 설정 안내</summary>
-      <p>PC 브라우저에서 Slack에 로그인해 주세요. GUI 설정 폴더의 <code>manual-slack-command</code>에 개인 전송 프로그램의 절대 경로를 한 줄로 저장하세요. 환경변수 <code>DOUGLE_MANUAL_SLACK_COMMAND</code>를 지정하면 그 경로를 먼저 사용합니다.</p>
-      <p>설정은 Claude Code와 Codex가 함께 사용합니다. 대상과 본문을 확인하고 전송을 누르면 각 대상에 한 번씩 보냅니다. 결과가 불확실하면 Slack에서 먼저 확인해 주세요.</p>
-      <p>내 DM 전용 프로그램만 설정한 경우에는 등록한 내 DM 한 곳으로 처음 보낼 때만 사용합니다. 다른 대상과 스레드에는 개인 전송 프로그램 또는 Claude Code의 Slack 연결이 필요합니다.</p>
+      <p>Claude Code를 선택하면 내 DM을 포함한 모든 수동 전송에 Slack MCP를 사용합니다. 좌하단 Slack에서 연결 또는 재연결을 누른 뒤 터미널에서 /mcp → Slack을 선택하세요.</p>
+      <p>Codex에서는 내 DM을 포함한 모든 수동 전송에 브라우저 전송 프로그램만 사용합니다. PC 브라우저에서 Slack에 로그인해 주세요. GUI 설정 폴더의 <code>manual-slack-command</code>에 개인 전송 프로그램의 절대 경로를 한 줄로 저장하세요. 환경변수 <code>DOUGLE_MANUAL_SLACK_COMMAND</code>를 지정하면 그 경로를 먼저 사용합니다.</p>
+      <p>전송을 시작할 때 선택한 에이전트를 따릅니다. 대상과 본문을 확인하고 전송을 누르면 각 대상에 한 번씩 보냅니다. 결과가 불확실하면 Slack에서 먼저 확인해 주세요.</p>
     </details>
     <DestPanel initial={load.data} />
   </>;

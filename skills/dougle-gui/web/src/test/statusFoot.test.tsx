@@ -29,15 +29,15 @@ const posts = (calls: { url: string; method: string }[], url: string) => calls.f
 
 describe('agent status', () => {
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
-    const initial = { agent: 'claude', models: {}, model_options: { codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
+    const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
-    const saved = { ...initial, agent: 'codex', models: { codex: 'gpt-test' },
+    const saved = { ...initial, agent: 'codex', slack: 'configured', models: { codex: 'gpt-test' },
       agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test' } };
     const config = { ...BASE['/api/config'], agent: initial.agent, agent_status: initial.agent_status };
     const stale = later<typeof config>();
     let requests = 0;
     stubFetch({ ...BASE, '/api/config': () => ++requests === 1 ? config : stale.promise,
-      '/api/agent-settings': body => body === undefined ? initial : saved });
+      '/api/agent-settings': body => (body as {agent?: string})?.agent === 'codex' ? saved : initial });
 
     const { container } = render(<StatusFoot />);
     await flush();
@@ -75,13 +75,20 @@ describe('agent status', () => {
     expect(row.getAttribute('title')).toBe('/custom/codex');
     expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
     expect(disclosure.querySelector('.kv')?.textContent).toBe('모델' + row.querySelector('.agent-model')?.textContent);
-    expect(slack.textContent).toBe('Slack연결 안 됨');
+    expect(slack.textContent).toBe('Slack전송 설정됨');
+    expect(container.querySelector('#slack-connect')).toBeNull();
     expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');
 
     stale.resolve(config);
     await flush();
+    expect(slack.textContent).toBe('Slack전송 설정됨');
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
+    fireEvent.change(agent, { target: { value: 'claude' } });
+    fireEvent.click(form.getByRole('button', { name: '저장' }));
+    await flush();
+    expect(slack.textContent).toBe('Slack연결됨');
+    expect(button('slack-connect').textContent).toBe('재연결');
     fireEvent.keyDown(model, { key: 'Escape' });
     expect(details.open).toBe(false);
     expect(panel.hidden).toBe(false);

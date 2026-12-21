@@ -1,10 +1,14 @@
 # 작업 인계
 
+## 0.8.100 Preview
+
+[개인 Slack 수동 전송](skills/dougle-gui/README.md#slack)은 전송 시점에 선택한 Claude Code의 Slack MCP 또는 Codex의 브라우저 전송 프로그램(`manual-slack-command`)을 사용합니다. 실패해도 다른 경로로 다시 보내지 않습니다. 자동 Q&A는 기존 본인 DM 전용 경로를 유지합니다.
+
 ## 0.8.99 Preview
 
 Claude Code와 Codex 플러그인 버전을 0.8.99로 맞췄습니다. GUI 상태 카드에서 에이전트와 모델을 목록으로 선택합니다. 공유 확인과 Slack 답변 정리는 원래 세션의 에이전트와 모델을 유지합니다. Codex 공유는 GUI 승인 카드와 `gh`가 필요합니다.
 
-GUI에서 봇 관리 기능을 제거했습니다. 독립 `dougle-bot` 스킬은 유지합니다. 두 실행기의 [개인 Slack 전송](skills/dougle-gui/README.md#slack)은 `manual-slack-command`로 지정한 프로그램을 사용합니다. 로컬 `POST /api/qna` 자동 전송은 기존 내 DM 전용 프로그램만 사용합니다.
+GUI에서 봇 관리 기능을 제거했습니다. 독립 `dougle-bot` 스킬은 유지합니다. 로컬 `POST /api/qna` 자동 전송은 기존 내 DM 전용 프로그램만 사용합니다.
 
 ## 0.8.98 Preview
 

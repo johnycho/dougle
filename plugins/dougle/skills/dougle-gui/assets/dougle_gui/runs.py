@@ -955,8 +955,7 @@ class Runner:
         return run
 
     def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False,
-                   self_dm_command: str | None = None, manual_command: str | None = None,
-                   owner_only: bool = False) -> Run:
+                   self_dm_command: str | None = None, manual_home: Path | None = None) -> Run:
         """Send reviewed text through the connector or a reserved local self-DM flow."""
         parent = self.runs.get(run_id)
         if parent is None:
@@ -973,23 +972,15 @@ class Runner:
                     or targets[0]["channel"] != targets[0]["destination"]["target"]):
                 raise RunError("invalid_self_dm")
             return self._send_self_dm(parent, targets[0], self_dm_command)
-        if manual_command:
-            if owner_only and (resend or len(targets) != 1 or targets[0]["thread_ts"] is not None
-                               or targets[0]["destination"].get("self") is not True):
-                raise RunError("invalid_self_dm")
-            with self.lock:
-                if self.active() or self.qna_thread is not None:
-                    raise RunError("another_run_active", 409)
-                return self._send_personal(parent, targets, resend, manual_command, owner_only)
         blocks = [f"### 대상 {t['key']}\nchannel_id: {t['channel']}\nthread_ts: {t['thread_ts'] or '없음'}\n"
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
         return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
-                            targets=targets, resend=resend)
+                            targets=targets, resend=resend, manual_home=manual_home)
 
-    def _send_personal(self, parent, targets, resend, command, owner_only):
+    def _send_personal(self, parent, targets, resend, command):
         """Called under the execution lock. Reserve every target before launching the adapter."""
         run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
                   created=time.time(), parent=parent.id, root=parent.root, engine=self.agent.name,
@@ -998,13 +989,13 @@ class Runner:
         self.runs[run.id] = run
         self._trim()
         self.store.save(run)
-        threading.Thread(target=self._personal_worker, args=(parent, run, targets, owner_only), daemon=True).start()
+        threading.Thread(target=self._personal_worker, args=(parent, run, targets), daemon=True).start()
         return run
 
-    def _personal_worker(self, parent, run, targets, owner_only):
+    def _personal_worker(self, parent, run, targets):
         links = {}
         for target in targets:
-            link = personal_slack.deliver(run, target, self_only=owner_only)
+            link = personal_slack.deliver(run, target)
             if link in links.values():
                 link = None
             with parent.cond:
@@ -1232,7 +1223,8 @@ class Runner:
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
                 base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None,
-                targets: list[dict] | None = None, resend: bool = False) -> Run:
+                targets: list[dict] | None = None, resend: bool = False,
+                manual_home: Path | None = None) -> Run:
         with self.lock:
             if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
@@ -1249,8 +1241,15 @@ class Runner:
             else:
                 agent = self.agent
             model = parent.model if parent and session else self.models.get(agent.name)
+            # Resolve the transport under the same lock as agent changes and delivery reservations.
             if targets and agent.name != "claude":
-                raise RunError("slack_sender_setup", 409)
+                if agent.name != "codex" or automated or not manual_home or not personal_slack.configured(manual_home):
+                    raise RunError("slack_sender_setup", 409)
+                try:
+                    command = personal_slack.command(manual_home)
+                except personal_slack.ConfigError:
+                    raise RunError("slack_sender_setup", 503) from None
+                return self._send_personal(parent, targets, resend, command)
             if kind == "ask" and phase == "run":
                 if automated:
                     prompt += "\n\n조사와 답변 작성만 해 주세요. Slack 전송이나 쓰기는 금지합니다."

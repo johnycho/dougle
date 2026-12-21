@@ -144,36 +144,23 @@ class App:
         for i, target in enumerate(targets):
             target["key"] = f"t{i + 1}"
         resend = data.get("resend") is True
-        command, owner_only = None, False
-        if self.home and personal_slack.configured(self.home):
-            try:
-                command = personal_slack.command(self.home)
-            except personal_slack.ConfigError:
-                raise RunError("slack_sender_setup", 503) from None
-        elif (self.home and not resend and len(targets) == 1 and not targets[0]["thread_ts"]
-              and targets[0]["destination"].get("self") and personal_slack.configured(self.home, self_only=True)):
-            if qna.owner(self.destinations) != targets[0]["destination"]:
-                raise RunError("invalid_self_dm", 409)
-            command, owner_only = qna.command(self.home), True
-        return self.runner.send_slack(run_id, targets, resend=resend, manual_command=command, owner_only=owner_only).summary()
+        return self.runner.send_slack(run_id, targets, resend=resend, manual_home=self.home).summary()
 
-    def sender_status(self) -> str | None:
-        try:
-            if self.home and personal_slack.configured(self.home):
-                personal_slack.command(self.home)
-                return "configured"
-            if self.runner.agent_selection()[0] == "codex":
-                if self.home and personal_slack.configured(self.home, self_only=True):
-                    qna.command(self.home)
-                    qna.owner(self.destinations)
-                    return "self_only"
-                return "setup"
-        except (personal_slack.ConfigError, RunError, DestinationError):
+    def sender_status(self, agent: str) -> str | None:
+        if agent == "claude":
+            return None
+        if not self.home:
             return "setup"
-        return None
+        try:
+            personal_slack.command(self.home)
+        except personal_slack.ConfigError:
+            return "setup"
+        return "configured"
 
-    def slack_cli(self) -> str | None:
-        return self.runner.claude_path() if self.runner.agent_selection()[0] == "claude" else None
+    def whoami(self) -> dict:
+        name = self.runner.agent_selection()[0]
+        cli = self.runner.claude_path() if name == "claude" else None
+        return account.whoami(cli, sender=self.sender_status(name)) | {"agent": name}
 
     def cli_status(self, name: str) -> dict:
         path = self.runner.adapters[name].executable()
@@ -200,7 +187,8 @@ class App:
 
     def agent_settings(self, preferences: dict) -> dict:
         name = preferences["agent"]
-        return preferences | {"slack": self.sender_status() or account.slack_connector(self.slack_cli()), "agent_status": self.agent_status(name, preferences["models"].get(name))}
+        slack = self.sender_status(name) or account.slack_connector(self.runner.claude_path())
+        return preferences | {"slack": slack, "agent_status": self.agent_status(name, preferences["models"].get(name))}
 
 
 def _topic_json(topic, full: bool) -> dict:
@@ -329,13 +317,13 @@ def make_handler(app: App):
                     "auto_approve": app.runner.auto_approve,
                 })
             if path == "/api/whoami":
-                return self._json(200, account.whoami(app.slack_cli(), sender=app.sender_status()))
+                return self._json(200, app.whoami())
             if path == "/api/agent-settings":
                 return self._json(200, app.agent_settings(app.runner.agent_preferences()))
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
             if path == "/api/slack/connect":
-                return self._json(200, account.slack_state)
+                return self._json(200, account.slack_state if app.runner.agent_selection()[0] == "claude" else {"connect": None})
             if path == "/api/plugin":
                 if app.runner.agent_selection()[0] == "codex":
                     return self._json(200, Plugin.bundled_state())
@@ -526,15 +514,16 @@ def make_handler(app: App):
                     if app.runner.active() is not None:
                         raise RunError("gh_switch_runs_active", 409)
                     account.switch_gh(str(data.get("login", "")))
-                    return self._json(200, account.whoami(app.slack_cli(), sender=app.sender_status()))
+                    return self._json(200, app.whoami())
                 if url.path == "/api/aws/login":
                     # A login already open (this screen or another) is brought to the front, not opened again.
                     command, already = account.open_aws_login()
                     return self._json(200, {"command": command, "already": already} | account.login_state)
                 if url.path == "/api/slack/connect":
-                    if not app.slack_cli() or app.sender_status():
-                        raise RunError("slack_sender_setup", 409)
-                    already = account.open_slack_connect(app.slack_cli(), bool(data.get("connected")))
+                    with app.runner.lock:
+                        if app.runner.agent.name != "claude":
+                            raise RunError("slack_sender_setup", 409)
+                        already = account.open_slack_connect(app.runner.claude_path(), bool(data.get("connected")))
                     return self._json(200, {"already": already} | account.slack_state)
                 if url.path == "/api/plugin/update":
                     if app.runner.active() is not None:

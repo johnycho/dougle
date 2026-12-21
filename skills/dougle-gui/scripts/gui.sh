@@ -105,34 +105,28 @@ agent_bin() {
   esac
 }
 
-slack_mcp_state() {
-  local result
-  if [[ -n "${python:-}" ]]; then
-    result="$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$assets" "$python" - "$agent_name" "$@" <<'PYTHON'
+slack_state() {
+  if [[ "$agent_name" == codex ]]; then
+    if [[ -n "$python" ]] && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$assets" "$python" - "$@" <<'PYTHON'
 import sys
 from pathlib import Path
 from dougle_gui import personal_slack
 
 home = Path.home() / ".dougle-gui"
-for i, arg in enumerate(sys.argv[2:], 2):
+for i, arg in enumerate(sys.argv[1:], 1):
     if arg == "--home" and i+1 < len(sys.argv):
         home = Path(sys.argv[i+1])
     elif arg.startswith("--home="):
         home = Path(arg.split("=", 1)[1])
 try:
-    if personal_slack.configured(home):
-        personal_slack.command(home)
-        print("configured=slack_sender")
-    elif sys.argv[1] == "codex":
-        personal_slack.command(home, self_only=True)
-        print("configured=self_dm_only")
+    personal_slack.command(home)
 except personal_slack.ConfigError:
-    print("missing=slack_sender DOUGLE_MANUAL_SLACK_COMMAND")
+    raise SystemExit(1)
 PYTHON
-)"
-    if [[ -n "$result" ]]; then echo "$result"; return 0; fi
+    then echo "configured=slack_sender"
+    else echo "missing=slack_sender DOUGLE_MANUAL_SLACK_COMMAND"; fi
+    return 0
   fi
-  if [[ "$agent_name" == codex ]]; then echo "missing=slack_sender DOUGLE_MANUAL_SLACK_COMMAND"; return 0; fi
   local claude out
   claude="$(claude_bin "$@")" || { echo "missing=slack_mcp"; return 0; }
   out="$("$claude" mcp get "claude.ai Slack" 2>/dev/null || true)"
@@ -168,7 +162,7 @@ check() {
   if ! command -v gh >/dev/null 2>&1; then echo "missing=gh"
   elif ! gh auth status >/dev/null 2>&1; then echo "not_logged_in=gh"
   else echo "ok=gh $(command -v gh)"; fi
-  slack_mcp_state "$@"
+  slack_state "$@"
   return "$failed"
 }
 

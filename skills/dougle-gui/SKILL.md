@@ -27,7 +27,7 @@ Report the address as a link. If 8765 is taken, the GUI picks another port and t
 | `python` | running the GUI (3.12 or newer) | yes |
 | Claude Code or Codex | all skill runs, including publish and Slack composition | selected CLI only |
 | `gh` | fetch and publish, private GitHub sources, the new-version check | no — the GUI starts without it |
-| slack_sender, self_dm_only or slack_mcp | personal Slack delivery | optional |
+| slack_sender or slack_mcp | personal Slack delivery | optional |
 | `brew` (macOS) | only as the installer for the others | no |
 
 When a required dependency is missing, do not start the GUI. Show the user the full list first (what is ok, what is missing, what each missing one disables), then go through the missing ones **one at a time** in the order `brew` (only when another missing one would be installed with it) → `python` → selected CLI (`claude` or `codex`) → `gh`:
@@ -38,7 +38,7 @@ When a required dependency is missing, do not start the GUI. Show the user the f
 
 For the optional `gh`, ask whether to set it up now or skip it; when skipped, start the GUI and say that fetch, publish and the new-version check will not work until it is set up.
 
-For reviewed manual delivery, use the existing browser session via DOUGLE_MANUAL_SLACK_COMMAND or manual-slack-command under the GUI home. See README.md for the stdin and receipt contract. Never collect credentials. A self-dm-command alone works only for the first reviewed send to one registered self DM. Claude may use its personal Slack connector when no applicable adapter is configured. Never retry a failed delivery automatically.
+For reviewed manual delivery, follow the agent selected at send time. Claude Code always uses its Slack MCP connector, including for the registered self DM. For Codex, use only the browser sender specified by DOUGLE_MANUAL_SLACK_COMMAND or manual-slack-command under the GUI home, including for the registered self DM. See README.md for the stdin and receipt contract. Never request credentials. Automatic Q&A uses its own self-DM command. Never retry a failed delivery automatically.
 
 | name | macOS | Linux |
 |---|---|---|

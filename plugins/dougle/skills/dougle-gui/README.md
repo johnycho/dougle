@@ -27,8 +27,8 @@
 | Claude Code CLI 또는 Codex CLI, 로그인 완료 | 선택한 에이전트가 질문, 연결, 가져오기, 공유, 정리와 Slack 답변 작성을 실행합니다 | `claude --version` 또는 `codex --version` |
 | 더글 스킬 | 선택한 CLI에서 실행할 스킬 | GUI와 같은 설치 폴더에 각 스킬의 `SKILL.md`가 있어야 합니다 |
 | GitHub CLI `gh`, 로그인 완료 (선택) | 가져오기 화면의 저장소 목록 조회, 비공개 GitHub 원본 확인, 팀 지식 가져오기와 공유 | `gh auth status` |
-| 개인 Slack 전송 프로그램(선택) | 로그인한 PC 브라우저에서 검토한 답변을 보냅니다 | `gui.sh check`의 `slack_sender` 또는 `self_dm_only` 줄 |
-| Claude Code의 Slack 연결(선택) | 공통 전송 프로그램이 없는 Claude Code에서 개인 전송에 사용합니다 | `/mcp` 및 `gui.sh check`의 `slack_mcp` 줄 |
+| Codex의 개인 Slack 전송 프로그램(선택) | 로그인한 PC 브라우저에서 검토한 답변을 보냅니다 | `gui.sh check`의 `slack_sender` 줄 |
+| Claude Code의 Slack 연결(선택) | Claude Code에서 내 DM을 포함한 모든 수동 전송에 사용합니다 | `/mcp` 및 `gui.sh check`의 `slack_mcp` 줄 |
 
 GUI 자체의 의존성은 Python 표준 라이브러리뿐입니다. 웹 화면도 외부 CDN 없이 패키지 안의 파일만 씁니다.
 
@@ -46,14 +46,14 @@ GUI 자체의 의존성은 Python 표준 라이브러리뿐입니다. 웹 화면
 | "상태" | 실행 여부와 주소 |
 | "중지" | GUI를 끕니다. GUI에서 실행 중이던 작업도 함께 멈춥니다 |
 
-- 시작 전 Python 3.12 이상과 선택한 에이전트를 확인합니다. `gh`와 개인 Slack 전송 프로그램은 해당 기능을 사용할 때 필요합니다.
+- 시작 전 Python 3.12 이상과 선택한 에이전트를 확인합니다. `gh`와 에이전트별 Slack 연결은 해당 기능을 사용할 때 필요합니다.
 - 브라우저에서 `http://127.0.0.1:8765/`가 열립니다. 포트가 고정이라 즐겨찾기해 두고 계속 쓸 수 있습니다. 8765를 다른 프로그램이 쓰고 있으면 빈 포트로 열고 그 주소를 알려 줍니다.
 - 5절의 옵션이 필요하면 함께 말하세요. 예: "Atlassian 도구를 허용해서 GUI 시작해 줘" → `--allow-tool mcp__claude_ai_Atlassian`.
 - 실행 상태와 로그는 `~/.dougle-gui/gui.pid`, `~/.dougle-gui/gui.log`에 남습니다. 터미널에서 직접 다루려면 플러그인 폴더의 `skills/dougle-gui/scripts/gui.sh check|start|status|stop`을 씁니다.
 - 지식이 아직 없으면 첫 화면에서 "연결하기"나 "가져오기"로 안내합니다.
 - 화면 테마는 메뉴 위쪽의 테마 버튼으로 라이트와 다크를 오갑니다. 한 번도 고르지 않았으면 운영체제 설정을 따르고, 고른 테마는 브라우저에 기억합니다.
 - 좌하단 상태 카드는 바로 그려지고(확인 전에는 "확인 중…") 창으로 돌아올 때와 1분마다 재확인합니다. GitHub(계정 전환), AWS(로그인·재로그인), Slack, Dougle(플러그인 버전), 선택한 에이전트의 이름·CLI 버전·모델을 보여 줍니다.
-- Slack 줄의 ‘전송 설정됨’은 실행 가능한 개인 전송 프로그램을 확인했다는 뜻입니다. 브라우저의 로그인과 권한은 전송 시 확인합니다. ‘내 DM만 설정됨’은 내 DM 전용 프로그램만 사용할 수 있다는 뜻입니다. Claude Code의 개인 커넥터를 쓰면 연결 상태와 `/mcp` 로그인 버튼이 표시됩니다.
+- Claude Code는 Slack MCP의 연결 상태와 연결·재연결 버튼을 표시합니다. Codex는 개인 전송 프로그램의 실행 가능 여부를 표시합니다. 브라우저의 로그인과 권한은 전송 시 확인합니다.
 - AWS 줄의 "로그인"·"재로그인"을 누르면 터미널 창(탭 제목 "dougle AWS 로그인")에서 `saml2aws login --force`(없으면 `aws sso login`)가 열립니다. 비밀번호·MFA·역할은 그 창에서 입력하고, 성공하면 창이 닫히고 상태가 갱신됩니다. 실패하면 오류를 볼 수 있게 창을 남겨 두고, 다시 누르면 새 창 없이 그 창에서 다시 실행합니다(그 창에서 다른 명령이 실행 중이면 새 창을 엽니다). 로그인 창이 열려 있는 동안 누르면, 다른 화면에서 눌러도 새 창 없이 그 창을 앞으로 가져옵니다. 두 버튼 모두 누르는 즉시 잠기고 창이 끝나면 풀립니다.
 - 원본 연결에는 선택한 CLI에 해당 서비스의 도구와 읽기 권한이 필요합니다. Codex에서는 `codex mcp list`로 등록 상태를 확인하고 Claude Code에서는 `/mcp`를 사용하세요.
 - 휴대폰처럼 좁은 화면에서는 왼쪽 메뉴가 상단 바의 메뉴 버튼으로 여는 서랍으로 바뀝니다. 계정·상태 카드도 그 안에 있어 넓은 화면과 같은 기능을 씁니다. 넓은 표는 옆으로 밀어서 봅니다.
@@ -208,12 +208,13 @@ Codex에서는 실행 중인 번들의 버전을 표시합니다. 설치한 경�
 
 ### Slack
 
-개인 전송 프로그램은 Claude Code와 Codex에서 공통으로 사용합니다. PC의 브라우저에서 Slack에 로그인하고, 별도로 준비한 전송 프로그램의 절대 경로 한 줄을 GUI 설정 폴더의 `manual-slack-command` 파일에 저장하세요. 환경변수 `DOUGLE_MANUAL_SLACK_COMMAND`가 우선합니다. 설정 파일과 실행 파일은 다른 사용자가 쓸 수 없어야 합니다. GUI에서 로그인 정보나 토큰을 입력받지 않습니다.
+수동 전송은 전송을 시작할 때 선택된 에이전트를 따릅니다. Claude Code에서는 브라우저 전송기 설정과 관계없이 내 DM·다른 DM·채널·스레드 모두 개인 Slack MCP로 보냅니다. 좌하단 Slack에서 연결 또는 재연결을 눌러 열린 터미널에서 /mcp → Slack을 선택하세요.
+
+Codex에서는 내 DM을 포함한 모든 수동 전송에 브라우저 전송 프로그램만 사용합니다. PC의 브라우저에서 Slack에 로그인하고, 별도로 준비한 전송 프로그램의 절대 경로 한 줄을 GUI 설정 폴더의 `manual-slack-command` 파일에 저장하세요. 환경변수 `DOUGLE_MANUAL_SLACK_COMMAND`가 우선합니다. 설정 파일과 실행 파일은 다른 사용자가 쓸 수 없어야 합니다. GUI에서 로그인 정보나 토큰을 입력받지 않습니다.
 
 - 전송 버튼으로 승인한 각 대상에 한 번씩 인자 없이 프로그램을 실행합니다. 표준 입력은 `{"target":"U1234567","thread_ts":null,"text":"검토한 본문\n\n**✦ dougle**"}`입니다. 채널에는 C/G ID, DM 스레드에는 D ID, 스레드 답글에는 원문 시각 문자열을 전달합니다.
 - 전송 프로그램은 로그인한 계정과 대상 및 스레드를 확인한 뒤 본문 그대로 한 번만 게시하고, 실제 전송 결과를 확인해야 합니다. 성공하면 종료 코드 0과 표준 출력 `{"link":"https://example.slack.com/archives/D1234567/p1700000001000002"}`를 돌려줍니다. GUI는 링크의 형식·채널과 포함된 스레드 정보를 검사합니다. U/W ID에 대응하는 D 채널 검증은 전송 프로그램이 담당합니다.
-- 오류·시간 초과·불일치 시 자동 재시도하거나 다른 전송 경로로 바꾸지 않습니다. Slack에서 전송 결과를 확인하세요.
-- 공통 프로그램이 없으면 한 곳만 등록된 내 DM의 첫 전송에 한해 기존 `self-dm-command`를 사용합니다. 이 프로그램은 본인 계정을 검증해야 하며 스레드·다른 대상·복수 선택·재전송에는 사용하지 않습니다. Claude Code에서는 해당 경로가 설정되지 않은 대상에 기존 개인 Slack 커넥터를 사용합니다. 자동 Q&A는 전용 프로그램만 사용합니다.
+- 설정이 없거나 전송이 실패해도 다른 방식으로 전환하거나 자동 재시도하지 않습니다. 전송 여부가 불확실하면 Slack에서 먼저 확인하세요. 자동 Q&A는 기존 내 DM 전용 프로그램만 사용합니다.
 
 #### Slack으로 보낼 곳
 
@@ -345,12 +346,12 @@ skills/dougle-gui/scripts/gui.sh start --allow-tool mcp__claude_ai_Atlassian --a
 - 승인 요청과 질문은 작업마다 새로 만든 비밀값을 가진 MCP 서버만 보낼 수 있습니다. 승인 서버에 연결할 수 없으면 거부로, 질문은 "답 없음"으로 처리합니다.
 - 정리 화면은 저장소에 실제로 있는 소스 기록 ID와 공유 연결 ID만 받아 스킬 요청을 만듭니다. 영향 범위 계산은 읽기만 합니다.
 - 화면의 Markdown은 HTML을 이스케이프한 뒤 제한된 문법만 렌더링합니다.
-- 수동 개인 전송 프로그램은 GUI 설정에서만 지정합니다. 질문 내용이나 API 요청으로 실행 경로를 지정할 수 없습니다.
+- 수동 전송은 선택된 에이전트의 지정 경로만 사용합니다. 질문 내용이나 API 요청으로 실행 파일이나 토큰을 지정할 수 없습니다.
 - Slack 전송은 저장한 대상 또는 검토한 스레드에만, 끝난 질문하기 작업에서만 허용합니다. 같은 작업에서 동시에 두 번 보내지 않고, 같은 대상 재전송은 명시적으로 선택해야 합니다. 내부 정보 자동 가림은 하지 않으므로 채널·타인 DM에는 경고와 확인을 거칩니다.
 
 ## 9. 개발과 검사
 
-테스트는 임시 저장소와 가짜 CLI, gh, 개인 전송 프로그램으로 API를 검증합니다. GitHub, 회사 Slack, 키체인에 접근하지 않습니다.
+테스트는 임시 저장소와 가짜 CLI, gh, 모의 브라우저 전송 프로그램과 내 DM 전용 프로그램으로 검증합니다. GitHub, 회사 Slack, 키체인에 접근하지 않습니다.
 
 GUI는 이 스킬 폴더(`skills/dougle-gui/`) 한 곳에서 관리합니다. 실행 코드는 `assets/dougle_gui/`, 화면의 React 소스는 `web/`, Python 테스트는 `tests/`, 개발 설정은 `pyproject.toml`에 있습니다. 고친 뒤 플러그인 사본을 맞추고(`rsync -a --delete skills/ plugins/dougle/skills/ --exclude node_modules --exclude __pycache__ --exclude .venv --exclude .pytest_cache --exclude .ruff_cache --exclude uv.lock`) `node scripts/check-skills.mjs`로 사본이 같은지 확인합니다.
 
@@ -386,7 +387,7 @@ node ../../../scripts/check-gui-build.mjs   # 올린 app.js·app.css가 소스 �
 | `dougle_gui/snippet.py` | 검색 목록의 발췌 한 줄: 행에 보이는 글자에 없는 검색어 앞뒤 40자, 잘린 쪽은 … |
 | `dougle_gui/selfupdate.py` | 플러그인 업데이트 뒤 새 설치 폴더에서 GUI 재시작 |
 | `dougle_gui/plugin.py` | 설치된 플러그인 버전과 마켓플레이스 최신 버전 확인, 플러그인 업데이트 |
-| `dougle_gui/personal_slack.py` | 개인 전송 프로그램 설정과 전송 결과 확인 |
+| `dougle_gui/personal_slack.py` | 브라우저 및 자동 Q&A 내 DM 전용 프로그램 설정과 전송 결과 확인 |
 | `dougle_gui/destinations.py` | Slack 보낼 곳 목록(`~/.dougle-gui/slack-destinations.json`) 검사와 저장 |
 | `dougle_gui/static/` | 서버가 내보내는 화면 파일. `app.js`, `app.css`는 `web/` 빌드 결과(생성 파일, 저장소에 포함), `index.html`, `theme.js`(첫 화면 전에 테마 적용), 탭 아이콘 `favicon.png`는 일반 파일. 외부 CDN 없음 |
 | `web/src/` | 화면 React + TypeScript 소스. `App.tsx`(메뉴·테마·라우터), `pages/`(화면별), `components/`(실행 상자, 작업 체인, Slack 전송, 사이드바 상태), `lib/`(API·오류 메시지, Markdown, 라우터), `test/`(Vitest), `app.css`(화면 스타일 원본) |
