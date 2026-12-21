@@ -12,28 +12,15 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from . import personal_slack
 from .runs import MAX_INPUT, Run, RunError, Runner
 
 
 def command(home: Path) -> str:
-    value = os.environ.get("DOUGLE_SELF_DM_COMMAND")
-    if value is None:
-        config = home / "self-dm-command"
-        try:
-            info = config.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise RunError("unsafe_self_dm_config", 503)
-            value = config.read_text(encoding="utf-8").removesuffix("\n")
-        except (OSError, UnicodeError):
-            raise RunError("self_dm_not_configured", 503) from None
-    path = Path(value)
-    if (not path.is_absolute() or len(value.splitlines()) != 1 or value != value.strip()
-            or "\0" in value or not path.is_file() or not os.access(path, os.X_OK)):
-        raise RunError("invalid_self_dm_command", 503)
-    info = path.stat()
-    if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
-        raise RunError("unsafe_self_dm_command", 503)
-    return value
+    try:
+        return personal_slack.command(home, self_only=True)
+    except personal_slack.ConfigError as exc:
+        raise RunError(str(exc), 503) from None
 
 
 def owner(destinations) -> dict:
@@ -64,7 +51,7 @@ def execute(runner: Runner, destinations, data: dict) -> dict:
         raise RunError("invalid_qna_request")
     if destinations.path is None or runner.store.root is None:
         raise RunError("qna_storage_required", 503)
-    # The bot waits 3600 seconds for the single response. Leave time for the adapter and the final record.
+    # The local caller waits 3600 seconds for the single response. Leave time for the adapter and the final record.
     deadline = time.monotonic() + 3500
     home = destinations.path.parent
     request_id = data["request_id"]

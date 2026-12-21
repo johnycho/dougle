@@ -13,6 +13,13 @@ from dougle_gui.store import Store
 
 from .helpers import TOKEN
 
+
+@pytest.fixture(autouse=True)
+def isolate_personal_slack(monkeypatch):
+    monkeypatch.delenv("DOUGLE_MANUAL_SLACK_COMMAND", raising=False)
+    monkeypatch.delenv("DOUGLE_SELF_DM_COMMAND", raising=False)
+
+
 TOPIC = """\
 # 입하 확정
 Imported-From: example/knowledge@abc1234 knowledge/receiving/topics/receiving.md
@@ -171,7 +178,7 @@ def fake_claude(tmp_path: Path):
 def server(store_root, fake_claude, tmp_path):
     binary, calls = fake_claude
     app = App(Store(store_root), Runner(claude_bin=str(binary), workdir=tmp_path),
-              bot_bin=str(tmp_path / "no-bot"), token=TOKEN)
+              token=TOKEN)
     httpd = serve(app)
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
@@ -184,7 +191,7 @@ def server(store_root, fake_claude, tmp_path):
 @pytest.fixture
 def open_server(store_root, fake_claude, tmp_path):
     binary, calls = fake_claude
-    app = App(Store(store_root), Runner(claude_bin=str(binary), workdir=tmp_path), bot_bin=str(tmp_path / "no-bot"))
+    app = App(Store(store_root), Runner(claude_bin=str(binary), workdir=tmp_path))
     httpd = serve(app)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     yield app, calls

@@ -46,7 +46,7 @@ export function followUps(run: Pick<Run, 'status' | 'kind' | 'phase'>): FollowUp
   return ended ? [explain] : [];
 }
 
-// Under the last finished run of a job: an instruction box that continues the same Claude session, plus suggestions.
+// Under the last finished run of a job: an instruction box that continues the same agent session, plus suggestions.
 // A publish follow-up runs as another preparation (remote writes blocked); only the confirm button publishes.
 function FollowBox({ done, onStart }: { done: Run; onStart: (run: Run) => void }) {
   const quick = followUps(done);

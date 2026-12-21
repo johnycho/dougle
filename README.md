@@ -144,6 +144,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
 
+0.8.99에서는 GUI 왼쪽 아래 **설정**에서 에이전트와 모델을 목록에서 고릅니다. Claude Code와 Codex 모두 공유와 Slack 답변 정리를 지원합니다. [개인 Slack 전송](skills/dougle-gui/README.md#slack)을 설정하면 검토한 답변을 여러 DM·채널과 스레드에 보낼 수 있습니다. Slack 봇 관리는 독립 스킬 `dougle-bot`에서 합니다.
+
 0.8.98에서는 같은 PC의 봇이 GUI에 한 번 요청하면 선택한 Claude Code 또는 Codex가 조사부터 질문자용 답변 정리까지 맡습니다. GUI는 서명을 확인한 뒤 별도로 지정한 전송 프로그램으로 **내 DM**에만 보냅니다. 설정 방법과 중복 전송 방지 기준은 [로컬 3qna 자동화](skills/dougle-gui/README.md#로컬-3qna-자동화)를 참고하세요.
 
 0.8.97에서는 GUI 왼쪽 아래 상태 카드를 펼치면 선택한 에이전트의 CLI 버전과 모델을 확인할 수 있습니다. 에이전트 행의 **설정**에서 Claude Code 또는 Codex를 선택하고 모델 ID를 저장하세요. ID를 비워 두면 해당 CLI의 기본 모델을 사용합니다.

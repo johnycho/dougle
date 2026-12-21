@@ -1,21 +1,24 @@
 """Named Slack destinations for sending ask results, kept in the GUI's own home.
 
 The list lives in `<gui home>/slack-destinations.json` (0600 in a 0700 folder), never
-in ~/.dougle or the bot's home. A destination is a DM to a user (U…/W…, opened by the
-bot with conversations.open) or a channel (C…/G…, or a channel URL saved as its ID).
+in ~/.dougle. A destination is a personal DM or channel.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import stat
 import tempfile
 import threading
 from pathlib import Path
 
-from .bot import USER_ID, BotError, channel_id
+USER_ID = re.compile(r"[UW][A-Z0-9]{2,30}")
+CHANNEL_ID = re.compile(r"[CG][A-Z0-9]{2,30}")
+CHANNEL_URL = re.compile(r"https://[a-zA-Z0-9.-]+\.slack\.com/archives/([CG][A-Z0-9]{2,30})/?")
+
 
 FILE = "slack-destinations.json"
 MAX_DESTINATIONS = 50
@@ -23,10 +26,28 @@ MAX_NAME = 40
 TYPES = ("user", "channel")
 
 
+class DestinationError(Exception):
+    def __init__(self, code: str, status: int = 400):
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def channel_id(value) -> str:
+    if not isinstance(value, str):
+        raise DestinationError("invalid_channel")
+    value = value.strip()
+    if CHANNEL_ID.fullmatch(value):
+        return value
+    if match := CHANNEL_URL.fullmatch(value):
+        return match.group(1)
+    raise DestinationError("invalid_channel")
+
+
 def _name(value) -> str:
     name = " ".join(value.split()) if isinstance(value, str) else ""
     if not name or len(name) > MAX_NAME or not name.isprintable():
-        raise BotError("invalid_destination_name")
+        raise DestinationError("invalid_destination_name")
     return name
 
 
@@ -37,8 +58,8 @@ def _target(kind, value) -> str:
         value = value.strip() if isinstance(value, str) else ""
         if USER_ID.fullmatch(value):
             return value
-        raise BotError("invalid_user")
-    raise BotError("invalid_destination_type")
+        raise DestinationError("invalid_user")
+    raise DestinationError("invalid_destination_type")
 
 
 class Destinations:
@@ -56,11 +77,11 @@ class Destinations:
         except FileNotFoundError:
             return {"default": None, "destinations": []}
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise BotError("unsafe_settings_file", 500)
+            raise DestinationError("unsafe_settings_file", 500)
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            raise BotError("invalid_settings_file", 500) from None
+            raise DestinationError("invalid_settings_file", 500) from None
         return self._clean(data)
 
     def _clean(self, data) -> dict:
@@ -78,7 +99,7 @@ class Destinations:
                     "target": _target(item["type"], item["target"]),
                     "self": item.get("self") is True and item["type"] == "user",
                 }
-            except (BotError, KeyError, TypeError):
+            except (DestinationError, KeyError, TypeError):
                 continue
             if not (isinstance(entry["id"], str) and len(entry["id"]) == 8 and entry["id"].isalnum()):
                 continue
@@ -99,7 +120,7 @@ class Destinations:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = folder.lstat()
         if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid():
-            raise BotError("unsafe_settings_file", 500)
+            raise DestinationError("unsafe_settings_file", 500)
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.chmod(folder, 0o700)
         fd, name = tempfile.mkstemp(prefix=".slack-destinations-", dir=folder)
@@ -121,7 +142,7 @@ class Destinations:
         for entry in self.list()["destinations"]:
             if entry["id"] == dest_id:
                 return entry
-        raise BotError("unknown_destination", 404)
+        raise DestinationError("unknown_destination", 404)
 
     def change(self, action: str, data: dict) -> dict:
         with self.lock:
@@ -129,7 +150,7 @@ class Destinations:
             items = state["destinations"]
             if action == "add":
                 if len(items) >= MAX_DESTINATIONS:
-                    raise BotError("too_many_destinations")
+                    raise DestinationError("too_many_destinations")
                 kind = data.get("type")
                 entry = {
                     "id": secrets.token_hex(4),
@@ -139,16 +160,16 @@ class Destinations:
                     "self": data.get("self") is True and kind == "user",
                 }
                 if any(e["name"].lower() == entry["name"].lower() for e in items):
-                    raise BotError("duplicate_destination_name", 409)
+                    raise DestinationError("duplicate_destination_name", 409)
                 if any(e["type"] == entry["type"] and e["target"] == entry["target"] for e in items):
-                    raise BotError("duplicate_destination", 409)
+                    raise DestinationError("duplicate_destination", 409)
                 items.append(entry)
                 if data.get("default") is True or state["default"] is None:
                     state["default"] = entry["id"]
             else:
                 entry = next((e for e in items if e["id"] == data.get("id")), None)
                 if entry is None:
-                    raise BotError("unknown_destination", 404)
+                    raise DestinationError("unknown_destination", 404)
                 if action == "remove":
                     items.remove(entry)
                     if state["default"] == entry["id"]:
@@ -156,11 +177,11 @@ class Destinations:
                 elif action == "rename":
                     name = _name(data.get("name"))
                     if any(e is not entry and e["name"].lower() == name.lower() for e in items):
-                        raise BotError("duplicate_destination_name", 409)
+                        raise DestinationError("duplicate_destination_name", 409)
                     entry["name"] = name
                 elif action == "default":
                     state["default"] = entry["id"]
                 else:
-                    raise BotError("invalid_action")
+                    raise DestinationError("invalid_action")
             self._write(state)
             return state

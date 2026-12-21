@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from http.client import HTTPException
 from pathlib import Path
 
-from . import agent_settings, slack_image, slack_signature
+from . import agent_settings, personal_slack, slack_image, slack_signature
 from .agents import create_adapter
 from .agents.base import AgentEvent
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
@@ -118,7 +118,7 @@ PUBLISH_PLAN_NOTE = (
 )
 # Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it, except that
 # the message never carries the link to the question (thread); the page also drops a first line that is only that link.
-# The run only writes the text; posting stays with the send panel and the bot.
+# The run only writes the text; posting stays with the send panel.
 SLACK_COMPOSE_TEXT = (
     "아래에 붙인 질문과 답변을 질문한 사람에게 Slack에서 답할 메시지로 정리해 주세요. 이 대화에 다른 질문과 답변이 있어도 "
     "아래 답변만 정리하고, 그 뒤에 나온 질문·답변의 내용은 섞지 마세요. 다시 조사하지 말고 지금까지 확인한 "
@@ -132,7 +132,7 @@ SLACK_COMPOSE_TEXT = (
 SLACK_WRITE_TOOLS = tuple(f"mcp__claude_ai_Slack__{name}" for name in (
     "slack_send_message", "slack_send_message_draft", "slack_schedule_message", "slack_create_canvas",
     "slack_update_canvas", "slack_add_reaction", "slack_create_conversation"))
-# Messages go through the person's own Slack connector (the bot is not needed); one run sends every picked target.
+# Messages go through the person's own Slack connector; one run sends every picked target.
 SLACK_SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
 SLACK_SEND_TEXT = (
     "아래 Slack 메시지를 대상마다 그대로 보내 주세요. 사용자가 Dougle GUI에서 내용과 대상을 확인했고, 이 요청이 아래 "
@@ -675,8 +675,12 @@ class Runner:
         self.preferences_path = preferences_path
         self.agent_locked = agent_locked
         self.preferred_agent, self.models = agent_settings.load(preferences_path)
-        default = (agent_name or os.environ.get("DOUGLE_GUI_AGENT", "claude")).strip().lower()
+        default = (agent_name or os.environ.get("DOUGLE_GUI_AGENT", "")).strip().lower()
         selected = default if agent_locked else self.preferred_agent or default
+        if not selected:
+            selected = "claude" if self.claude_agent.executable() or not self.adapters["codex"].executable() else "codex"
+        if selected not in self.adapters:
+            raise RunError("invalid_agent")
         self.agent = self.adapters[selected]
         self.claude_bin = claude_bin
         # Where publish preparations write their comparison with the remote package; None turns the picking off.
@@ -766,7 +770,7 @@ class Runner:
                              model=self.models.get(self.agent.name)).argv
 
     def _command(self, agent, prompt, *, session, blocked, ask, run_id, secret, allow, base, hooks, delivery=False,
-                 model=None, visual=False):
+                 model=None, kind=None, phase=None, visual=False):
         binary = agent.executable()
         if binary is None:
             raise RunError(f"{agent.name}_not_found", 503)
@@ -802,6 +806,7 @@ class Runner:
         blocked = (*blocked, *NO_PROMPT_TOOLS)
         env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
         env.pop("DOUGLE_SELF_DM_COMMAND", None)
+        env.pop("DOUGLE_MANUAL_SLACK_COMMAND", None)
         env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
         note = GUI_NOTE_QNA if unattended else GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK
         if visual:
@@ -813,6 +818,8 @@ class Runner:
             env=env,
             settings={
                 "qna": unattended,
+                "kind": kind,
+                "phase": phase,
                 "allowed": allowed,
                 "blocked": blocked,
                 "ask": ask,
@@ -980,7 +987,7 @@ class Runner:
         return run
 
     def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False,
-                   self_dm_command: str | None = None) -> Run:
+                   self_dm_command: str | None = None, manual_home: Path | None = None) -> Run:
         """Send reviewed text through the connector or a reserved local self-DM flow."""
         parent = self.runs.get(run_id)
         if parent is None:
@@ -1003,7 +1010,43 @@ class Runner:
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
         return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
-                            targets=targets, resend=resend)
+                            targets=targets, resend=resend, manual_home=manual_home)
+
+    def _send_personal(self, parent, targets, resend, command):
+        """Called under the execution lock. Reserve every target before launching the adapter."""
+        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
+                  created=time.time(), parent=parent.id, root=parent.root, engine=self.agent.name,
+                  model=self.models.get(self.agent.name))
+        self._reserve_delivery(parent, run.id, targets, resend)
+        self.runs[run.id] = run
+        self._trim()
+        self.store.save(run)
+        threading.Thread(target=self._personal_worker, args=(parent, run, targets), daemon=True).start()
+        return run
+
+    def _personal_worker(self, parent, run, targets):
+        links = {}
+        for target in targets:
+            link = personal_slack.deliver(run, target)
+            if link in links.values():
+                link = None
+            with parent.cond:
+                record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
+                if link:
+                    record.update(kind="slack_send", channel=target["channel"], parts=1, permalink=link, duplicate=False)
+                    record.pop("error")
+                else:
+                    record["error"] = "cancelled" if run.cancel_requested else "no_confirmed_receipt"
+                links[target["key"]] = link
+                self.store.save(parent)
+        run.result = json.dumps(links)
+        run.status = "cancelled" if run.cancel_requested else "done" if all(links.values()) else "failed"
+        run.finished = time.time()
+        run.emit({"kind": "result", "text": run.result, "ok": run.status == "done"})
+        run.emit({"kind": "exit", "code": None, "status": run.status, "finished": run.finished})
+        self.store.save(run)
+        with self.slot:
+            self.slot.notify_all()
 
     def send_summary_image(self, parent: Run, target: dict, token: str, png: bytes, resend: bool) -> Run:
         if not slack_signature.signed(target["text"]):
@@ -1039,31 +1082,13 @@ class Runner:
 
     def _send_self_dm(self, parent: Run, target: dict, command: str) -> Run:
         run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
-                  created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine, source=parent.source)
-        payload = json.dumps({"text": target["text"], "target": target["channel"]}, ensure_ascii=False).encode()
+                  created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine, model=parent.model, source=parent.source)
         with self.lock:
             self._reserve_delivery(parent, run.id, [target], False)
             self.store.save(run, required=True)
             self.runs[run.id] = run
             self._trim()
-        link = None
-        try:
-            with subprocess.Popen(run.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  start_new_session=True) as process:
-                run.process = process
-                try:
-                    output, _ = process.communicate(payload, timeout=60)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    raise
-                result = json.loads(output) if process.returncode == 0 else None
-                url = result.get("link") if isinstance(result, dict) else None
-                if (isinstance(url, str) and re.fullmatch(
-                        r"https://marketkurly\.slack\.com/archives/D[A-Z0-9]{2,30}/p[0-9]{16}", url)
-                        and url not in target["text"] and not run.cancel_requested):
-                    link = url
-        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
-            pass  # A started command may have delivered even if it failed or returned invalid JSON.
+        link = personal_slack.deliver(run, target, self_only=True)
         with parent.cond:
             record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
             if link:
@@ -1075,7 +1100,7 @@ class Runner:
         run.status = "done" if link else "cancelled" if run.cancel_requested else "failed"
         run.finished = time.time()
         run.emit({"kind": "result", "text": run.result, "ok": bool(link)})
-        run.emit({"kind": "exit", "code": process.returncode if run.process else None,
+        run.emit({"kind": "exit", "code": run.process.returncode if run.process else None,
                   "status": run.status, "finished": run.finished})
         self.store.save(parent, required=True)
         self.store.save(run, required=True)
@@ -1262,25 +1287,33 @@ class Runner:
     def _launch(self, kind, title, phase, prompt, *, session, blocked, ask=(), parent: Run | None = None,
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
                 base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None,
-                targets: list[dict] | None = None, resend: bool = False) -> Run:
+                targets: list[dict] | None = None, resend: bool = False,
+                manual_home: Path | None = None) -> Run:
         with self.lock:
             if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
-            # Publish uses Claude's unconditional deny/ask rules, including for resumed turns.
-            # A connector send starts a fresh Claude session with only the reviewed payload.
             automated = self.qna_thread is threading.current_thread()
-            claude_step = kind == "publish" or (phase in ("compose", "send") and not automated)
             if automated:
                 agent = self.adapters[self.qna_agent]
-            elif claude_step:
-                agent = self.claude_agent
             elif parent and session:
-                agent = self.adapters[parent.engine or "claude"]
+                # A resume must never pass a thread ID to another provider.
+                if parent.engine not in self.adapters or (self.agent_locked and parent.engine != self.agent.name):
+                    raise RunError("resume_not_allowed", 409)
+                agent = self.adapters[parent.engine]
             else:
                 agent = self.agent
-            model = None if claude_step else parent.model if parent and session else self.models.get(agent.name)
+            model = parent.model if parent and session else self.models.get(agent.name)
+            # Resolve the transport under the same lock as agent changes and delivery reservations.
+            if targets and agent.name != "claude":
+                if agent.name != "codex" or automated or not manual_home or not personal_slack.configured(manual_home):
+                    raise RunError("slack_sender_setup", 409)
+                try:
+                    command = personal_slack.command(manual_home)
+                except personal_slack.ConfigError:
+                    raise RunError("slack_sender_setup", 503) from None
+                return self._send_personal(parent, targets, resend, command)
             if kind == "ask" and phase == "run":
                 if automated:
                     prompt += "\n\n조사와 답변 작성만 해 주세요. Slack 전송이나 쓰기는 금지합니다."
@@ -1290,11 +1323,8 @@ class Runner:
                 else:
                     prompt += f"\n\n{SLACK_WRITE_NOTE}"
                     allow = (*allow, *SLACK_WRITE_TOOLS)
-            if parent and parent.engine and parent.engine != agent.name:
-                if phase == "compose":
-                    session = None
-                elif session:
-                    raise RunError("resume_not_allowed", 409)
+            if parent and session and parent.engine != agent.name:
+                raise RunError("resume_not_allowed", 409)
             if plan or fix:
                 path = self.plan_path(run_id) if plan else self.fix_path(run_id)
                 try:
@@ -1306,6 +1336,13 @@ class Runner:
                 prompt = f"{prompt}\n\n{note}"
                 # A rule path starting with // is absolute; only this run's plan or proposal file may be written there.
                 allow = (*allow, f"Write(/{path})")
+            if agent.name == "codex" and kind == "publish":
+                if not self.approval_url or not self.plan_dir:
+                    raise RunError("codex_publish_setup", 409)
+                if phase == "confirm":
+                    comparison = self.plan(parent.id)
+                    if not comparison["repository"] or not comparison["branch"]:
+                        raise RunError("plan_invalid", 422)
             workdir = self.workdirs[agent.name]
             if agent.name == "codex":
                 workdir.mkdir(parents=True, exist_ok=True)
@@ -1315,7 +1352,15 @@ class Runner:
                 hooks = slack_signature.delivery_hook(SLACK_SEND_TOOL, targets, Path(claims.name))
             command = self._command(agent, prompt, session=session, blocked=blocked, ask=ask, run_id=run_id,
                                     secret=secret, allow=allow, base=base, hooks=hooks, delivery=targets is not None,
-                                    model=model, visual=kind == "ask" and phase == "run" and not automated and not source)
+                                    model=model, kind=kind, phase=phase,
+                                    visual=kind == "ask" and phase == "run" and not automated and not source)
+            if agent.name == "codex" and kind == "publish":
+                if phase == "confirm":
+                    repo = comparison["repository"].removeprefix("https://").removeprefix("github.com/")
+                    command.interaction.update(repository=repo.removesuffix(".git"), branch=comparison["branch"])
+                elif plan or fix:
+                    command.interaction["report"] = {"path": path, "format": PLAN_FORMAT if plan else FIX_FORMAT,
+                                                     "limit": MAX_PLAN_BYTES if plan else MAX_FIX_BYTES}
             run = Run(
                 id=run_id,
                 kind=kind,
@@ -1545,10 +1590,12 @@ class Runner:
         run = self.runs.get(run_id)
         if run is None:
             raise RunError("run_not_found", 404)
-        if run.status == "running" and run.process is not None:
+        if run.status == "running":
             with run.cond:
                 run.cancel_requested = True
                 run.cond.notify_all()
+            if not run.process:
+                return run
             try:
                 os.killpg(run.process.pid, signal.SIGTERM)
             # macOS answers EPERM instead of ESRCH for a group whose processes already exited.

@@ -78,6 +78,7 @@ from dougle_gui.agent_settings import load
 print(load(Path(sys.argv[1]))[0] or "")
 ' "$home/agent-settings.json")"
   fi
+  if [[ -z "$agent" ]] && ! claude_bin "$@" >/dev/null && codex_bin "$@" >/dev/null; then agent=codex; fi
   echo "${agent:-claude}"
 }
 
@@ -104,33 +105,28 @@ agent_bin() {
   esac
 }
 
-# The Slack bot runner of the same plugin is used by the bot controls on the Slack screen.
-bot_runner() {
-  local runner="$here/../dougle-bot/scripts/bot.sh"
-  [[ -x "$runner" ]] || return 1
-  echo "$(cd "$(dirname "$runner")" && pwd)/bot.sh"
-}
+slack_state() {
+  if [[ "$agent_name" == codex ]]; then
+    if [[ -n "$python" ]] && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$assets" "$python" - "$@" <<'PYTHON'
+import sys
+from pathlib import Path
+from dougle_gui import personal_slack
 
-# ok=slack_bot | not_configured=slack_bot | missing=slack_bot, from the bot's own status JSON (no Slack call).
-slack_bot_state() {
-  local runner python
-  runner="$(bot_runner)" && python="$(python_bin)" || { echo "missing=slack_bot"; return 0; }
-  "$runner" status 2>/dev/null | "$python" -c '
-import json, sys
+home = Path.home() / ".dougle-gui"
+for i, arg in enumerate(sys.argv[1:], 1):
+    if arg == "--home" and i+1 < len(sys.argv):
+        home = Path(sys.argv[i+1])
+    elif arg.startswith("--home="):
+        home = Path(arg.split("=", 1)[1])
 try:
-    s = json.load(sys.stdin)
-except ValueError:
-    s = {}
-if not s or s.get("runtime_installed") is False:
-    print("missing=slack_bot")
-elif s.get("configured") is False:
-    print("not_configured=slack_bot")
-else:
-    print("ok=slack_bot")' || echo "missing=slack_bot"
-}
-
-# ok=slack_mcp | not_logged_in=slack_mcp | missing=slack_mcp: the Slack connector of the Claude CLI the GUI runs.
-slack_mcp_state() {
+    personal_slack.command(home)
+except personal_slack.ConfigError:
+    raise SystemExit(1)
+PYTHON
+    then echo "configured=slack_sender"
+    else echo "missing=slack_sender DOUGLE_MANUAL_SLACK_COMMAND"; fi
+    return 0
+  fi
   local claude out
   claude="$(claude_bin "$@")" || { echo "missing=slack_mcp"; return 0; }
   out="$("$claude" mcp get "claude.ai Slack" 2>/dev/null || true)"
@@ -150,7 +146,7 @@ optional_notes() {
 
 # Every dependency on its own line, required ones first, so the skill can walk the user through what is missing:
 #   ok=<name> <detail> | missing=<name> | not_logged_in=<name>
-# Exits 1 when a required one (python, claude) is missing.
+# Exits 1 when a required one (python, selected CLI) is missing.
 check() {
   local failed=0 python agent agent_name
   agent_name="$(gui_agent "$@")"
@@ -163,14 +159,10 @@ check() {
     echo "missing=python"; failed=1
   fi
   if agent="$(agent_bin "$agent_name" "$@")"; then echo "ok=$agent_name $agent"; else echo "missing=$agent_name"; failed=1; fi
-  if [[ "$agent_name" == codex ]]; then
-    if agent="$(claude_bin "$@")"; then echo "ok=claude $agent"; else echo "missing=claude"; fi
-  fi
   if ! command -v gh >/dev/null 2>&1; then echo "missing=gh"
   elif ! gh auth status >/dev/null 2>&1; then echo "not_logged_in=gh"
   else echo "ok=gh $(command -v gh)"; fi
-  slack_bot_state
-  slack_mcp_state "$@"
+  slack_state "$@"
   return "$failed"
 }
 
@@ -209,17 +201,15 @@ start() {
     echo "error=${agent_name}_missing: ${agent_name} CLI 를 찾지 못했습니다. 설치 후 다시 시작해 주세요." >&2
     return 1
   fi
-  local open_browser=1 args=() claude_given=0 codex_given=0 bot_given=0 runner claude codex
+  local open_browser=1 args=() claude_given=0 codex_given=0 claude codex
   for arg in "$@"; do
     [[ "$arg" == "--no-browser" ]] && open_browser=0
     [[ "$arg" == --claude-bin || "$arg" == --claude-bin=* ]] && claude_given=1
     [[ "$arg" == --codex-bin || "$arg" == --codex-bin=* ]] && codex_given=1
-    [[ "$arg" == --bot-bin* ]] && bot_given=1
     args+=("$arg")
   done
   if [[ "$codex_given" == 0 ]] && codex="$(codex_bin "$@")"; then args+=(--codex-bin "$codex"); fi
   if [[ "$claude_given" == 0 ]] && claude="$(claude_bin "$@")"; then args+=(--claude-bin "$claude"); fi
-  if [[ "$bot_given" == 0 ]] && runner="$(bot_runner)"; then args+=(--bot-bin "$runner"); fi
   local before
   before="$(grep -ac "✦ dougle GUI: " "$log" 2>/dev/null || true)"
   # The GUI opens no browser itself; this script opens it once the address is known.

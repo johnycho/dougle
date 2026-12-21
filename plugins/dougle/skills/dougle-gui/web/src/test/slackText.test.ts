@@ -125,8 +125,8 @@ describe('slackPasteText', () => {
 describe('slackPasteHtml', () => {
   const EM = '\u2003';
   // The phone report on 0.8.83: rich-text boxes turned the answer's <p> paragraphs into lines with no gap. The copy's
-  // HTML now has the bot's lines in one <div>, with a blank line as an empty line between two <br>.
-  it('writes the answer as the bot lines, keeping blank lines as empty lines', () => {
+  // HTML now has the message lines in one <div>, with a blank line as an empty line between two <br>.
+  it('writes the answer as the message lines, keeping blank lines as empty lines', () => {
     const answer = ['피킹 전이라면 **MV20261215_00068** 지시서는 삭제할 수 있습니다.', '', '**진행 순서**',
       '1. 다시 확인합니다.', '2. 지시서를 삭제합니다.', '', '## 부탁드릴 점', '- 그대로 두세요.', '  - 들여쓴 항목',
       '', '**✦ dougle**'].join('\n');

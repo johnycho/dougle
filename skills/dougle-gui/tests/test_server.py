@@ -57,9 +57,8 @@ def test_knowledge_endpoints(server):
     assert request(app, "GET", "/api/topics/..%2Findex")[0] in (400, 404)
     assert request(app, "GET", "/api/sources/S001")[1]["state"] == "partial"
     assert request(app, "GET", "/api/search?q=%ED%9A%8C%EC%86%A1")[1][0]["key"] == "rts-mail"
-    bot = request(app, "GET", "/api/bot")[1]
-    assert bot["bot"] == {"installed": False}
-    assert bot["schedules"][0]["inquiries"]["awaiting_approval"] == 1
+    assert request(app, "GET", "/api/bot")[0] == 404
+    assert request(app, "POST", "/api/bot/start", body={})[0] == 404
 
 
 def test_run_lifecycle_over_http_and_sse(server):

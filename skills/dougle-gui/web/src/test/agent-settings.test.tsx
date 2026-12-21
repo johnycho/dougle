@@ -1,10 +1,14 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentSettings } from '../components/AgentSettings';
 import { api } from '../lib/api';
 
 vi.mock('../lib/api', async importOriginal => ({ ...await importOriginal<typeof import('../lib/api')>(), api: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+function modelSelect() {
+  return screen.getByRole<HTMLSelectElement>('combobox', { name: '모델' });
+}
 
 const initial = {
   agent: 'claude', models: { claude: 'sonnet', codex: 'gpt-test' },
@@ -21,11 +25,13 @@ it('loads saved models per agent and submits the selected model', async () => {
   const settings = container.querySelector('details')!;
   settings.open = true;
   const agent = await screen.findByRole('combobox', { name: '에이전트' });
-  const model = screen.getByLabelText('모델') as HTMLInputElement;
+  const model = modelSelect();
+  expect(container.querySelector('input, datalist')).toBeNull();
+  expect(Array.from(model.options, option => option.text)).toEqual(['CLI 기본 모델', 'sonnet']);
   expect(model.value).toBe('sonnet');
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(model.value).toBe('gpt-test');
-  expect(Array.from(model.list?.options ?? [], option => option.value)).toEqual(['gpt-test', 'gpt-new']);
+  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test', 'gpt-new']);
   fireEvent.change(model, { target: { value: 'gpt-new' } });
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('status')).toHaveProperty('textContent', '저장했습니다. 새 작업부터 적용됩니다.');
@@ -45,23 +51,47 @@ it('keeps the pinned agent and shows a save failure without publishing a new sel
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
   expect(screen.queryByRole('status')).toBeNull();
-  fireEvent.change(screen.getByLabelText('모델'), { target: { value: 'custom-id' } });
+  expect(modelSelect().disabled).toBe(false);
+  fireEvent.change(modelSelect(), { target: { value: '' } });
   expect(screen.queryByRole('alert')).toBeNull();
   expect(onUpdate).toHaveBeenCalledTimes(1);
 });
 
-it('allows a custom ID without suggestions and disables saving when the CLI is missing', async () => {
-  vi.mocked(api).mockResolvedValueOnce({ ...initial, model_options: {}, available: { claude: false, codex: true } });
+it('offers only the default with no models and disables saving for a missing CLI', async () => {
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, models: {}, model_options: { claude: [] },
+    available: { claude: false, codex: true } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
   container.querySelector('details')!.open = true;
   const agent = await screen.findByRole('combobox', { name: '에이전트' });
   const save = screen.getByRole('button', { name: '저장' });
   expect(save).toHaveProperty('disabled', true);
+  expect(modelSelect().options).toHaveLength(1);
   fireEvent.change(agent, { target: { value: 'codex' } });
   expect(save).toHaveProperty('disabled', false);
-  const model = screen.getByLabelText('모델');
-  expect(model).toHaveProperty('list', null);
-  expect(document.getElementById(model.getAttribute('aria-describedby')!)?.textContent).toContain('모델 ID');
-  fireEvent.change(model, { target: { value: 'custom-id' } });
-  expect(model).toHaveProperty('value', 'custom-id');
+  expect(Array.from(modelSelect().options, option => option.value)).toEqual(['']);
+});
+
+it('keeps unlisted saved IDs per agent, reloads on reopen and saves an empty default', async () => {
+  const saved = { ...initial, model_options: { claude: ['opus'], codex: [] } };
+  vi.mocked(api).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce({ ...saved, models: { codex: 'gpt-test' } });
+  const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
+  const details = container.querySelector('details')!;
+  details.open = true;
+  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  const model = modelSelect();
+  expect(model.value).toBe('sonnet');
+  expect(Array.from(model.options, option => option.value)).toEqual(['', 'opus', 'sonnet']);
+  fireEvent.change(agent, { target: { value: 'codex' } });
+  expect(model.value).toBe('gpt-test');
+  expect(Array.from(model.options, option => option.value)).toEqual(['', 'gpt-test']);
+  fireEvent.keyDown(model, { key: 'Escape' });
+  fireEvent.click(details.querySelector('summary')!);
+  await waitFor(() => expect(model.value).toBe('sonnet'));
+  expect(api).toHaveBeenCalledTimes(2);
+  fireEvent.change(model, { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  await screen.findByRole('status');
+  expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'claude', model: '' } });
+  expect(Array.from(model.options, option => option.value)).toEqual(['', 'opus']);
 });

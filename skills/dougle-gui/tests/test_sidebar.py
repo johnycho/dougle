@@ -73,12 +73,11 @@ def test_whoami_and_gh_switch_routes(server, monkeypatch):
     monkeypatch.setattr(account, "aws_identity", lambda: {"account": "123", "role": "Dev", "profile": "default",
                                                           "expires": None})
     monkeypatch.setattr(account, "switch_gh", lambda login: switched.append(login))
-    from dougle_gui import bot
-    monkeypatch.setattr(bot, "slack_connector", lambda claude: "not_logged_in")
+    monkeypatch.setattr(account, "slack_connector", lambda claude: "not_logged_in")
     status, who, _ = request(app, "GET", "/api/whoami")
     assert status == 200 and who["gh"] == "me" and who["gh_accounts"] == ["me", "work"]
     assert who["slack"] == "not_logged_in"
-    assert who["aws"]["role"] == "Dev" and "path" in who["claude"]
+    assert who["aws"]["role"] == "Dev" and "claude" not in who
     status, _, _ = request(app, "POST", "/api/gh/switch", body={"login": "work"})
     assert status == 200 and switched == ["work"]
     run = app.runner.start("connect", "SLOW")
@@ -151,19 +150,18 @@ def test_plugin_state_reads_install_and_marketplace(tmp_path):
 
 
 def test_slack_connector_reads_the_cli_status(tmp_path):
-    from dougle_gui import bot
 
     claude = _write_exe(tmp_path / "claude", """\
         #!{python}
         import sys
         print("claude.ai Slack:\\n  Status: " + ("✔ Connected" if sys.argv[1:4] == ["mcp", "get", "claude.ai Slack"] else "x"))
         """)
-    assert bot.slack_connector(str(claude)) == "ok"
+    assert account.slack_connector(str(claude)) == "ok"
     claude.write_text(claude.read_text().replace("✔ Connected", "! Needs authentication"))
-    assert bot.slack_connector(str(claude)) == "not_logged_in"
+    assert account.slack_connector(str(claude)) == "not_logged_in"
     claude.write_text(f"#!{sys.executable}\nprint('No MCP server found')\n")
-    assert bot.slack_connector(str(claude)) == "missing"
-    assert bot.slack_connector(None) == "unknown"
+    assert account.slack_connector(str(claude)) == "missing"
+    assert account.slack_connector(None) == "unknown"
 
 
 def test_runs_ask_to_connect_a_connector_only_when_reached_for():

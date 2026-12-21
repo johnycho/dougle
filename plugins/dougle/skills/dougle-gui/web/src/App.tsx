@@ -5,7 +5,7 @@ import { ActiveRunLink } from './components/ActiveRunLink';
 import { refreshActive } from './lib/runs';
 import { parseRoute } from './lib/router';
 import { PageAsk } from './pages/Ask';
-import { PageBot } from './pages/Bot';
+import { PageSlack } from './pages/Slack';
 import { PageConnect } from './pages/Connect';
 import { PageFetch } from './pages/Fetch';
 import { PageKnowledge, PageSource, PageSources, PageTopic } from './pages/Knowledge';
@@ -61,7 +61,7 @@ function Page({ hash }: { hash: string }) {
     case 'publish': return <PagePublish />;
     case 'remove': return <PageRemove />;
     case 'magazine': return parts[1] ? <PageIssue route={parts[1]} q={params.get('q') || ''} /> : <PageMagazine key={params.get('q') || ''} q={params.get('q') || ''} />;
-    case 'bot': return <PageBot />;
+    case 'slack': return <PageSlack />;
     case 'runs': return <PageRuns key={params.get('q') || ''} q={params.get('q') || ''} />;
     case 'run': return <PageRun runId={parts[1]} q={params.get('q') || ''} />;
     default: return <p className="empty">페이지를 찾을 수 없습니다.</p>;
@@ -165,7 +165,7 @@ export function App() {
             <NavLink nav="remove" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>정리하기</NavLink>
           </div>
           <NavLink nav="magazine" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13v16H6a2 2 0 0 1-2-2zM17 8h3v10a2 2 0 0 1-2 2M8 8h5M8 12h5M8 16h3" /></svg>매거진</NavLink>
-          <NavLink nav="bot" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v18M15 3v18M3 9h18M3 15h18" /></svg>Slack</NavLink>
+          <NavLink nav="slack" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v18M15 3v18M3 9h18M3 15h18" /></svg>Slack 전송 대상</NavLink>
           <NavLink nav="runs" section={section} onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z" /></svg>작업 기록</NavLink>
           <div className="side-foot"><ActiveRunLink /><StatusFoot /></div>
         </nav>

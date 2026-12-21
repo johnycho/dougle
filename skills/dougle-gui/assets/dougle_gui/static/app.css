@@ -201,21 +201,21 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .agent-heading { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 5px; }
 .agent-heading b { flex: none; font-weight: 600; }
 .agent-version { color: var(--muted); font-size: 11px; }
-.agent-row .dot.bad + .agent-label .agent-version { color: var(--bad); }
-.agent-model { display: block; font-size: 12px; color: var(--muted); }
+.agent-row .dot.bad ~ * .agent-version { color: var(--bad); }
+.agent-label .agent-model { display: block; font-size: 12px; color: var(--muted); }
 .agent-row .caret, .agent-action .caret { flex: none; margin: 6px 3px 0 6px; }
-.status-summary[aria-expanded="true"] .caret, .agent-settings[open] .caret { transform: rotate(45deg); }
+.status-summary[aria-expanded="true"] .caret, .agent-action .caret { transform: rotate(45deg); }
+.agent-settings[open] .caret { transform: rotate(225deg); }
 .agent-settings { overflow-wrap: anywhere; scroll-margin-block: 8px; }
-.agent-settings summary { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; font-size: 12px; margin: 0 -6px; padding: 5px 6px; border-radius: 8px; }
+.agent-settings summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 6px; color: var(--text); line-height: 17px; cursor: pointer; font-size: 12px; margin: 0 -6px; padding: 5px 6px; border-radius: 8px; }
 .agent-settings summary::-webkit-details-marker { display: none; }
 .agent-settings summary:hover, .agent-settings summary:focus-visible { background: var(--accent-soft); }
-.agent-action { display: flex; margin-left: auto; white-space: nowrap; color: var(--accent); font-weight: 600; line-height: 17px; }
+.agent-settings summary .kv { grid-column: 1 / -1; }
+.agent-action { grid-area: 1 / 2; display: flex; white-space: nowrap; color: var(--accent); font-weight: 600; line-height: 17px; }
 .agent-settings[open] .agent-expand, .agent-settings:not([open]) .agent-collapse { display: none; }
-.agent-settings[open] { padding-bottom: 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .agent-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding-top: 6px; }
 .agent-settings label { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; gap: 3px; color: var(--text); font-size: 12px; }
-.agent-settings input[type=text], .agent-settings select { width: 100%; min-width: 0; padding: 6px 28px 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 400; line-height: 18px; }
-.agent-settings input[type=text] { padding-right: 9px; }
+.agent-settings select { width: 100%; min-width: 0; padding: 6px 28px 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 400; line-height: 18px; }
 .agent-settings select:disabled { color: var(--muted); background-color: var(--panel-2); }
 .agent-settings form button { justify-self: end; }
 .agent-settings small { display: block; color: var(--muted); font-size: 11px; line-height: 1.5; word-break: keep-all; }
@@ -306,7 +306,7 @@ textarea { min-height: 84px; resize: vertical; }
 /* The arrow is drawn here, so it keeps the same gap from the edge as the text does on the left. */
 select { font: inherit; color: var(--text); background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%238a8f98' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center / 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 9px 36px 9px 11px; max-width: 100%; appearance: none; -webkit-appearance: none; }
 select:focus { outline: none; border-color: var(--accent); box-shadow: var(--ring); }
-/* Slack: what was sent under an ask answer, the send panel, the bot panel's inline forms */
+/* Slack: what was sent under an ask answer, the send panel, personal destinations */
 .slack-send:empty { display: none; }
 .slack-send { margin-top: 10px; }
 .slack-compose { margin-top: 10px; }
@@ -323,8 +323,8 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: var(--rin
 .slack-send .sent-line { font-size: .92em; margin: 4px 0; overflow-wrap: anywhere; }
 .slack-panel textarea { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
 .slack-panel select { width: 100%; }
-#channel-add input[type=text], #dest-add input[type=text] { width: auto; }
-#bot-panel pre, .slack-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#dest-add input[type=text] { width: auto; }
+.slack-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 button { font: inherit; font-size: var(--btn-font); line-height: var(--btn-line); font-weight: 550; border: 1px solid var(--line-strong); background: var(--panel); color: var(--text); border-radius: var(--radius-sm); padding: var(--btn-py) var(--btn-px); cursor: pointer; white-space: nowrap; box-shadow: var(--shadow-sm); transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
 button:hover { border-color: var(--accent); color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
@@ -608,7 +608,6 @@ table.list td.num { margin: 0; font-size: inherit; }
 /* The preview's lines, one per line as Slack shows them; a blank line is a full empty line. */
 .slack-lines blockquote { margin: 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
 .slack-lines pre { margin: 0; }
-.slack-foot { margin-top: 6px; font-size: 12px; color: var(--muted); }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
 .plan h3 { margin: 16px 0 4px; }
@@ -785,7 +784,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .nav-toggle { width: 38px; height: 38px; }
   .side a[data-nav] { min-height: 40px; }
   .side-foot .status-summary { min-height: 38px; }
-  .agent-settings input[type=text], .agent-settings select { min-height: 38px; }
+  .agent-settings select { min-height: 38px; }
   .side-foot .switcher { display: inline-grid; place-items: center; min-width: 38px; min-height: 38px; }
   .side-foot .switch-row { align-items: center; min-height: 38px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }

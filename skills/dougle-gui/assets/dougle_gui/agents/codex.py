@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import github
 from .base import AgentEvent, AgentRun
 
 
@@ -43,6 +44,22 @@ class CodexAdapter:
         instructions = str(settings.get("system_prompt") or "").strip()
         if instructions:
             prompt = f"{instructions}\n\n{prompt}"
+        kind, phase = settings.get("kind"), settings.get("phase")
+        skill = "plain-language" if phase == "compose" else f"dougle-{kind}"
+        skill_path = Path(__file__).resolve().parents[4] / skill / "SKILL.md"
+        tools = []
+        if kind and phase != "compose" and not settings.get("qna") and settings.get("mcp_config"):
+            if kind in ("ask", "connect", "fetch", "publish"):
+                tools.append(github.GITHUB)
+                prompt += "\nGitHub 원격 접근은 dougle_github 도구로 수행하세요. 셸 네트워크 요청은 금지합니다."
+            if kind == "publish":
+                tools.append(github.REPORT)
+                prompt += ("\n준비 및 변경안 단계의 JSON 파일 저장은 dougle_report에 report 객체를 전달하세요. "
+                           "확인 단계에서는 선택 범위와 검사 통과를 재확인하고 Git Data API로 게시하세요.")
+        if kind:
+            prompt = prompt.replace(f"/dougle:dougle-{kind}", f"$dougle-{kind}", 1)
+            prompt = (f"${skill} 스킬({skill_path})을 읽고 적용하세요. 필수 도구가 없으면 그 이름과 설정 방법을 "
+                      "알리고 중단하세요. 다른 CLI로 대체하지 마세요.\n" + prompt)
         workspace = Path(workdir).expanduser().resolve()
         workspace.mkdir(parents=True, exist_ok=True)
         args = [binary, "app-server", "--listen", "stdio://"]
@@ -60,10 +77,14 @@ class CodexAdapter:
             }
             mcp_config = {f"mcp_servers.dougle_gui.{key}": value for key, value in connection.items()}
         write_dir = settings.get("write_dir")
-        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir else []
+        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and phase not in ("fix", "compose") else []
         policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
                                "request_permissions": False, "mcp_elicitations": False}} if question_server else "never"
         return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
+                                    "store": str(Path(write_dir).resolve()) if write_dir else None,
+                                    "tools": tools, "publish": kind == "publish", "confirm": phase == "confirm",
+                                    "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
+                                                                          "path": str(skill_path)} if kind else None,
                                     "qna": settings.get("qna"), "model": settings.get("model"),
                                     "approvalPolicy": policy, "sandbox": {
                                         "type": "workspaceWrite", "writableRoots": roots, "networkAccess": False,
@@ -84,7 +105,7 @@ class CodexAdapter:
                                      "sandboxPolicy": interaction["sandbox"], "approvalPolicy": policy,
                                      "approvalsReviewer": "user", "input": [
                                          {"type": "text", "text": interaction["prompt"], "textElements": []},
-                                     ]})
+                                     ] + ([interaction["skill"]] if interaction.get("skill") else [])})
 
         policy = interaction["approvalPolicy"]
         session = interaction["session"]
@@ -105,6 +126,8 @@ class CodexAdapter:
             if method and request_id is not None:
                 if thread is None or turn is None or params.get("threadId") != thread or params.get("turnId") != turn:
                     reply = None
+                elif method == "item/tool/call":
+                    reply = github.invoke(params.get("tool"), params.get("arguments"), interaction, approve)
                 else:
                     reply = self._interaction(method, params, approve, question, policy != "never")
                 if reply is None:
@@ -119,6 +142,17 @@ class CodexAdapter:
                 result = event.get("result") or {}
                 if request_id == 1:
                     send({"method": "initialized"})
+                    if interaction["publish"]:
+                        request(5, "config/read", {"includeLayers": False, "cwd": interaction["cwd"]})
+                        continue
+                if request_id in (1, 5):
+                    if request_id == 5:
+                        # Disable unrelated servers for this start/resume only. Verify the effective tools below.
+                        configured = (result.get("config") or {}).get("mcp_servers") or {}
+                        for server in configured:
+                            if server != "dougle_gui":
+                                interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
+                        interaction["mcp"]["features.apps"] = False
                     config = {"cwd": interaction["cwd"], "approvalPolicy": policy,
                               "approvalsReviewer": "user", "sandbox": "workspace-write",
                               "config": {**interaction["mcp"], "sandbox_workspace_write": {
@@ -126,13 +160,20 @@ class CodexAdapter:
                               }}}
                     if session:
                         config.update(threadId=session, excludeTurns=True)
+                    # app-server restores dynamic tools from the thread metadata on resume.
+                    elif interaction["tools"]:
+                        config["dynamicTools"] = interaction["tools"]
                     if model := interaction.get("model"):
                         config["model"] = model
                     request(2, "thread/resume" if session else "thread/start", config)
                 elif request_id == 2:
                     thread = (result.get("thread") or {}).get("id")
                     sandbox = result.get("sandbox") or {}
-                    roots = interaction["sandbox"]["writableRoots"]
+                    # A resumed thread reports its previous roots. The new turn explicitly narrows
+                    # them for composition and fix proposals, never accepting an unrelated root.
+                    roots = set(interaction["sandbox"]["writableRoots"])
+                    if session and interaction["store"]:
+                        roots.add(interaction["store"])
                     if (not thread or (session and thread != session) or result.get("approvalPolicy") != policy
                             or result.get("approvalsReviewer") != "user" or sandbox.get("type") != "workspaceWrite"
                             or sandbox.get("networkAccess") is not False
@@ -140,7 +181,7 @@ class CodexAdapter:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
                         return
                     yield AgentEvent("session", {"session_id": thread})
-                    if interaction.get("qna"):
+                    if interaction.get("check_slack") or interaction.get("publish"):
                         request(4, "mcpServerStatus/list", {"threadId": thread})
                     elif policy == "never":
                         start_turn()
@@ -152,11 +193,17 @@ class CodexAdapter:
                     servers = result.get("data") or []
                     has_question_tool |= any(server.get("name") == "dougle_gui"
                                              and set(server.get("tools") or {}) == {"ask_user"} for server in servers)
-                    if interaction.get("qna"):
+                    if interaction.get("check_slack") or interaction.get("publish"):
+                        if interaction.get("publish") and any(
+                            server.get("name") != "dougle_gui" and server.get("tools") for server in servers
+                        ):
+                            yield AgentEvent("result", {"is_error": True, "result":
+                                "공유 세션에서 외부 MCP 도구를 끄지 못했습니다. 외부 MCP를 끈 CODEX_HOME으로 다시 시작해 주세요."})
+                            return
                         cursor = result.get("nextCursor")
                         if (not isinstance(result.get("data"), list) or _slack_write_available(servers)
                                 or cursor in pages):
-                            yield AgentEvent("result", {"is_error": True, "result": "Slack 읽기 전용 설정을 확인해 주세요."})
+                            yield AgentEvent("result", {"is_error": True, "result": "Codex의 MCP 설정에서 Slack 쓰기 도구를 비활성화하고 읽기 도구만 허용해 주세요."})
                             return
                         if cursor:
                             pages.add(cursor)
@@ -184,6 +231,10 @@ class CodexAdapter:
             elif method == "turn/completed":
                 completed = params.get("turn") or {}
                 if turn and completed.get("id") == turn:
+                    if interaction["confirm"] and not interaction.get("published"):
+                        yield AgentEvent("result", {"is_error": True, "session_id": thread,
+                            "result": "승인한 브랜치와 커밋의 게시 결과를 확인하지 못했습니다. 다시 시도하기 전에 원격 상태를 확인해 주세요."})
+                        return
                     yield AgentEvent("result", {"is_error": completed.get("status") != "completed",
                                                 "session_id": thread})
                     return
