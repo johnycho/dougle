@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.97 Preview
+
+[#74](https://github.com/thisisnew/dougle/pull/74)에서 GUI 에이전트 설정을 왼쪽 아래 상태 카드로 옮겼습니다. 에이전트 행의 **설정**에서 에이전트와 모델 ID를 저장하면 선택한 에이전트의 이름·CLI 버전·모델이 바로 표시됩니다. 새 설정은 다음 작업부터 적용됩니다. Claude Code와 Codex 플러그인 버전을 0.8.97로 맞췄습니다.
+
 ## 0.8.96 Preview
 
 [#71](https://github.com/thisisnew/dougle/pull/71)의 GUI 에이전트·모델 선택과 [#72](https://github.com/thisisnew/dougle/pull/72)의 호스트별 스킬 등록·실행 안내를 포함합니다. Claude Code와 Codex 플러그인 선언을 0.8.96으로 맞췄습니다.
