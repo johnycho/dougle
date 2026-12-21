@@ -1,11 +1,13 @@
 import json
 import stat
+import subprocess
 import sys
 import textwrap
 import threading
 
 import pytest
 
+from dougle_gui import account, bot
 from dougle_gui.runs import Runner
 from dougle_gui.runstore import RunStore
 from dougle_gui.server import App, serve
@@ -19,6 +21,10 @@ import json
 import os
 import subprocess
 import sys
+
+if sys.argv[1:] == ["--version"]:
+    print("codex-cli 0.121.0-beta.2")
+    sys.exit()
 
 def receive():
     return json.loads(sys.stdin.readline())
@@ -169,6 +175,50 @@ def test_pinned_agent_and_active_run_protect_configuration(codex_app, monkeypatc
     assert request(app, "POST", path, body={"agent": "codex", "model": "gpt-test-codex"})[:2] == (
         409, {"error": "another_run_active"},
     )
+
+
+def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
+    app, _ = codex_app
+    monkeypatch.setattr(account, "gh_user", lambda: None)
+    monkeypatch.setattr(account, "gh_accounts", lambda: [])
+    monkeypatch.setattr(account, "aws_identity", lambda: None)
+    monkeypatch.setattr(bot, "slack_connector", lambda path: "ok" if path == app.runner.claude_bin else "missing")
+    codex = {"path": app.runner.adapters["codex"].binary, "version": "0.121.0-beta.2", "model": None}
+    claude = {"path": app.runner.claude_bin, "version": "2.1.43", "model": None}
+
+    status, config, _ = request(app, "GET", "/api/config")
+    assert status == 200 and config["agent"] == "codex" and config["agent_status"] == codex
+    assert config["claude"] == claude["path"]
+    who = request(app, "GET", "/api/whoami")[1]
+    assert who["slack"] == "ok" and who["claude"] == {"path": claude["path"], "version": claude["version"]}
+
+    settings = "/api/agent-settings"
+    assert request(app, "GET", settings)[1]["agent_status"] == codex
+    status, saved, _ = request(app, "POST", settings, body={"agent": "claude", "model": "sonnet"})
+    assert status == 200 and saved["agent"] == "claude"
+    assert saved["agent_status"] == claude | {"model": "sonnet"}
+    assert request(app, "GET", "/api/config")[1]["agent_status"] == saved["agent_status"]
+    assert request(app, "POST", settings, body={"agent": "claude", "model": ""})[1]["agent_status"] == claude
+
+
+@pytest.mark.parametrize("failure", ["missing", "unrecognized", "nonzero", "timeout"])
+def test_agent_status_distinguishes_a_missing_cli_from_an_unknown_version(codex_app, monkeypatch, failure):
+    app, _ = codex_app
+    binary = app.runner.adapters["codex"].binary
+    if failure == "missing":
+        monkeypatch.setattr(app.runner.adapters["codex"], "executable", lambda: None)
+    else:
+        def version(argv, **kwargs):
+            assert argv == [binary, "--version"]
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return subprocess.CompletedProcess(argv, 1 if failure == "nonzero" else 0,
+                                               stdout="codex-cli 1.2.3" if failure == "nonzero" else "unknown")
+
+        monkeypatch.setattr(subprocess, "run", version)
+    status, config, _ = request(app, "GET", "/api/config")
+    assert status == 200 and config["agent"] == "codex"
+    assert config["agent_status"] == {"path": None if failure == "missing" else binary, "version": None, "model": None}
 
 
 def test_codex_approvals_questions_and_resume(codex_app):

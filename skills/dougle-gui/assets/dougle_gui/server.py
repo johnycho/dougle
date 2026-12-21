@@ -45,6 +45,7 @@ STATIC = {
 SSE_IDLE_SECONDS = 15
 # A Slack message link: the channel, the message time and, for a reply, the thread it belongs to.
 _THREAD_LINK = re.compile(r"https://[a-z0-9-]+\.slack\.com/archives/([CGD][A-Z0-9]{6,})/p(\d{10})(\d{6})(?:\?(\S*))?")
+_CLI_VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)")
 def thread_target(link) -> tuple[str, str]:
     """The channel and parent message of the thread a Slack link points into (a reply link names its thread)."""
     match = _THREAD_LINK.fullmatch(str(link or "").strip())
@@ -104,7 +105,7 @@ class App:
         self.remote_path = remote_path
         # The tailnet name Serve also answers over HTTPS, where plain-HTTP tailnet requests are sent.
         self.remote_https = remote_https
-        self._claude_version: tuple[str | None, str | None] | None = None
+        self._cli_versions: dict[str, tuple[str, str, float]] = {}
         self.destinations = Destinations(home)
         # One bot action at a time (a double-clicked start must not start twice), one send per run.
         self.bot_lock = threading.Lock()
@@ -205,19 +206,34 @@ class App:
         return self.runner.send_slack(run_id, targets, resend=data.get("resend") is True).summary()
 
     def claude(self) -> dict:
-        """Path and `claude --version` of the CLI that runs skills; the version is read once per path."""
-        path = self.runner.claude_path()
-        if self._claude_version is None or self._claude_version[0] != path:
-            version = None
-            if path:
-                try:
-                    done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
-                                          text=True, timeout=15)
-                    version = done.stdout.strip().split()[0] if done.returncode == 0 and done.stdout.strip() else None
-                except (OSError, subprocess.TimeoutExpired):
-                    version = None
-            self._claude_version = (path, version)
-        return {"path": path, "version": self._claude_version[1]}
+        return self.cli_status("claude")
+
+    def cli_status(self, name: str) -> dict:
+        path = self.runner.adapters[name].executable()
+        cached = self._cli_versions.get(name)
+        version = None
+        if path and cached and cached[0] == path and time.monotonic() < cached[2]:
+            version = cached[1]
+        elif path:
+            try:
+                done = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                                      text=True, errors="replace", timeout=5)
+                output = done.stdout.strip()
+                if name == "codex":
+                    output = output.removeprefix("codex-cli ").lstrip()
+                if done.returncode == 0 and (match := _CLI_VERSION.match(output)):
+                    version = match[1]
+                    self._cli_versions[name] = (path, version, time.monotonic() + 15)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return {"path": path, "version": version}
+
+    def agent_status(self, name: str, model: str | None) -> dict:
+        return self.cli_status(name) | {"model": model}
+
+    def agent_settings(self, preferences: dict) -> dict:
+        name = preferences["agent"]
+        return preferences | {"agent_status": self.agent_status(name, preferences["models"].get(name))}
 
 
 def _topic_json(topic, full: bool) -> dict:
@@ -331,10 +347,12 @@ def make_handler(app: App):
         def _get(self, path: str, query: dict):
             store = app.store
             if path == "/api/config":
+                agent, model = app.runner.agent_selection()
                 return self._json(200, {
                     "version": __version__,
                     "store": str(store.root),
-                    "agent": app.runner.agent.name,
+                    "agent": agent,
+                    "agent_status": app.agent_status(agent, model),
                     "claude": app.runner.claude_path(),
                     "allowed_tools": list(app.runner.allowed_tools),
                     "default_tools": app.runner.allowed_tools == DEFAULT_ALLOWED_TOOLS,
@@ -344,7 +362,7 @@ def make_handler(app: App):
             if path == "/api/whoami":
                 return self._json(200, account.whoami(app.runner.claude_path()) | {"claude": app.claude()})
             if path == "/api/agent-settings":
-                return self._json(200, app.runner.agent_preferences())
+                return self._json(200, app.agent_settings(app.runner.agent_preferences()))
             if path == "/api/aws/login":
                 return self._json(200, account.login_state)
             if path == "/api/slack/connect":
@@ -488,7 +506,8 @@ def make_handler(app: App):
             try:
                 data = self._body()
                 if url.path == "/api/agent-settings":
-                    return self._json(200, app.runner.set_agent_preferences(data.get("agent"), data.get("model")))
+                    preferences = app.runner.set_agent_preferences(data.get("agent"), data.get("model"))
+                    return self._json(200, app.agent_settings(preferences))
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/approvals/([0-9a-f]{8})", url.path):
                     return self._json(200, app.runner.decide(match.group(1), match.group(2), str(data.get("decision", ""))))
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/questions/([0-9a-f]{8})", url.path):

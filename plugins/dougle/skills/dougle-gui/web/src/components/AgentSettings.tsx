@@ -1,17 +1,23 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
 
-type Agent = 'claude' | 'codex';
-const LABELS = { claude: 'Claude Code', codex: 'Codex' };
-interface Preferences {
+export type Agent = 'claude' | 'codex';
+export const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
+export interface AgentStatus {
+  path: string | null;
+  version: string | null;
+  model: string | null;
+}
+export interface Preferences {
   agent: Agent;
+  agent_status?: AgentStatus;
   models: Partial<Record<Agent, string>>;
   model_options?: Record<Agent, string[]>;
   available: Record<Agent, boolean>;
   agent_locked: boolean;
 }
 
-export function AgentSettings({ current }: { current?: Agent }) {
+export function AgentSettings({ children, onUpdate }: { children: ReactNode; onUpdate: (settings: Preferences) => void }) {
   const [saved, setSaved] = useState<Preferences>();
   const [agent, setAgent] = useState<Agent>('claude');
   const [model, setModel] = useState('');
@@ -23,9 +29,11 @@ export function AgentSettings({ current }: { current?: Agent }) {
     setSaved(settings);
     setAgent(settings.agent);
     setModel(settings.models[settings.agent] || '');
+    onUpdate(settings);
   }
 
   async function load() {
+    if (busy) return;
     setBusy(true);
     setError('');
     setConfirmation('');
@@ -47,11 +55,16 @@ export function AgentSettings({ current }: { current?: Agent }) {
     finally { setBusy(false); }
   }
 
-  const active = saved?.agent ?? current;
   const options = saved?.model_options?.[agent] ?? [];
   return (
-    <details className="foot-card agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}>
-      <summary><span>에이전트·모델 설정</span>{active && <small>{LABELS[active]}</small>}</summary>
+    <details className="agent-settings" onToggle={ev => { if (ev.currentTarget.open) void load(); }}
+      onKeyDown={ev => {
+        if (ev.key !== 'Escape' || !ev.currentTarget.open || ev.defaultPrevented) return;
+        ev.stopPropagation();
+        ev.currentTarget.open = false;
+        ev.currentTarget.querySelector('summary')?.focus();
+      }}>
+      <summary>{children}<small>설정</small></summary>
       {saved ? (
         <form onSubmit={save}>
           <label>에이전트
@@ -61,9 +74,9 @@ export function AgentSettings({ current }: { current?: Agent }) {
               setModel(saved.models[selected] || '');
               setConfirmation('');
             }}>
-              {(Object.keys(LABELS) as Agent[]).map(name => (
+              {(Object.keys(AGENT_LABELS) as Agent[]).map(name => (
                 <option key={name} value={name} disabled={!saved.available[name]}>
-                  {LABELS[name]}{saved.available[name] ? '' : ' · CLI 없음'}
+                  {AGENT_LABELS[name]}{saved.available[name] ? '' : ' · CLI 없음'}
                 </option>
               ))}
             </select>

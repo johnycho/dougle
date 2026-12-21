@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
-import { AgentSettings } from './AgentSettings';
+import { AGENT_LABELS, AgentSettings, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
 import { CheckingText, RunningIcon } from './ui';
 
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
@@ -9,14 +9,14 @@ interface Who {
   gh?: string | null; gh_accounts?: string[]; aws?: Aws | null; aws_login?: string; slack?: string;
   claude: { path?: string | null; version?: string | null };
 }
-interface Config { approvals?: boolean; auto_approve?: boolean; store: string; agent?: 'claude' | 'codex' }
+interface Config { approvals?: boolean; auto_approve?: boolean; store: string; agent?: Agent; agent_status?: AgentStatus }
 interface PluginState { installed?: string | null; latest?: string | null; update_available?: boolean; restart_needed?: boolean }
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 // The Claude CLI's Slack connector: monitoring and the bot's Slack thread reads go through it. The CLI does not say
 // which Slack account it signed in with, so the row shows the connection state.
 const SLACK_STATE: Record<string, [string, string]> = { ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
-const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', 'Claude'];
+const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', '에이전트'];
 const LOGIN_WAIT_MS = 11 * 60 * 1000;
 
 // The GitHub account menu; one sits in the status panel and one in the summary's GitHub row.
@@ -69,6 +69,12 @@ export function StatusFoot() {
     awsPoll: 0 as ReturnType<typeof setInterval> | 0, slackPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
   const panelRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const agentRevision = useRef(0);
+
+  const updateAgent = (settings: Preferences) => {
+    agentRevision.current += 1;
+    setData(d => d && { ...d, cfg: { ...d.cfg, agent: settings.agent, agent_status: settings.agent_status } });
+  };
 
   const pluginBadge = async () => {
     if (!r.loaded || r.pluginBusy) return;
@@ -97,12 +103,19 @@ export function StatusFoot() {
     if (r.busy) return;
     r.busy = true;
     r.at = Date.now();
+    const revision = agentRevision.current;
     let who: Who, cfg: Config;
     try { [who, cfg] = await Promise.all([api<Who>('/api/whoami'), api<Config>('/api/config')]); }
     catch (_) { r.busy = false; if (!r.loaded) setPhase('empty'); return; }
     r.busy = false;
     r.loaded = true;
-    setData(d => ({ who, cfg, seq: (d?.seq || 0) + 1 }));
+    setData(d => ({
+      who,
+      cfg: d && agentRevision.current !== revision
+        ? { ...cfg, agent: d.cfg.agent, agent_status: d.cfg.agent_status }
+        : cfg,
+      seq: (d?.seq || 0) + 1,
+    }));
     setPhase('loaded');
     setAuto(!!cfg.auto_approve);
     setAwsLeft(null);
@@ -165,22 +178,17 @@ export function StatusFoot() {
     return () => clearInterval(timer);
   }, [expires, data?.seq]);
 
-  // The status panel opens above the summary and closes on a click outside it or Escape. While the account menu
-  // inside the panel is open, Escape closes only that menu.
+  // The status panel closes on a click outside it or Escape.
   useEffect(() => {
     if (!open) return;
+    const panel = panelRef.current;
+    if (panel && getComputedStyle(panel).position === 'static') panel.scrollIntoView?.({ block: 'nearest' });
     const outside = (ev: MouseEvent) => {
       const t = ev.target as Node;
       if (t.isConnected && !panelRef.current?.contains(t) && !summaryRef.current?.contains(t)) setOpen(false);
     };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key !== 'Escape' || document.querySelector('#whoami .switch-menu:not([hidden])')) return;
-      setOpen(false);
-      summaryRef.current?.focus();
-    };
     document.addEventListener('click', outside);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('click', outside); document.removeEventListener('keydown', onKey); };
+    return () => document.removeEventListener('click', outside);
   }, [open]);
 
   if (phase === 'empty') return <div id="whoami"></div>;
@@ -195,7 +203,11 @@ export function StatusFoot() {
   const aws = who.aws;
   const awsLabel = aws ? (aws.role ? `${aws.account} · ${aws.role}` : aws.account) : '로그인 안 됨';
   const accounts = who.gh_accounts || [];
-  const claude = who.claude.path ? (who.claude.version ? `v${who.claude.version}` : '연결됨') : null;
+  const agent = cfg.agent ?? 'claude';
+  const cli = cfg.agent_status ?? (agent === 'claude' ? who.claude : undefined);
+  const agentTone = !cli ? 'warn' : !cli.path ? 'bad' : cli.version ? 'ok' : 'warn';
+  const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
+  const agentLabel = <span className="agent-label"><b>{AGENT_LABELS[agent]}</b> · {cliVersion} · {cfg.agent_status?.model || 'CLI 기본 모델'}</span>;
   const slackState = who.slack ? SLACK_STATE[who.slack] || ['', ''] : null;
 
   const switchGh = async (to: string) => {
@@ -217,7 +229,6 @@ export function StatusFoot() {
     ['Slack', ...(SLACK_STATE[who.slack || ''] || ['', ''])],
     ['Dougle', ...(plugin.installed && !plugin.version ? ['checking', ''] : !plugin.installed ? ['bad', '설치 안 됨'] : plugin.update ? ['warn', `v${plugin.update} 업데이트 있음`]
       : plugin.restart ? ['warn', 'GUI 재시작 필요'] : ['ok', `v${plugin.version}`]) as [string, string]],
-    ['Claude', ...(claude ? ['ok', claude] : ['bad', '찾지 못함']) as [string, string]],
   ];
   const awsDot = awsLeft === null ? (aws ? 'ok' : 'warn') : awsLeft <= 0 ? 'bad' : awsLeft <= 30 ? 'warn' : 'ok';
 
@@ -329,7 +340,6 @@ export function StatusFoot() {
   const toggle = () => setOpen(!open);
   return (
     <div id="whoami">
-      <AgentSettings current={cfg.agent} />
       {cfg.approvals ? (
         <div className="foot-card">
           <label className="switch-row" title={'켜면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다.\n켤 때 화면에 남아 있는 확인 카드도 모두 허용합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>
@@ -343,7 +353,26 @@ export function StatusFoot() {
           </label>
         </div>
       ) : null}
-      <div className="status-wrap"><div className="status-panel" id="status-panel" hidden={!open} ref={panelRef}>
+      <div className="status-wrap" onKeyDown={ev => {
+        if (!open || ev.key !== 'Escape' || document.querySelector('#whoami .switch-menu:not([hidden])')) return;
+        ev.stopPropagation();
+        setOpen(false);
+        summaryRef.current?.focus();
+      }}>
+      <div className="status-summary" id="status-summary" role="button" tabIndex={0} aria-controls="status-panel" aria-expanded={open} ref={summaryRef}
+        title="계정·스킬·환경 상태. 누르면 자세히 보고 에이전트·모델을 설정할 수 있습니다."
+        onClick={ev => { if (!(ev.target as Element).closest('.switcher, .switch-menu')) toggle(); }}
+        onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(); } }}>
+        <div className="status-items" id="status-items">{summary.map(([k, c, v]) => (
+          <div key={k} className={`srow ${c}`} data-k={k} hidden={!c}><i className={`dot ${c}`}></i><span className="k">{k}</span>
+            <span className="v">{c === 'checking' ? <CheckingText /> : v || ''}</span>{k === 'GitHub' ? ghSw : null}</div>
+        ))}
+          <div className={`srow agent-row ${agentTone}`} data-k="agent" title={cli?.path || undefined}>
+            <i className={`dot ${agentTone}`}></i>{agentLabel}
+          </div>
+        </div>
+      </div>
+      <div className="status-panel" id="status-panel" hidden={!open} ref={panelRef}>
         <div className="foot-card">
           <div className="kv gh-row"><span className="k">GitHub</span><span className="v" title="GitHub CLI(gh) 로그인 계정. 가져오기·공유하기가 이 계정으로 저장소를 읽고 씁니다."><i className={`dot ${who.gh ? 'ok' : 'bad'}`}></i>{who.gh ? who.gh : '로그인 필요'}</span>
             {ghSw}
@@ -366,21 +395,15 @@ export function StatusFoot() {
           <div className="kv" title="Dougle 버전 (스킬과 GUI). 스킬은 다음 작업부터, GUI 는 재시작하면 새 버전이 적용됩니다. 새 버전은 1분마다 확인합니다."><span className="k">Dougle</span><span className="v">{st.installed ? `v${st.installed}` : '설치 안 됨'}</span><button className={`mini${st.update_available || st.restart_needed ? ' primary' : ''}`} id="plugin-action" title={pluginTip} disabled={pluginDisabled} onClick={() => pluginAction(st)}>{pluginButton ?? pluginLabel}</button></div>
         ) : <div className="kv" title="Dougle 버전 (스킬과 GUI)"><span className="k">Dougle</span><span className="v"><CheckingText /></span></div>}</div>
         <div className="foot-card" id="env">
-          <div className="kv" title={who.claude.path || 'Claude CLI 를 찾지 못했습니다. --claude-bin 으로 경로를 지정해 주세요.'}><span className="k">Claude</span><span className="v"><i className={`dot ${who.claude.path ? 'ok' : 'bad'}`}></i>{who.claude.path ? claude : '찾지 못함'}</span></div>
+          <AgentSettings onUpdate={updateAgent}>
+            <span className="agent-row" title={cli?.path || undefined}><i className={`dot ${agentTone}`}></i>{agentLabel}</span>
+          </AgentSettings>
           <div className="kv"><span className="k">Slack 봇</span><span className="v" id="env-bot">{envBot === null ? <CheckingText /> : envBot === 'failed' ? '확인 실패' : <a href="#/bot"><i className={`dot ${envBot[0]}`}></i>{envBot[1]}</a>}</span></div>
           <div className="kv" title={cfg.store}><span className="k">저장소</span><span className="v" id="env-store">{cfg.store.replace(/^\/(Users|home)\/[^/]+/, '~')}</span></div>
           {overview !== null ? <div className="kv-sub">{overview}</div> : null}
         </div>
       </div>
-      <div className="status-summary" id="status-summary" role="button" tabIndex={0} aria-controls="status-panel" aria-expanded={open} ref={summaryRef}
-        title="계정·스킬·환경 상태. 누르면 자세히 보고 로그인·전환·업데이트할 수 있습니다."
-        onClick={ev => { if (!(ev.target as Element).closest('.switcher, .switch-menu')) toggle(); }}
-        onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(); } }}>
-        <div className="status-items" id="status-items">{summary.map(([k, c, v]) => (
-          <div key={k} className={`srow ${c}`} data-k={k} hidden={!c}><i className={`dot ${c}`}></i><span className="k">{k}</span>
-            <span className="v">{c === 'checking' ? <CheckingText /> : v || ''}</span>{k === 'GitHub' ? ghSw : null}</div>
-        ))}</div>
-      </div></div>
+      </div>
     </div>
   );
 }

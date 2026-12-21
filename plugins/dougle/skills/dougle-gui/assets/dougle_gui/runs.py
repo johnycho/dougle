@@ -670,6 +670,11 @@ class Runner:
     def workdir(self) -> Path:
         return self.workdirs[self.agent.name]
 
+    def agent_selection(self) -> tuple[str, str | None]:
+        with self.lock:
+            name = self.agent.name
+            return name, self.models.get(name)
+
     def agent_preferences(self) -> dict:
         with self.lock:
             return self._agent_preferences()

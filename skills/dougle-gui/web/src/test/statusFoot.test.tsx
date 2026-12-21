@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StatusFoot } from '../components/StatusFoot';
 import { stubFetch } from './fetchStub';
@@ -27,6 +27,75 @@ function later<T>() {
 }
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 const posts = (calls: { url: string; method: string }[], url: string) => calls.filter(c => c.method === 'POST' && c.url === url).length;
+
+describe('agent status', () => {
+  it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
+    const initial = { agent: 'claude', models: {}, available: { claude: true, codex: true }, agent_locked: false,
+      agent_status: { ...WHO.claude, model: null } };
+    const saved = { ...initial, agent: 'codex', models: { codex: 'gpt-test' },
+      agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test' } };
+    const config = { ...BASE['/api/config'], agent: initial.agent, agent_status: initial.agent_status };
+    const stale = later<typeof config>();
+    let requests = 0;
+    stubFetch({ ...BASE, '/api/config': () => ++requests === 1 ? config : stale.promise,
+      '/api/agent-settings': body => body === undefined ? initial : saved });
+
+    const { container } = render(<StatusFoot />);
+    await flush();
+    const row = container.querySelector('[data-k="agent"]')!;
+    const slack = container.querySelector('[data-k="Slack"]')!;
+    const summary = container.querySelector<HTMLElement>('#status-summary')!;
+    const panel = container.querySelector<HTMLElement>('#status-panel')!;
+    const details = panel.querySelector('details')!;
+    const disclosure = details.querySelector('summary')!;
+    expect(container.querySelector('.foot-card.agent-settings')).toBeNull();
+    expect(row.textContent).toBe('Claude Code · v2.0.0 · CLI 기본 모델');
+    expect(row.getAttribute('title')).toBe(WHO.claude.path);
+
+    fireEvent.keyDown(summary, { key: 'Enter' });
+    expect(panel.hidden).toBe(false);
+    expect(disclosure.textContent).toContain(row.textContent);
+    fireEvent.click(disclosure);
+    await wait(20);
+    const form = within(details);
+    const agent = form.getByRole('combobox', { name: '에이전트' });
+    const model = form.getByLabelText('모델');
+    await wait(60000);
+    expect(requests).toBe(2);
+
+    fireEvent.change(agent, { target: { value: 'codex' } });
+    fireEvent.change(model, { target: { value: 'gpt-test' } });
+    fireEvent.click(form.getByRole('button', { name: '저장' }));
+    await flush();
+    expect(row.textContent).toBe('Codex · v0.121.0 · gpt-test');
+    expect(row.getAttribute('title')).toBe('/custom/codex');
+    expect(disclosure.textContent).toContain(row.textContent);
+    expect(slack.textContent).toBe('Slack연결 안 됨');
+    expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');
+
+    stale.resolve(config);
+    await flush();
+    expect(row.textContent).toBe('Codex · v0.121.0 · gpt-test');
+    fireEvent.keyDown(model, { key: 'Escape' });
+    expect(details.open).toBe(false);
+    expect(panel.hidden).toBe(false);
+    expect(document.activeElement).toBe(disclosure);
+    fireEvent.keyDown(disclosure, { key: 'Escape' });
+    expect(panel.hidden).toBe(true);
+    expect(document.activeElement).toBe(summary);
+  });
+
+  it.each([
+    [null, 'CLI 없음'],
+    ['/custom/codex', '알 수 없음'],
+  ])('shows the correct detection failure for path %s', async (path, label) => {
+    stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent: 'codex',
+      agent_status: { path, version: null, model: null } } });
+    const { container } = render(<StatusFoot />);
+    await flush();
+    expect(container.querySelector('[data-k="agent"]')?.textContent).toBe(`Codex · ${label} · CLI 기본 모델`);
+  });
+});
 
 describe('AWS 로그인 button', () => {
   it('locks before the request goes out, so a second press sends nothing and opens no second window', async () => {

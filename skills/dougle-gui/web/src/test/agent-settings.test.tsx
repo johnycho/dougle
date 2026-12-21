@@ -16,7 +16,8 @@ it('loads saved models per agent and submits the selected model', async () => {
   vi.mocked(api).mockResolvedValueOnce(initial).mockResolvedValueOnce({
     ...initial, agent: 'codex', models: { ...initial.models, codex: 'gpt-new' },
   });
-  const { container } = render(<AgentSettings current="claude" />);
+  const onUpdate = vi.fn();
+  const { container } = render(<AgentSettings onUpdate={onUpdate}>Claude Code</AgentSettings>);
   const settings = container.querySelector('details')!;
   settings.open = true;
   const agent = await screen.findByRole('combobox', { name: '에이전트' });
@@ -29,4 +30,20 @@ it('loads saved models per agent and submits the selected model', async () => {
   fireEvent.click(screen.getByRole('button', { name: '저장' }));
   expect(await screen.findByRole('status')).toHaveProperty('textContent', '저장했습니다. 새 작업부터 적용됩니다.');
   expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'codex', model: 'gpt-new' } });
+  expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ agent: 'codex', models: { claude: 'sonnet', codex: 'gpt-new' } }));
+});
+
+it('keeps the pinned agent and shows a save failure without publishing a new selection', async () => {
+  const onUpdate = vi.fn();
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, agent_locked: true, available: { claude: true, codex: false } })
+    .mockRejectedValueOnce({ error: 'another_run_active' });
+  const { container } = render(<AgentSettings onUpdate={onUpdate}>Claude Code</AgentSettings>);
+  container.querySelector('details')!.open = true;
+  const agent = await screen.findByRole('combobox', { name: '에이전트' });
+  expect(agent).toHaveProperty('disabled', true);
+  expect(screen.getByRole('option', { name: 'Codex · CLI 없음' })).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(onUpdate).toHaveBeenCalledTimes(1);
 });

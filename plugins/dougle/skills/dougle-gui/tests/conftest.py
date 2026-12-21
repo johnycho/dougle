@@ -83,6 +83,9 @@ FAKE = """\
 #!{python}
 import json, os, shlex, subprocess, sys, time
 args = sys.argv[1:]
+if args == ["--version"]:
+    print("2.1.43 (Claude Code)")
+    sys.exit()
 with open({log!r}, "a", encoding="utf-8") as fh:
     fh.write(json.dumps(args) + "\\n")
 prompt = args[args.index("-p") + 1]

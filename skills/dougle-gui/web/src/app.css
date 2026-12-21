@@ -195,14 +195,16 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot #active-run a { display: block; padding: 7px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .side-foot #whoami { display: flex; flex-direction: column; gap: 8px; }
 .side-foot .foot-card { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); }
-.side-foot .agent-settings { margin-bottom: 8px; }
-.agent-settings summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; font-size: 13px; }
+.side-foot .agent-row { display: flex; align-items: baseline; min-width: 0; }
+.side-foot .agent-label { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.side-foot .agent-label b { font-weight: 600; }
+.agent-settings summary { display: flex; align-items: baseline; gap: 6px; cursor: pointer; font-size: 12px; }
 .agent-settings summary::-webkit-details-marker { display: none; }
-.agent-settings summary::before { content: '▸'; color: var(--muted); }
+.agent-settings summary::before { content: '▸'; color: var(--muted); flex: none; }
 .agent-settings[open] summary::before { content: '▾'; }
-.agent-settings summary small { margin-left: auto; }
-.agent-settings form { display: grid; gap: 7px; padding-top: 6px; }
-.agent-settings label { display: grid; gap: 3px; font-size: 12px; }
+.agent-settings summary small { margin-left: auto; white-space: nowrap; }
+.agent-settings form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding-top: 6px; }
+.agent-settings label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-size: 12px; }
 .agent-settings input, .agent-settings select { width: 100%; min-width: 0; }
 .agent-settings form button { justify-self: end; }
 .agent-settings small { color: var(--muted); font-size: 11px; }
@@ -663,6 +665,12 @@ table.pkg-info details ul { margin-top: 4px; }
   *, *::before, *::after { transition: none !important; }
 }
 
+@media (max-width: 860px), (max-height: 780px) {
+  .side { overflow-y: auto; }
+  .side-foot .status-panel { position: static; width: 100%; margin-top: 8px; }
+  .side-foot .switch-menu { left: 0; right: 0; top: auto; bottom: calc(100% + 6px); transform: none; width: auto; }
+}
+
 /* ---- narrow screens ------------------------------------------------------------------
    The side menu becomes a drawer opened from a sticky top bar, with the accounts and status cards inside it, so
    nothing the wide layout offers is lost. Wide tables scroll sideways in their own box. */
@@ -678,8 +686,6 @@ table.pkg-info details ul { margin-top: 4px; }
   #menu-close { display: inline-grid; }
   .scrim { display: block; position: fixed; inset: 0; z-index: 50; background: rgba(10, 12, 20, .45); }
   .scrim[hidden] { display: none; }
-  .side-foot .status-panel { width: 100%; }
-  .side-foot .switch-menu { left: 0; right: 0; top: auto; bottom: calc(100% + 6px); transform: none; width: auto; }
   main { padding: 20px 16px 48px; }
   .remove-bar { top: calc(51px + env(safe-area-inset-top)); }
   h1 { font-size: 21px; }
