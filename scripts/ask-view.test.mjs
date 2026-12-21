@@ -96,20 +96,23 @@ test('a shell without an interactive owner fails closed', () => {
 for (const host of ['claude','codex']) test('CLI helper under a synthetic ' + host + ' process', async t => {
   const path = await mkdtemp(join(tmpdir(), 'dougle-view-'))
   t.after(() => rm(path, { recursive: true, force: true }))
-  const dir = join(path, host === 'claude' ? '@anthropic-ai/claude-code' : '@openai/codex/bin')
+  const dir = join(path, 'long-installation-path-'.repeat(4), host === 'claude' ? '@anthropic-ai/claude-code' : '@openai/codex/bin')
   await mkdir(dir, { recursive: true })
   const file = join(dir, host === 'claude' ? 'cli.js' : 'codex.js')
   await writeFile(file, `
     const child = require('node:child_process').spawn(process.execPath, ['skills/dougle-ask/assets/session.mjs', 'start'],
       { stdio: ['pipe', 'inherit', 'inherit'] })
     child.stdin.end(JSON.stringify(${JSON.stringify(sample)}))
+    child.once('exit', code => { if (code !== 0) process.exit(1) })
     process.stdin.resume()
   `)
   const proc = spawn(process.execPath, [file])
   t.after(() => proc.kill())
+  let diagnostic = ''
+  proc.stderr.on('data', chunk => { diagnostic += chunk })
   const exited = once(proc, 'exit')
   const result = await Promise.race([once(proc.stdout, 'data'), exited.then(() => null), wait(4000, null, { ref: false })])
-  assert(result)
+  assert(result, diagnostic || 'No session link within 4 seconds')
   const { link, handle } = JSON.parse(String(result[0]))
   assert.equal((await fetch(link)).status, 200)
   await publish(handle, sample)

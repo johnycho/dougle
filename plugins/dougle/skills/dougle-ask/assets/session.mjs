@@ -1,7 +1,7 @@
 // Optional Claude Code / Codex CLI adapter. No disk storage and no browser launch.
 import { createServer, request } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { execFileSync, fork } from 'node:child_process'
 import { basename } from 'node:path'
@@ -125,7 +125,22 @@ export function locateOwner(pid, inspect) {
   throw Error()
 }
 function inspect(pid) {
-  const ps = field => execFileSync('/bin/ps', ['-p', String(pid), '-o', field + '='],
+  // Linux ps can truncate long executable/script paths and comm can be a thread label.
+  // procfs preserves the executable identity and argument boundaries without shell parsing.
+  if (process.platform === 'linux') {
+    const dir = '/proc/' + pid
+    const name = basename(readlinkSync(dir + '/exe'))
+    const parent = Number(readFileSync(dir + '/status', 'utf8').match(/^PPid:\s+(\d+)/m)?.[1])
+    let script = ''
+    if (name === 'node') {
+      const file = readFileSync(dir + '/cmdline', 'utf8').split('\0', 2)[1]
+      if (file?.startsWith('/')) {
+        try { script = realpathSync(file) } catch { /* not a script */ }
+      }
+    }
+    return { parent, name, script }
+  }
+  const ps = field => execFileSync('/bin/ps', ['-ww', '-p', String(pid), '-o', field + '='],
     { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   const name = basename(ps('comm'))
   let script = ''
