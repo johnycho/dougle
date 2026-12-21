@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'node:http'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scene, shareCounts } from '../skills/dougle-ask/assets/scene.mjs'
-import { serve, publish, locateOwner } from '../skills/dougle-ask/assets/session.mjs'
+import { serve, publish, locateOwner, terminalPreview } from '../skills/dougle-ask/assets/session.mjs'
 
 const sample = { title: '주문 지연', time: '14:20', summary: '표본 1건입니다.', view: 'flow', unit: 'ms',
   items: [{ id: 'a', name: 'private service', status: 'ok', evidence: 'internal trace [1]', value: 12 }] }
@@ -113,11 +113,58 @@ for (const host of ['claude','codex']) test('CLI helper under a synthetic ' + ho
   const exited = once(proc, 'exit')
   const result = await Promise.race([once(proc.stdout, 'data'), exited.then(() => null), wait(4000, null, { ref: false })])
   assert(result, diagnostic || 'No session link within 4 seconds')
-  const { link, handle } = JSON.parse(String(result[0]))
+  const { link, handle, preview } = JSON.parse(String(result[0]))
+  assert.equal(preview, terminalPreview(scene(sample)))
+  assert.ok(!preview.includes(handle) && !preview.includes(link))
   assert.equal((await fetch(link)).status, 200)
-  await publish(handle, sample)
+  const next = { ...sample, items: [{ ...sample.items[0], value: 78, status: 'alert' }] }
+  const update = JSON.parse(execFileSync(process.execPath, ['skills/dougle-ask/assets/session.mjs', 'update'],
+    { input: JSON.stringify({ handle, scene: next }), encoding: 'utf8' }))
+  assert.deepEqual(update, { preview: terminalPreview(scene(next)) })
+  assert.match(update.preview, /이상.*78 ms/)
   proc.stdin.end('end\n')
   await exited
   await wait(1150)
   await assert.rejects(fetch(link))
+})
+test('CLI compares measurements without sending private links or detailed evidence', () => {
+  const data = { ...sample, items: [
+    { ...sample.items[0], name: 'ALB A', value: 120 },
+    { ...sample.items[0], id: 'b', name: 'ALB B', status: 'alert', value: 4820,
+      sourceUrl: 'https://github.com/team/repo/issues/1' },
+  ] }
+  const preview = terminalPreview(scene(data))
+  assert.match(preview, /ALB A.*120 ms/)
+  assert.match(preview, /ALB B.*█{10}.*4,820 ms/)
+  assert.doesNotMatch(preview, /internal trace|https:|sourceUrl/)
+  assert.doesNotMatch(terminalPreview(scene({...data, items: data.items.map(i=>({...i,value:0}))})), /█/)
+})
+test('CLI preserves expected and observed numbers, chronology, missing values and uncertainty', () => {
+  const row = sample.items[0]
+  const timeline = terminalPreview(scene({ ...sample, view:'timeline', unit:'개', items: [
+    {...row, name:'10시', value:100, expected:100},
+    {...row, id:'b', name:'11시', status:'alert', value:80, expected:100},
+  ] }))
+  assert.match(timeline,/10시.*\n.*11시.*기대 100개.*실제 80개/)
+  for (const view of ['impact','layers','compare']) {
+    const preview = terminalPreview(scene({ ...sample, view, items: [
+      {...row, name:'라이브러리', status:'suspect', value:undefined},
+      {...row, id:'b', name:'주문 API', from:['a'], status:'unknown', value:undefined},
+    ] }))
+    assert.match(preview,/추정.*라이브러리/)
+    assert.match(preview,/미확인.*주문 API/)
+    if (view !== 'compare') assert.match(preview, /라이브러리 → \[미확인\] 주문 API/)
+    assert.doesNotMatch(preview,/0|undefined|█/)
+  }
+})
+test('CLI bounds long lists, keeps the focus and distinguishes zero from missing', () => {
+  const items = Array.from({length:10}, (_,n)=>({...sample.items[0],id:String(n),name:'경로 '+n,value:n}))
+  items[9].status = 'alert'
+  items[8].status = 'unknown'
+  delete items[8].value
+  const preview = terminalPreview(scene({...sample,items,focus:'0'}))
+  assert.match(preview,/경로 0.*0 ms/)
+  assert.match(preview,/경로 9.*9 ms/)
+  assert.match(preview,/외 6개/)
+  assert.ok(preview.split('\n').length<=5)
 })

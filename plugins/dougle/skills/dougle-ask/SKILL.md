@@ -28,9 +28,11 @@ Apply im-not-ai humanize-korean through `dougle-humanize-korean` to Korean prose
 
 - Keep the conclusion direct. Put independent findings on separate bullet lines (Markdown `- ` or Slack `• `). Keep single facts as prose, procedures numbered, and citations beside their claims. Preserve qualifications, evidence, JSON fields and the personal signature. Show only the finished wording.
 
-## Optional investigation view
+## Investigation view in the CLI and GUI
 
 In interactive Claude Code and Codex asks, load [visualization](references/visualization.md) when the user wants a visual or paths, timing, scope or quantities help explain the issue or workflow. Update it as evidence arrives. Simple questions stay concise. Never delay the sourced answer or skip checks. Skip in bots, unattended automation and delivery. Never post private links. For an explicitly requested personal Slack image follow the same guide and signed preview rules.
+
+**Interactive Claude Code and Codex CLI:** for every visual investigation, show the user the conclusion with its source markers, then the latest compact terminal chart in a fenced `text` block, then the bold link “자세한 내용은 브라우저에서 확인하세요 ↗” on its own line. Use the exact `preview` and real `link` from [the visualization guide](references/visualization.md). A tool result is invisible to some users. Always put the chart in the visible answer, even if shown during progress. Never show only a link. If the browser is unavailable, still show the chart from verified facts and omit the link. Keep the chart and session link out of Slack, automation, and GUI output.
 
 ## Answer
 

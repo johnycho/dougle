@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { execFileSync, fork } from 'node:child_process'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { scene } from './scene.mjs'
+import { scene, states } from './scene.mjs'
 
 const here = fileURLToPath(import.meta.url)
 const limit = 32 * 1024
@@ -153,6 +153,49 @@ function inspect(pid) {
   return { parent: Number(ps('ppid')), name, script }
 }
 
+// Sent to the interactive host for its visible reply, never to the browser or Slack.
+export function terminalPreview({ items, focus, unit, view }) {
+  const priority = [items.find(i => i.id === focus), ...items.filter(i => i.status === 'alert')]
+  if (view === 'timeline') priority.push(items[0], items.at(-1))
+  priority.push(...items.filter(i => i.status !== 'ok'), ...items)
+  const chosen = new Set()
+  for (const row of priority) {
+    chosen.add(row)
+    if (chosen.size === 4) break
+  }
+  const rows = items.filter(i => chosen.has(i))
+  const values = rows.map(i => i.value).filter(n => n != null)
+  const peak = Math.max(0, ...values)
+  const bars = values.length >= 2 && peak > 0 && Math.min(...values) >= 0 && rows.every(i => i.expected == null)
+  const safe = s => s.replace(/[`\u0080-\u009f\u2028\u2029]/gu, ' ').trim()
+  const number = n => n.toLocaleString('ko-KR', { maximumSignificantDigits: 17 })
+  const measure = n => number(n) +
+    (/^[a-zA-Z]/.test(unit) ? ' ' : '') + safe(unit)
+  const labels = rows.map(i => {
+    const label = '[' + states[i.status] + '] ' + safe(i.name)
+    if (i.value != null || !i.from.length || !['flow', 'impact', 'layers'].includes(view)) return label
+    const parent = items.find(p => p.id === i.from[0])
+    const other = i.from.length > 1 ? ' 외 ' + (i.from.length - 1) + '개' : ''
+    return safe(parent.name) + other + ' → ' + label
+  })
+  const width = s => [...s].reduce((sum, c) => sum + (c.codePointAt(0) > 255 ? 2 : 1), 0)
+  const pad = Math.min(24, Math.max(...labels.map(width)))
+  const lines = rows.map(({ value, expected, rate }, index) => {
+    const label = labels[index]
+    const prefix = label + ' '.repeat(Math.max(0, pad - width(label)) + 2)
+    if (value == null) return rate == null ? label : prefix + number(rate) + ' 요청/초'
+    if (expected != null) return prefix + '기대 ' + measure(expected) + ' → 실제 ' + measure(value)
+    let bar = ''
+    if (bars) {
+      const count = Math.round(value / peak * 10)
+      bar = (value > 0 && !count ? '▏' : '█'.repeat(count)).padEnd(10, '·') + '  '
+    }
+    return prefix + bar + measure(value)
+  })
+  if (items.length > rows.length) lines.push('외 ' + (items.length - rows.length) + '개 항목')
+  return lines.join('\n')
+}
+
 async function main() {
   const op = process.argv[2]
   if (op === 'child' && process.send) {
@@ -170,8 +213,9 @@ async function main() {
   }
   const input = await read(process.stdin)
   if (op === 'update') {
-    await publish(input.handle, input.scene)
-    console.log('화면을 갱신했습니다.')
+    const data = scene(input.scene)
+    await publish(input.handle, data)
+    console.log(JSON.stringify({ preview: terminalPreview(data) }))
     return
   }
   if (op !== 'start') throw Error()
@@ -187,7 +231,7 @@ async function main() {
   })
   worker.disconnect()
   worker.unref()
-  console.log(JSON.stringify(ready))
+  console.log(JSON.stringify({ ...ready, preview: terminalPreview(data) }))
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === here) main().catch(() => {

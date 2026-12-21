@@ -11,7 +11,7 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.102', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.103', `${host} manifest`)
 }
 // Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
 // never part of a skill, in skills/ or in the plugin copy.
@@ -73,6 +73,12 @@ for (const resource of ['store.md','retrieval.md','records.md','freshness.md','o
 const ask=await readFile(resolve(root,'skills/dougle-ask/SKILL.md'),'utf8')
 check(ask.includes('✦ dougle') && ask.includes('Never provide an unsigned Slack draft') &&
       ask.includes('bot body contains no personal-account signature'), 'personal Slack signature required, bot exempt')
+const visual=await readFile(resolve(root,'skills/dougle-ask/references/visualization.md'),'utf8')
+for (const instructions of [ask, visual]) {
+ const chart=instructions.indexOf('fenced `text` block')
+ check(chart>=0 && instructions.indexOf('자세한 내용은 브라우저에서 확인하세요 ↗', chart)>chart,
+       'visible CLI chart precedes browser link')
+}
 const hostContract=await readFile(resolve(root,'skills/dougle-ask/references/host-integration.md'),'utf8')
 check(hostContract.includes('Claude and Codex registration') && hostContract.includes('Missing capability means blocked') &&
       hostContract.includes('A permission to read does not grant write permission'),'portable host contract retains registration and security boundaries')

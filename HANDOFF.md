@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.103 Preview
+
+Claude Code와 Codex CLI에서 조사 결론 아래에 [요약 화면](skills/dougle-ask/references/visualization.md)을 먼저 표시합니다. 그 아래의 강조 링크로 브라우저에서 상세 근거를 확인합니다. 새 근거가 들어오면 같은 세션의 요약과 상세 화면을 함께 갱신합니다.
+
 ## 0.8.102 Preview
 
 [조사 화면](skills/dougle-ask/references/visualization.md)은 Claude Code와 Codex에서 현재 세션의 조사 결과를 브라우저로 열어 볼 수 있게 합니다. 자동 Q&A는 Claude 사용 한도에 도달하면 Codex로 전환하는 0.8.101 동작을 유지합니다. 개인 Slack 전송은 0.8.100의 에이전트별 경로와 승인한 본문·서명을 유지합니다.
