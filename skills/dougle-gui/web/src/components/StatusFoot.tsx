@@ -100,8 +100,7 @@ export function StatusFoot() {
   const [awsLeft, setAwsLeft] = useState<number | null>(null);
   const [awsExpiry, setAwsExpiry] = useState<{ text: string; bad: boolean } | null>(null);
   const [pluginCard, setPluginCard] = useState<PluginState | null>(null);
-  const [pluginButton, setPluginButton] = useState<string | null>(null);
-  const [pluginDisabled, setPluginDisabled] = useState(false);
+  const [pluginProgress, setPluginProgress] = useState<string | null>(null);
   const [overview, setOverview] = useState<string | null>(null);
   const [awsBusy, setAwsBusy] = useState(false);
   const [slackBusy, setSlackBusy] = useState(false);
@@ -356,8 +355,8 @@ export function StatusFoot() {
   const pluginAction = async () => {
     if (r.pluginBusy) return;
     r.pluginBusy = true;
-    setPluginDisabled(true);
-    setPluginButton('확인 중…');
+    let reloading = false;
+    setPluginProgress('확인 중');
     try {
       const now = await api<PluginState>('/api/plugin?fresh=1');
       setPluginCard(now);
@@ -365,21 +364,27 @@ export function StatusFoot() {
       const question = now.update_available ? '업데이트할까요? 필요하면 같은 주소에서 GUI를 다시 시작합니다.'
         : 'GUI를 다시 시작할까요?';
       if (!confirm(report(now) + '\n\n' + question)) return;
-      setPluginButton('업데이트 중…');
+      setPluginProgress(now.update_available ? '업데이트 중' : '재시작 중');
       const after = await api<PluginState>('/api/plugin/update', { body: { plan: now.plan } });
       if (!after.restarting) return alert(report(after, true));
-      setPluginButton('재시작 중…');
+      setPluginProgress('재시작 중');
       const until = Date.now() + 60000;
       while (Date.now() < until) {
         await new Promise(resolve => setTimeout(resolve, 1500));
+        const remaining = until - Date.now();
+        if (remaining <= 0) break;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), remaining);
         try {
-          const next = await api<PluginState>('/api/gui/instance');
+          const next = await api<PluginState>('/api/gui/instance', { signal: controller.signal });
           if (next.instance && next.instance !== after.instance) {
             alert(report(after, true) + '\nGUI를 다시 시작했습니다.');
             location.reload();
+            reloading = true;
             return;
           }
         } catch { /* The listening socket is being replaced. */ }
+        finally { clearTimeout(timeout); }
       }
       alert(report(after, true) + '\nGUI 재시작을 확인하지 못했습니다. 실행 상태를 확인해 주세요.');
     } catch (e) {
@@ -387,7 +392,11 @@ export function StatusFoot() {
       alert(['plugin_update_changed', 'plugin_update_runs_active', 'plugin_update_failed'].includes(code)
         ? message(code) : 'Dougle 업데이트 상태를 확인하지 못했습니다. GUI 연결을 확인해 주세요.');
     } finally {
-      r.pluginBusy = false; setPluginButton(null); setPluginDisabled(false); pluginBadge();
+      if (!reloading) {
+        r.pluginBusy = false;
+        setPluginProgress(null);
+        pluginBadge();
+      }
     }
   };
   const st = pluginCard;
@@ -396,9 +405,11 @@ export function StatusFoot() {
   const tone = !info ? 'checking' : info.current && !action ? 'ok' : 'warn';
   const pluginCells = (summary: boolean) => <>
     <span className="k">Dougle</span>
-    <span className="v" role="status">{pluginButton || info?.label || <CheckingText />}</span>
-    {st && <button type="button" className={`mini${action ? ' primary' : ''}`} id={summary ? 'plugin-summary-action' : 'plugin-action'}
-      disabled={pluginDisabled} onClick={pluginAction}>업데이트</button>}
+    <span className="v" role="status">{pluginProgress || info?.label || <CheckingText />}</span>
+    {st && <button type="button" className={`mini status-action${action ? ' primary' : ''}`} id={summary ? 'plugin-summary-action' : 'plugin-action'}
+      disabled={!!pluginProgress} aria-busy={!!pluginProgress} aria-label="업데이트" onClick={pluginAction}>
+      {pluginProgress ? <RunningIcon /> : '업데이트'}
+    </button>}
   </>;
 
 
@@ -456,8 +467,14 @@ export function StatusFoot() {
         <div className="foot-card">
           <div className="kv" title={`DB 조회·인프라 확인은 현재 AWS 자격증명으로 실행됩니다. 프로필: ${aws ? aws.profile ?? '' : ''}`}><span className="k">AWS</span><span className="v"><i className={`dot ${awsDot}`} id="aws-dot"></i>{awsLabel}</span></div>
           {aws && aws.expires ? <div className={`kv-sub${awsExpiry?.bad ? ' bad' : ''}`} id="aws-expiry" data-expires={aws.expires}>{awsExpiry?.text ?? ''}</div> : null}
-          {who.aws_login ? <button className="mini end" id="aws-login" disabled={awsBusy} onClick={awsLogin}
-            title={`터미널 창에서 ${who.aws_login} 를 실행합니다.\n비밀번호·MFA·역할 선택은 그 창에서 직접 합니다.\n로그인에 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>{awsBusy ? <><RunningIcon /> 터미널에서 로그인 중…</> : aws ? '재로그인' : '로그인'}</button> : null}
+          {who.aws_login ? <div className="aws-action">
+            <span role="status">{awsBusy && '터미널에서 로그인 중…'}</span>
+            <button className="mini status-action" id="aws-login" disabled={awsBusy} aria-busy={awsBusy}
+              aria-label={aws ? '재로그인' : '로그인'} onClick={awsLogin}
+              title={`터미널 창에서 ${who.aws_login} 를 실행합니다.\n비밀번호·MFA·역할 선택은 그 창에서 직접 합니다.\n로그인에 성공하면 창이 닫히고 이 화면으로 돌아옵니다.`}>
+              {awsBusy ? <RunningIcon /> : aws ? '재로그인' : '로그인'}
+            </button>
+          </div> : null}
         </div>
         {who.slack && who.slack !== 'unknown' && slackState ? (
           <div className="foot-card">

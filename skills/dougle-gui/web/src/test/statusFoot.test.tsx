@@ -188,7 +188,8 @@ describe('AWS 로그인 button', () => {
     await flush();
     fireEvent.click(button('aws-login'));
     expect(button('aws-login').disabled).toBe(true);
-    expect(button('aws-login').textContent).toContain('터미널에서 로그인 중');
+    expect(button('aws-login').parentElement?.textContent).toContain('터미널에서 로그인 중');
+    expect(button('aws-login').querySelector('.spin')).toBeTruthy();
     fireEvent.click(button('aws-login'));
     await flush();
     expect(posts(calls, '/api/aws/login')).toBe(1);
@@ -264,6 +265,69 @@ describe('Slack 연결 button', () => {
 });
 
 describe('Dougle 업데이트', () => {
+  const actions = ['plugin-summary-action', 'plugin-action'];
+  const available = { installed: '1.0.0', latest: '1.0.1', update_available: true, plan: 'checked' };
+  const expectProgress = (phase?: string) => {
+    for (const id of actions) {
+      const action = button(id);
+      expect(action.disabled).toBe(!!phase);
+      expect(action.getAttribute('aria-busy')).toBe(String(!!phase));
+      expect(!!action.querySelector('.spin')).toBe(!!phase);
+      if (phase) expect(action.previousElementSibling?.textContent).toBe(phase);
+      else expect(action.textContent).toBe('업데이트');
+    }
+  };
+
+  it('keeps both hourglasses through a dropped connection and the old instance until reload', async () => {
+    const update = later<object>();
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload });
+    vi.stubGlobal('confirm', () => true);
+    let polls = 0;
+    const calls = stubFetch({ ...BASE, '/api/plugin': available, '/api/plugin/update': update.promise,
+      '/api/gui/instance': () => {
+        if (++polls === 1) throw new Error('offline');
+        return { instance: polls === 2 ? 'old' : 'new' };
+      } });
+    render(<StatusFoot />);
+    await flush();
+    fireEvent.click(button('plugin-summary-action'));
+    expectProgress('확인 중');
+    await flush();
+    expectProgress('업데이트 중');
+    const icon = button('plugin-action').querySelector('.spin');
+    update.resolve({ restarting: true, instance: 'old', installed: '1.0.1', latest: '1.0.1' });
+    await flush();
+    await wait(3000);
+    expectProgress('재시작 중');
+    expect(button('plugin-action').querySelector('.spin')).toBe(icon);
+    expect(reload).not.toHaveBeenCalled();
+    actions.forEach(id => fireEvent.click(button(id)));
+    await wait(1500);
+    expect(posts(calls, '/api/plugin/update')).toBe(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expectProgress('재시작 중');
+  });
+
+  it.each([false, true])('restores both actions after failure (restart timeout %s)', async restarting => {
+    vi.stubGlobal('confirm', () => true);
+    stubFetch({ ...BASE, '/api/plugin': available,
+      '/api/plugin/update': () => {
+        if (!restarting) throw new Error('offline');
+        return { restarting, instance: 'old' };
+      }, '/api/gui/instance': { instance: 'old' } });
+    render(<StatusFoot />);
+    await flush();
+    fireEvent.click(button('plugin-action'));
+    await flush();
+    if (restarting) {
+      expectProgress('재시작 중');
+      await wait(60000);
+    }
+    expect(alert).toHaveBeenCalledWith(expect.stringContaining(restarting ? '재시작을 확인하지 못했습니다' : '상태를 확인하지 못했습니다'));
+    expectProgress();
+  });
+
   it.each(['claude', 'codex'])('confirms both targets once for %s', async agent => {
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
     vi.stubGlobal('confirm', confirm);
