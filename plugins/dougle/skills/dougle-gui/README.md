@@ -24,7 +24,7 @@ Claude Code 대화창 대신 브라우저 화면에서 더글 지식을 둘러�
 |---|---|---|
 | macOS 또는 Linux | 개발과 검증 환경 | - |
 | Python 3.12 이상 | GUI 실행. 추가 Python 패키지는 필요 없습니다 | `python3 --version` |
-| Claude Code CLI 또는 Codex CLI, 로그인 완료 | 선택한 CLI가 질문, 연결, 가져오기, 정리를 실행합니다. 공유와 Slack 답변 정리·전송은 Claude CLI를 사용합니다 | `claude --version` 또는 `codex --version` |
+| Claude Code CLI 또는 Codex CLI, 로그인 완료 | 선택한 CLI가 질문, 연결, 가져오기, 정리를 실행합니다. 공유와 수동 Slack 답변 정리·전송은 Claude CLI를 사용합니다 | `claude --version` 또는 `codex --version` |
 | 더글 플러그인 | GUI가 호출하는 스킬 | Claude Code에서 `/dougle:`을 입력했을 때 목록이 보이면 설치된 것입니다. 설치는 [저장소 README](../../README.md#연결하고-질문하세요) |
 | GitHub CLI `gh`, 로그인 완료 (선택) | 가져오기 화면의 저장소 목록 조회, 비공개 GitHub 원본 확인, 팀 지식 가져오기와 공유 | `gh auth status` |
 | Slack 봇 `dougle-bot` 0.1.28 이상 (Slack 봇 화면에 필요) | Slack 화면의 봇 상태·시작·중지·점검. 질문 결과 Slack 전송에는 필요 없습니다. GUI는 같은 플러그인의 봇 실행기(`dougle-bot/scripts/bot.sh`)를 자동으로 찾습니다. 준비는 `/dougle:dougle-bot` | `gui.sh check`의 `slack_bot` 줄 |
@@ -71,7 +71,7 @@ GUI는 플러그인 설치 폴더에서 실행되므로 플러그인과 함께 �
 
 ## 4. 화면별 사용법
 
-왼쪽 아래 상태 카드를 펼치고 에이전트 행의 **설정**에서 Claude Code 또는 Codex를 고르고 모델 ID를 저장할 수 있습니다. 모델을 비워 두면 상태에 **CLI 기본 모델**이 표시됩니다. 저장하면 에이전트 행이 바로 갱신됩니다. 설정은 재시작 후에도 유지되며 새 작업부터 적용됩니다. 진행 중인 작업을 마친 뒤 바꿀 수 있고, 기존 대화의 후속 질문은 처음 사용한 에이전트와 모델을 이어 씁니다. 공유와 Slack 답변 정리·전송은 기존 Claude 경로를 사용합니다.
+왼쪽 아래 상태 카드를 펼치고 에이전트 행의 **설정**에서 Claude Code 또는 Codex를 고르고 모델 ID를 저장할 수 있습니다. 모델을 비워 두면 상태에 **CLI 기본 모델**이 표시됩니다. 저장하면 에이전트 행이 바로 갱신됩니다. 설정은 재시작 후에도 유지되며 새 작업부터 적용됩니다. 진행 중인 작업을 마친 뒤 바꿀 수 있고, 기존 대화의 후속 질문은 처음 사용한 에이전트와 모델을 이어 씁니다. 공유와 수동 Slack 답변 정리·전송은 기존 Claude 경로를 사용합니다.
 
 `--agent` 또는 `DOUGLE_GUI_AGENT`로 실행기를 지정한 GUI에서는 에이전트 선택이 잠깁니다. 자동화용 Codex GUI와 개인 작업용 GUI의 설정을 분리하려면 실행 포트와 `--home`을 따로 지정하세요.
 
@@ -398,3 +398,21 @@ node ../../../scripts/check-gui-build.mjs   # 올린 app.js·app.css가 소스 �
 | `web/src/` | 화면 React + TypeScript 소스. `App.tsx`(메뉴·테마·라우터), `pages/`(화면별), `components/`(실행 상자, 작업 체인, Slack 전송, 사이드바 상태), `lib/`(API·오류 메시지, Markdown, 라우터), `test/`(Vitest), `app.css`(화면 스타일 원본) |
 | `web/package.json`, `package-lock.json` | 화면 빌드·테스트 도구의 고정 버전 |
 | `tests/`, `pyproject.toml` | 서버 테스트(pytest, 가짜 서비스만 사용)와 개발 설정 |
+
+
+## 로컬 3qna 자동화
+
+GUI의 Slack 대상에 본인 Slack 멤버 ID를 **내 DM**으로 한 곳만 저장하세요. 다른 DM이나 기본 채널은 자동 전송에 쓰지 않습니다. 어댑터도 소유자 ID가 맞는지 검증해야 합니다. GUI를 시작할 때 `DOUGLE_SELF_DM_COMMAND`에 신뢰하는 실행파일의 절대경로를 지정하세요. 환경변수가 없으면 GUI 설정 폴더의 `self-dm-command` 파일에서 경로 한 줄을 읽습니다. 기본 위치는 `~/.dougle-gui/self-dm-command`입니다. 설정 파일과 실행파일은 다른 계정에 쓰기 권한을 주지 마세요.
+
+같은 PC의 봇에서 `http://127.0.0.1:<포트>/api/qna`로 JSON을 한 번 POST하세요. GUI에서 토큰을 사용하는 경우 `X-Dougle-Token`이 필요합니다. 브라우저·Tailscale·프록시 요청은 받지 않습니다.
+
+```json
+{"request_id":"CTEST0001:1700000000.000001","agent":"codex","input":"조사할 질문","source":"3qna 자동화"}
+```
+
+- `agent`는 `codex` 또는 `claude`입니다. GUI 기본 설정을 유지하며 요청한 에이전트의 같은 세션에서 조사하고 질문자용 답변을 정리합니다. 입력은 최대 4,000자입니다. Codex에 Slack 쓰기 도구가 노출되면 중단하므로 읽기 전용으로 설정하세요.
+- 자동 조사와 답변 정리에서는 사용자에게 질문하지 않고 부족한 정보를 답변에 명시합니다. 추가 권한 요청은 GUI 자동 승인 설정과 관계없이 거부합니다. 수동 작업의 질문과 승인 설정은 유지됩니다.
+- 다른 작업이 진행 중이면 최대 600초 기다립니다. 클라이언트 제한 시간은 3,600초로 설정하세요. 별도 조회는 필요 없습니다.
+- GUI는 마지막 줄의 `**✦ dougle**` 서명을 확인한 뒤 인자 없이 어댑터를 한 번 실행합니다. 표준 입력은 `{"text":"정리한 본문","target":"U로 시작하는 본인 ID"}`이며 표준 출력은 `{"link":"https://marketkurly.slack.com/archives/DTEST001/p1700000001000002"}` 형태여야 합니다.
+- 성공하면 HTTP 200으로 `status`가 `sent`인 JSON을 돌려드립니다. `link`, `text`, `ask_run`, `compose_run`, `send_run`이 포함됩니다. 실패하면 HTTP 오류와 `error` 코드를 반환합니다. 연결이 끊겼거나 결과가 불확실하면 재전송하지 마세요.
+- 실행 이력과 별도로 GUI 설정 폴더의 `qna/requests.sqlite3`에 요청 ID와 요청 해시, 성공 응답(본문 포함)을 보관합니다. 같은 ID로 완료한 요청은 저장된 결과만 반환하며 내용이 다르거나 결과가 불확실하면 차단합니다. 기록을 삭제하면 중복 전송 방지가 해제됩니다.

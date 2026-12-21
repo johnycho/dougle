@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +47,7 @@ MAX_EVENTS = 5000
 # Runs kept in memory only, and runs kept on disk; the oldest finished ones go first, their files too.
 KEEP_RUNS = 30
 KEEP_STORED_RUNS = 200
+QNA_WAIT_SECONDS = 600
 APPROVAL_TIMEOUT = 600
 APPROVAL_DECISIONS = ("allow", "allow_always", "deny")
 
@@ -265,6 +267,11 @@ GUI_NOTE_ASK = (
     "가져오기 중단이나 충돌 처리, 게시 민감정보 검사 결과나 범위 변경. 결정이 필요 없는 확인은 묻지 마세요. "
     "답이 없다는 결과를 받으면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 보고한 뒤 멈추세요."
 )
+GUI_NOTE_QNA = (
+    "이 실행은 무인 자동 Q&A입니다. GUI 사용자에게 질문하거나 답변을 기다리지 마세요. "
+    "ask_user, AskUserQuestion, request_user_input을 호출하지 마세요. 추가 권한을 요청하거나 승인으로 간주하지 마세요. "
+    "확인한 사실만으로 답변을 작성하고, 정보가 부족하면 확인하지 못한 내용과 필요한 정보를 답변에 명시해 주세요."
+)
 GUI_NOTE_NO_ASK = (
     "이 실행은 Dougle GUI가 비대화형으로 시작했습니다. AskUserQuestion 도구와 GUI 질문 도구를 쓸 수 없습니다. "
     "사용자의 결정이 필요하면 추측으로 진행하지 말고, 지금까지 한 일과 필요한 결정을 선택지와 함께 보고한 뒤 멈추세요. "
@@ -342,6 +349,7 @@ class Run:
     source: str | None = None
     # A Slack message step written from the answer quoted in its request (not from "the last answer" of the session).
     quotes_answer: bool = False
+    unattended: bool = False  # Runtime only. A user-supplied source label cannot opt into this mode.
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -659,6 +667,9 @@ class Runner:
         self.extra_args = tuple(extra_args)
         self.runs: dict[str, Run] = {}
         self.lock = threading.Lock()
+        self.slot = threading.Condition(self.lock)
+        self.qna_thread: threading.Thread | None = None
+        self.qna_agent: str | None = None
         self.store = store or RunStore(None)
         for data in self.store.load():
             self.runs[data["id"]] = restore(data)
@@ -690,7 +701,7 @@ class Runner:
         if not isinstance(model, str) or (model and not agent_settings.MODEL_ID.fullmatch(model)):
             raise RunError("invalid_model")
         with self.lock:
-            if self.active() is not None:
+            if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
             if self.agent_locked and name != self.agent.name:
                 raise RunError("agent_locked", 409)
@@ -731,10 +742,14 @@ class Runner:
         if binary is None:
             raise RunError(f"{agent.name}_not_found", 503)
         allowed = [*(self.allowed_tools if base is None else base), *allow]
-        if self.approval_url and not delivery:
-            allowed += [PROMPT_TOOL, ASK_TOOL]
+        unattended = self.qna_thread is threading.current_thread()
         config = None
         if self.approval_url and not delivery:
+            allowed.append(PROMPT_TOOL)
+            if unattended:
+                blocked = (*blocked, ASK_TOOL)
+            else:
+                allowed.append(ASK_TOOL)
             config = {
                 "mcpServers": {
                     SERVER_NAME: {
@@ -757,6 +772,7 @@ class Runner:
             blocked, ask = (*blocked, *ask), ()
         blocked = (*blocked, *NO_PROMPT_TOOLS)
         env = {key: value for key, value in os.environ.items() if not key.startswith(ORCA_ENV_PREFIX)}
+        env.pop("DOUGLE_SELF_DM_COMMAND", None)
         env["MCP_TOOL_TIMEOUT"] = str(int((self.approval_timeout + 60) * 1000))
         return agent.start(
             prompt,
@@ -764,12 +780,13 @@ class Runner:
             workdir=str(self.workdirs[agent.name]),
             env=env,
             settings={
+                "qna": unattended,
                 "allowed": allowed,
                 "blocked": blocked,
                 "ask": ask,
                 "mcp_config": config,
                 "permission_tool": PROMPT_TOOL,
-                "system_prompt": GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK,
+                "system_prompt": GUI_NOTE_QNA if unattended else GUI_NOTE_ASK if config else GUI_NOTE_NO_ASK,
                 "hooks": hooks,
                 "extra_args": () if delivery else self.extra_args,
                 "write_dir": str(self.write_dir),
@@ -778,6 +795,21 @@ class Runner:
                 "model": model,
             },
         )
+
+    @contextmanager
+    def qna_flow(self, agent: str):
+        """Keep the single GUI execution slot between stages without changing user preferences."""
+        with self.slot:
+            if not self.slot.wait_for(lambda: self.active() is None and self.qna_thread is None, QNA_WAIT_SECONDS):
+                raise RunError("qna_wait_timeout", 503)
+            self.qna_thread = threading.current_thread()
+            self.qna_agent = agent
+        try:
+            yield
+        finally:
+            with self.slot:
+                self.qna_thread = self.qna_agent = None
+                self.slot.notify_all()
 
     def active(self) -> Run | None:
         for run in self.runs.values():
@@ -915,8 +947,9 @@ class Runner:
         self.store.save(run)
         return run
 
-    def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False) -> Run:
-        """Send the approved payload through the user's existing Slack connector."""
+    def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False,
+                   self_dm_command: str | None = None) -> Run:
+        """Send reviewed text through the connector or a reserved local self-DM flow."""
         parent = self.runs.get(run_id)
         if parent is None:
             raise RunError("run_not_found", 404)
@@ -925,6 +958,13 @@ class Runner:
         texts = [target["text"] for target in targets]
         if not texts or not all(map(slack_signature.signed, texts)):
             raise RunError("slack_signature_required")
+        if self_dm_command is not None:
+            if (self.qna_thread is not threading.current_thread() or resend or len(targets) != 1
+                    or targets[0]["destination"].get("self") is not True
+                    or targets[0]["destination"]["type"] != "user" or targets[0]["thread_ts"] is not None
+                    or targets[0]["channel"] != targets[0]["destination"]["target"]):
+                raise RunError("invalid_self_dm")
+            return self._send_self_dm(parent, targets[0], self_dm_command)
         blocks = [f"### 대상 {t['key']}\nchannel_id: {t['channel']}\nthread_ts: {t['thread_ts'] or '없음'}\n"
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
@@ -932,6 +972,50 @@ class Runner:
         return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
                             targets=targets, resend=resend)
+
+    def _send_self_dm(self, parent: Run, target: dict, command: str) -> Run:
+        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
+                  created=time.time(), parent=parent.id, root=parent.root, engine=parent.engine, source=parent.source)
+        payload = json.dumps({"text": target["text"], "target": target["channel"]}, ensure_ascii=False).encode()
+        with self.lock:
+            self._reserve_delivery(parent, run.id, [target], False)
+            self.store.save(run, required=True)
+            self.runs[run.id] = run
+            self._trim()
+        link = None
+        try:
+            with subprocess.Popen(run.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  start_new_session=True) as process:
+                run.process = process
+                try:
+                    output, _ = process.communicate(payload, timeout=60)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    raise
+                result = json.loads(output) if process.returncode == 0 else None
+                url = result.get("link") if isinstance(result, dict) else None
+                if (isinstance(url, str) and re.fullmatch(
+                        r"https://marketkurly\.slack\.com/archives/D[A-Z0-9]{2,30}/p[0-9]{16}", url)
+                        and url not in target["text"] and not run.cancel_requested):
+                    link = url
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+            pass  # A started command may have delivered even if it failed or returned invalid JSON.
+        with parent.cond:
+            record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
+            if link:
+                record.update(kind="slack_send", channel=target["channel"], parts=1, permalink=link, duplicate=False)
+                record.pop("error")
+            else:
+                record["error"] = "no_confirmed_receipt"
+        run.result = json.dumps({target["key"]: link})
+        run.status = "done" if link else "cancelled" if run.cancel_requested else "failed"
+        run.finished = time.time()
+        run.emit({"kind": "result", "text": run.result, "ok": bool(link)})
+        run.emit({"kind": "exit", "code": process.returncode if run.process else None,
+                  "status": run.status, "finished": run.finished})
+        self.store.save(parent, required=True)
+        self.store.save(run, required=True)
+        return run
 
     def _reserve_delivery(self, parent: Run, run_id: str, targets: list[dict], resend: bool) -> None:
         with parent.cond:
@@ -1116,14 +1200,17 @@ class Runner:
                 base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None,
                 targets: list[dict] | None = None, resend: bool = False) -> Run:
         with self.lock:
-            if self.active() is not None:
+            if self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
             run_id = uuid.uuid4().hex[:12]
             secret = secrets.token_urlsafe(24)
             # Publish uses Claude's unconditional deny/ask rules, including for resumed turns.
             # A connector send starts a fresh Claude session with only the reviewed payload.
-            claude_step = kind == "publish" or phase in ("compose", "send")
-            if claude_step:
+            automated = self.qna_thread is threading.current_thread()
+            claude_step = kind == "publish" or (phase in ("compose", "send") and not automated)
+            if automated:
+                agent = self.adapters[self.qna_agent]
+            elif claude_step:
                 agent = self.claude_agent
             elif parent and session:
                 agent = self.adapters[parent.engine or "claude"]
@@ -1131,7 +1218,10 @@ class Runner:
                 agent = self.agent
             model = None if claude_step else parent.model if parent and session else self.models.get(agent.name)
             if kind == "ask" and phase == "run":
-                if agent.name == "codex":
+                if automated:
+                    prompt += "\n\n조사와 답변 작성만 해 주세요. Slack 전송이나 쓰기는 금지합니다."
+                    blocked = (*blocked, *SLACK_WRITE_TOOLS)
+                elif agent.name == "codex":
                     prompt += "\n\nSlack 메시지는 사용자가 답변을 검토한 뒤 GUI의 Slack 전송 기능으로 보냅니다. 이 단계에서는 조사하고 답변만 작성하세요."
                 else:
                     prompt += f"\n\n{SLACK_WRITE_NOTE}"
@@ -1170,6 +1260,7 @@ class Runner:
                 argv=command.argv,
                 created=time.time(),
                 secret=secret,
+                unattended=automated,
                 parent=parent.id if parent else None,
                 root=(parent.root or parent.id) if parent else run_id,
                 source=source,
@@ -1347,8 +1438,12 @@ class Runner:
             else:
                 run.status = "done" if run.outcome == "done" and code == 0 else "failed"
         run.finished = time.time()
-        run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
-        self.store.save(run)
+        with run.cond:
+            run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
+            self.store.save(run)
+
+        with self.slot:
+            self.slot.notify_all()
 
     def _record_send(self, run: Run, outcome: dict, count: int) -> None:
         """A message the run sent by itself, recorded like the send panel's: a link, or uncertain when none came back."""
@@ -1387,6 +1482,8 @@ class Runner:
             raise RunError("invalid_approval_request", 403)
         if run.status != "running" or run.cancel_requested or (run.engine == "codex" and not native):
             return {"behavior": "deny"}
+        if run.unattended:
+            return {"behavior": "deny", "message": "무인 자동 Q&A에서는 추가 권한을 허용하지 않습니다."}
         if not isinstance(tool_input, dict):
             tool_input = {}
         key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
@@ -1428,6 +1525,8 @@ class Runner:
             raise RunError("invalid_question_request", 403)
         if run.status != "running" or run.cancel_requested:
             return {"answered": False, "reason": "run_ended"}
+        if run.unattended:
+            return {"answered": False, "reason": "unattended"}
         question = (question or "").strip()[:MAX_QUESTION]
         if not question:
             return {"answered": False, "reason": "empty_question"}

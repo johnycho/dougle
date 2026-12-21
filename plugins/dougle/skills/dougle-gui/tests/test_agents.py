@@ -60,12 +60,25 @@ respond(setup, thread={"id": thread}, approvalsReviewer="user", approvalPolicy=p
 turn = receive()
 if turn["method"] == "mcpServerStatus/list":
     assert turn["params"]["threadId"] == thread
-    respond(turn, data=[{"name": "dougle_gui", "tools": {"ask_user": {}}}], nextCursor=None)
+    servers = []
+    if "mcp_servers.dougle_gui.env" in config["config"]:
+        servers.append({"name": "dougle_gui", "tools": {"ask_user": {}}})
+    if os.environ.get("FAKE_SLACK_WRITE"):
+        servers.append({"name": "apps", "tools": {"slack_send_message": {}}})
+    respond(turn, data=servers, nextCursor=None)
     turn = receive()
 assert turn["method"] == "turn/start"
 assert turn["params"]["sandboxPolicy"]["networkAccess"] is False
 respond(turn, turn={"id": "turn"})
 prompt = turn["params"]["input"][0]["text"]
+if "QNA_TEST" in prompt:
+    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "필요한 정보를 답변에 명시" in prompt
+    assert "mcp_servers.dougle_gui.env" not in config["config"]
+    assert policy["granular"]["sandbox_approval"] is False
+    reply = ask("item/tool/requestUserInput", questions=[{"id": "x", "question": "확인해 주세요."}])
+    assert reply["result"]["answers"] == {}
+    decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
+    assert decision["result"]["decision"] == "decline"
 if "상호작용" in prompt:
     assert policy["granular"]["sandbox_approval"] is False
     assert ask("item/commandExecution/requestApproval", threadId="wrong")["error"]
@@ -92,8 +105,12 @@ if "제한시간" in prompt:
     assert answer["result"]["answers"] == {}
 if "취소" in prompt:
     ask("item/commandExecution/requestApproval", command="echo cancelled", cwd=config["cwd"])
+answer = "Codex 답변"
+if "QNA_TEST" in prompt and "이 대화에 다른 질문과 답변" in prompt:
+    assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
+    answer = "격리 DM\n\n**✦ dougle**"
 send(method="item/completed", params={"threadId": thread, "turnId": "turn",
-     "item": {"type": "agentMessage", "text": "Codex 답변"}})
+     "item": {"type": "agentMessage", "text": answer}})
 send(method="turn/completed", params={"threadId": thread, "turn": {"id": "turn", "status": "completed"}})
 sys.stdin.read()
 """
@@ -310,3 +327,155 @@ def test_publish_keeps_claude_preparation_and_confirmation_gates(codex_app):
     confirmed = app.runner.confirm_publish(prepared.id)
     wait(confirmed, lambda: confirmed.closed)
     assert calls()[-1][calls()[-1].index("--resume") + 1] == prepared.session
+
+
+QNA = {"request_id": "CTEST0001:1700000000.000001", "agent": "codex", "input": "QNA_TEST", "source": "3qna 자동화"}
+DM_LINK = "https://marketkurly.slack.com/archives/DTEST001/p1700000001000002"
+
+
+@pytest.fixture
+def qna_app(codex_app, tmp_path, monkeypatch):
+    app, calls = codex_app
+    add_destinations(app)
+    command = tmp_path / "fake dm"
+    log = tmp_path / "deliveries"
+    command.write_text(f"""#!{sys.executable}
+import json, sys, os
+assert len(sys.argv) == 1
+with open({str(log)!r}, 'a') as out:
+    print(json.dumps(json.load(sys.stdin)), file=out)
+print(json.dumps({{"link": os.getenv("FAKE_LINK", {DM_LINK!r})}}))
+""")
+    command.chmod(0o700)
+    monkeypatch.setenv("DOUGLE_SELF_DM_COMMAND", str(command))
+    return app, calls, log
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_one_post(qna_app, agent, monkeypatch):
+    app, calls, log = qna_app
+    if agent == "claude":
+        (log.parent / "gui" / "self-dm-command").write_text(str(log.parent / "fake dm") + "\n")
+        monkeypatch.delenv("DOUGLE_SELF_DM_COMMAND")
+    body = dict(QNA, agent=agent)
+    status, response, _ = request(app, "POST", "/api/qna", body=body)
+    assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
+    assert response["text"] == "격리 DM\n\n**✦ dougle**"
+    assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
+    assert app.runner.agent.name == "codex"
+    for key in ("ask_run", "compose_run"):
+        run = app.runner.runs[response[key]]
+        assert run.unattended and not run.questions and not run.approvals
+        assert not any(event["kind"] == "approval_auto" for event in run.events)
+    if agent == "claude":
+        ask_args, compose_args = calls()
+        for args in (ask_args, compose_args):
+            assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in args[args.index("--append-system-prompt") + 1]
+            assert "ask_user" not in args[args.index("--allowedTools") + 1]
+            assert "ask_user" in args[args.index("--disallowedTools") + 1]
+            assert "slack_send_message" in args[args.index("--disallowedTools") + 1]
+            assert "slack_send_message" not in args[args.index("--allowedTools") + 1]
+        assert "--resume" in compose_args
+    else:
+        assert not calls()
+    app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
+    ask, compose, send = [app.runner.runs[response[key + "_run"]] for key in ("ask", "compose", "send")]
+    assert ask.engine == compose.engine == send.engine == agent
+    assert ask.source == QNA["source"] and compose.parent == send.parent == ask.id
+    assert compose.phase == "compose" and send.phase == "send" and send.status == "done"
+    assert ask.summary()["sends"][0]["permalink"] == DM_LINK and json.loads(send.result) == {"t1": DM_LINK}
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
+    assert request(app, "POST", "/api/qna", body=dict(body, input="changed"))[0] == 409
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_qna_local_only(qna_app):
+    app, _, log = qna_app
+    app.remote_hosts = ("mobile.ts.net",)
+    for headers in ({"Host": "mobile.ts.net"}, {"X-Forwarded-For": "127.0.0.1"}, {"Tailscale-User-Login": "x"},
+                    {"Origin": f"http://127.0.0.1:{app.port}"}, {"Sec-Fetch-Site": "same-origin"}):
+        assert request(app, "POST", "/api/qna", body=QNA, headers=headers)[0] == 403
+    app.token = "secret"
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 401
+    assert not app.runner.runs and not log.exists()
+
+
+def test_qna_rejects_untrusted_settings_and_payload(qna_app, monkeypatch):
+    app, _, log = qna_app
+    for changes in ({"target": "UOTHER"}, {"agent": "other"}, {"source": "other"}, {"request_id": "../x"}):
+        assert request(app, "POST", "/api/qna", body=QNA | changes)[0] == 400
+    app.destinations.change("add", {"type": "user", "name": "두 번째", "target": "UOTHER", "self": True})
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
+    monkeypatch.setenv("DOUGLE_SELF_DM_COMMAND", "relative --flag")
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 503
+    assert not app.runner.runs and not log.exists()
+
+
+@pytest.mark.parametrize("unsafe", ["unsigned", "write"])
+def test_qna_no_delivery(qna_app, monkeypatch, unsafe):
+    app, _, log = qna_app
+    if unsafe == "write":
+        monkeypatch.setenv("FAKE_SLACK_WRITE", "1")
+    response = request(app, "POST", "/api/qna", body=dict(QNA, input="서명 없음"))
+    assert response[1]["error"] == ("qna_run_failed" if unsafe == "write" else "slack_signature_required")
+    assert not log.exists()
+
+
+def test_qna_no_retry_after_bad_receipt(qna_app, monkeypatch):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_LINK", DM_LINK.replace("/D", "/C"))
+    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (502, {"error": "delivery_uncertain"})
+    app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
+    assert len(log.read_text().splitlines()) == 1
+    ask, compose, send = sorted(app.runner.runs.values(), key=lambda run: run.created)
+    assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain" and send.status == "failed"
+
+
+def test_qna_waits_for_manual_and_rejects_duplicate(qna_app, monkeypatch):
+    app, _, log = qna_app
+    manual = app.runner.start("ask", "취소")
+    waiting = threading.Event()
+    original = app.runner.slot.wait_for
+
+    def observe(*args):
+        waiting.set()
+        return original(*args)
+
+    monkeypatch.setattr(app.runner.slot, "wait_for", observe)
+    responses = []
+    worker = threading.Thread(target=lambda: responses.append(request(app, "POST", "/api/qna", body=QNA)))
+    worker.start()
+    assert waiting.wait(3) and worker.is_alive() and not log.exists()
+    app.runner.cancel(manual.id)
+    duplicate = request(app, "POST", "/api/qna", body=QNA)
+    worker.join(5)
+    assert sorted([responses[0][0], duplicate[0]]) in ([200, 409], [200, 200])
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_qna_manual_wait_timeout(qna_app, monkeypatch):
+    app, _, log = qna_app
+    monkeypatch.setattr("dougle_gui.runs.QNA_WAIT_SECONDS", 0)
+    manual = app.runner.start("ask", "취소")
+    try:
+        assert request(app, "POST", "/api/qna", body=QNA)[:2] == (503, {"error": "qna_wait_timeout"})
+        assert not log.exists() and not manual.cancel_requested
+    finally:
+        app.runner.cancel(manual.id)
+        wait(manual, lambda: manual.closed)
+
+
+def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
+    app, _, log = qna_app
+    compose = app.runner.compose_slack
+
+    def change_destination(run_id):
+        entry = next(d for d in app.destinations.list()["destinations"] if d["self"])
+        app.destinations.change("remove", entry)
+        app.destinations.change("add", {"name": "다른 DM", "type": "user", "self": True, "target": "UOTHER"})
+        return compose(run_id)
+
+    monkeypatch.setattr(app.runner, "compose_slack", change_destination)
+    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (409, {"error": "qna_settings_changed"})
+    assert not log.exists()

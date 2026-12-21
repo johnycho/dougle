@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, account, bot
+from . import __version__, account, bot, qna
 from .account import AccountError
 from .bot import BotError, bot_status
 from .destinations import Destinations
@@ -296,14 +296,17 @@ def make_handler(app: App):
             return hmac.compare_digest(given.encode(), app.token.encode())
 
         def _body(self) -> dict:
-            length = int(self.headers.get("Content-Length") or 0)
+            lengths = self.headers.get_all("Content-Length") or ["0"]
+            if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,12}", lengths[0]) or "Transfer-Encoding" in self.headers:
+                raise RunError("invalid_length")
+            length = int(lengths[0])
             if length > MAX_BODY:
                 raise RunError("body_too_large", 413)
             if (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
                 raise RunError("json_required", 415)
             try:
                 data = json.loads(self.rfile.read(length) or b"{}")
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:
                 raise RunError("invalid_json") from exc
             if not isinstance(data, dict):
                 raise RunError("invalid_json")
@@ -504,6 +507,15 @@ def make_handler(app: App):
             if not self._authorized({}):
                 return self._error(HTTPStatus.UNAUTHORIZED, "invalid_token")
             try:
+                if url.path == "/api/qna":
+                    # Serve also connects over loopback. Only a direct local client may trigger automatic delivery.
+                    if (self.client_address[0] != "127.0.0.1"
+                            or self.headers.get_all("Host") != [f"127.0.0.1:{app.port}"]
+                            or any(k.lower().startswith(("x-forwarded-", "tailscale-", "sec-fetch-"))
+                                   or k.lower() in ("origin", "referer", "forwarded", "via", "x-real-ip")
+                                   for k in self.headers)):
+                        raise RunError("local_only", 403)
+                    return self._json(200, qna.execute(app.runner, app.destinations, self._body()))
                 data = self._body()
                 if url.path == "/api/agent-settings":
                     preferences = app.runner.set_agent_preferences(data.get("agent"), data.get("model"))

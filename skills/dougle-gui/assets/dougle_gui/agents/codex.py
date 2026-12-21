@@ -11,6 +11,18 @@ from pathlib import Path
 from .base import AgentEvent, AgentRun
 
 
+def _slack_write_available(servers: list) -> bool:
+    # Slack may be its own MCP server or part of a shared app server. Allow only recognizable reads.
+    for server in servers:
+        for tool in server.get("tools") or {}:
+            name = tool.lower()
+            if "slack" in server.get("name", "").lower() or "slack" in name:
+                action = name.rsplit("slack_", 1)[-1]
+                if not action.startswith(("read_", "get_", "list_", "search_", "fetch_", "find_")):
+                    return True
+    return False
+
+
 class CodexAdapter:
     name = "codex"
 
@@ -36,7 +48,7 @@ class CodexAdapter:
         args = [binary, "app-server", "--listen", "stdio://"]
         question_server = (settings.get("mcp_config") or {}).get("mcpServers", {}).get("dougle_gui")
         mcp_config = {}
-        if question_server:
+        if question_server and not settings.get("qna"):
             question_env = {k: v for k, v in question_server["env"].items() if k != "DOUGLE_GUI_APPROVAL_URL"}
             connection = {
                 "command": sys.executable,
@@ -52,7 +64,7 @@ class CodexAdapter:
         policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
                                "request_permissions": False, "mcp_elicitations": False}} if question_server else "never"
         return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
-                                    "model": settings.get("model"),
+                                    "qna": settings.get("qna"), "model": settings.get("model"),
                                     "approvalPolicy": policy, "sandbox": {
                                         "type": "workspaceWrite", "writableRoots": roots, "networkAccess": False,
                                         "excludeTmpdirEnvVar": False, "excludeSlashTmp": False,
@@ -77,6 +89,8 @@ class CodexAdapter:
         policy = interaction["approvalPolicy"]
         session = interaction["session"]
         thread = turn = None
+        pages = set()
+        has_question_tool = False
         request(1, "initialize", {"clientInfo": {"name": "dougle_gui", "version": "1"},
                                   "capabilities": {"experimentalApi": True}})
         for line in process.stdout:
@@ -126,7 +140,9 @@ class CodexAdapter:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
                         return
                     yield AgentEvent("session", {"session_id": thread})
-                    if policy == "never":
+                    if interaction.get("qna"):
+                        request(4, "mcpServerStatus/list", {"threadId": thread})
+                    elif policy == "never":
                         start_turn()
                     else:
                         request(4, "mcpServerStatus/list", {"threadId": thread, "serverName": "dougle_gui"})
@@ -134,8 +150,19 @@ class CodexAdapter:
                     turn = (result.get("turn") or {}).get("id")
                 elif request_id == 4:
                     servers = result.get("data") or []
-                    if not any(server.get("name") == "dougle_gui" and set(server.get("tools") or {}) == {"ask_user"}
-                               for server in servers):
+                    has_question_tool |= any(server.get("name") == "dougle_gui"
+                                             and set(server.get("tools") or {}) == {"ask_user"} for server in servers)
+                    if interaction.get("qna"):
+                        cursor = result.get("nextCursor")
+                        if (not isinstance(result.get("data"), list) or _slack_write_available(servers)
+                                or cursor in pages):
+                            yield AgentEvent("result", {"is_error": True, "result": "Slack 읽기 전용 설정을 확인해 주세요."})
+                            return
+                        if cursor:
+                            pages.add(cursor)
+                            request(4, "mcpServerStatus/list", {"threadId": thread, "cursor": cursor})
+                            continue
+                    if not interaction.get("qna") and policy != "never" and not has_question_tool:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
                         return
                     start_turn()

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dougle_gui.approval_mcp import ASK_TOOL, PROMPT_TOOL, handle
+from dougle_gui.approval_mcp import ASK_TOOL, PROMPT_TOOL, answer_text, handle
 from dougle_gui.runs import GUI_NOTE_ASK, RunError, Runner, restore
 
 from .helpers import request
@@ -275,3 +275,31 @@ def test_restored_run_closes_an_open_question():
                    "events": [{"kind": "question", "id": "12345678", "question": "q", "choices": []}]})
     assert run.status == "interrupted"
     assert {"kind": "question_done", "id": "12345678", "answer": None, "reason": "run_ended"} in run.events
+
+def test_qna_internal_requests_never_prompt_or_auto_approve(server):
+    app, _ = server
+    runner = app.runner
+    runner.set_auto_approve(True)
+    with runner.qna_flow("claude"):
+        run = runner.start("ask", "SLOW")
+        try:
+            body = {"run": run.id, "secret": run.secret}
+            path = "/api/internal/questions"
+            assert request(app, "POST", path, body=dict(body, secret="wrong", question="q"))[0] == 403
+            status, reply, _ = request(app, "POST", path, body=dict(body, question="질문입니다."))
+            assert status == 200 and reply == {"answered": False, "reason": "unattended"}
+            assert "부족한 정보를 답변에 명시" in answer_text(reply)
+            status, reply, _ = request(app, "POST", "/api/internal/approvals", body=dict(body, tool="Bash"))
+            assert status == 200 and reply["behavior"] == "deny"
+            assert not run.questions and not run.approvals
+        finally:
+            runner.cancel(run.id)
+            with run.cond:
+                assert run.cond.wait_for(lambda: run.closed, 5)
+
+    manual = runner.start("ask", "SLOW", source="3qna 자동화")
+    try:
+        assert not manual.unattended
+        assert runner.request_approval(manual.id, manual.secret, "Bash", {})["behavior"] == "allow"
+    finally:
+        runner.cancel(manual.id)

@@ -131,6 +131,8 @@ https://github.com/thisisnew/dougle 저장소의 skills/에 있는
 
 [0.8.29 개선 내역과 검증·회사 적용 절차](docs/improvement-2026-11-09/PROGRESS.md): 비용 계측, 범위 읽기, 근거 연결, 게시 보존 검사와 고정 질문 평가를 정리했습니다.
 
+0.8.98에서는 같은 PC의 봇이 GUI에 한 번 요청하면 선택한 Claude Code 또는 Codex가 조사부터 질문자용 답변 정리까지 맡습니다. GUI는 서명을 확인한 뒤 별도로 지정한 전송 프로그램으로 **내 DM**에만 보냅니다. 설정 방법과 중복 전송 방지 기준은 [로컬 3qna 자동화](skills/dougle-gui/README.md#로컬-3qna-자동화)를 참고하세요.
+
 0.8.97에서는 GUI 왼쪽 아래 상태 카드를 펼치면 선택한 에이전트의 CLI 버전과 모델을 확인할 수 있습니다. 에이전트 행의 **설정**에서 Claude Code 또는 Codex를 선택하고 모델 ID를 저장하세요. ID를 비워 두면 해당 CLI의 기본 모델을 사용합니다.
 
 0.8.96에서는 GUI의 에이전트·모델 설정에서 Claude Code 또는 Codex를 골라 더글 작업을 실행할 수 있습니다. 공유와 Slack 답변 정리·전송은 Claude CLI를 사용합니다. 호스트별로 스킬을 찾는 방법과 도구 요구 사항은 [호스트별 설치 안내](docs/skills/install.md)에 정리했습니다.

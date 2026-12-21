@@ -104,6 +104,8 @@ def ask_gui(tool_name: str, tool_input: dict) -> dict:
 def answer_text(answer: dict) -> str:
     if answer.get("answered") and isinstance(answer.get("answer"), str):
         return f"사용자가 GUI에서 답했습니다: {answer['answer']}"
+    if answer.get("reason") == "unattended":
+        return "무인 자동 Q&A에서는 사용자에게 질문하지 마세요. 확인한 사실과 부족한 정보를 답변에 명시해 주세요."
     reason = NO_ANSWER_REASON.get(str(answer.get("reason")), "응답 없음")
     return NO_ANSWER.format(reason=reason)
 

@@ -138,7 +138,7 @@ elif "--no-session-persistence" in args:
     out({{"type": "result", "subtype": "success", "result":
          '{{"t1": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}'}})
     sys.exit(0)
-if "Codex 답변" in prompt and "이 대화에 다른 질문과 답변" in prompt:
+if ("Codex 답변" in prompt or "QNA_TEST" in prompt) and "이 대화에 다른 질문과 답변" in prompt:
     out({{"type": "result", "subtype": "success", "result": "격리 DM\\n\\n**✦ dougle**"}})
     sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
