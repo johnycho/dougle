@@ -9,6 +9,8 @@ Always use respectful Korean 존댓말 in explanations, confirmations, follow-up
 
 Use the current AI session and its existing tools. Do not install a runtime, start a server, run a Dougle executable or launch another AI. Read [the organization protocol](references/organization.md) and [record rules](references/records.md) before any change. For a fetched package, or when any sharing binding exists (removal notes), also read [the sharing protocol](references/sharing.md); for a fetched package also read [ordered merge decisions](references/merge.md). Only Dougle's local memory files under the common user store may be written. Company code, documents, DBs and other business originals are never modified or deleted, and remote repositories are never written; removing an imported package does not unpublish it for anyone else. Previously shared items leave a team package only when the user later selects them in a publish comparison and confirms.
 
+Use the shared [host integration contract](../dougle-ask/references/host-integration.md) for tool mapping. A memory write must be supported and authorized by the host; if not, report the removal as incomplete.
+
 ## Resolve exactly what to remove
 
 Act only on an explicit removal request. Resolve each target to an exact record: a source by its record ID (qualified legacy IDs such as `old~S001` stay qualified), a fetched package by its sharing binding (repository identity, branch, package path and project ID). Copy IDs exactly from the request or the store; never match by a similar title, folder basename or display name. If a target is missing or ambiguous, ask once with concrete options instead of guessing. Report targets that were not found; never widen the scope to related sources, other packages or the whole store.

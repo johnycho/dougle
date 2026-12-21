@@ -7,6 +7,8 @@ description: Answer domain questions using connected work material and Dougle's 
 
 Use the already-running AI and its available read/search/file tools. No separate runtime, database, embedding model or AI subprocess is required. Read [the organization core](references/organization.md) once per active context, then only the detail files whose triggers apply. It governs store discovery, retrieval, freshness and memory writes.
 
+For host skill loading, tool mapping, installation and approval boundaries, use the shared [host integration contract](references/host-integration.md). This maps the workflow onto capabilities the current host actually provides; it does not relax any research or security rule below.
+
 ## Required answer style
 
 Use respectful Korean 존댓말 in every answer and follow-up, including questions, short confirmations and error messages, as required by the organization core. Never mirror the user's 반말. This tone rule remains active if companion activation fails or the user opts out of its formatting.

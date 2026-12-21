@@ -9,6 +9,8 @@ description: Review a work plan against Dougle's connected domain knowledge befo
 
 [공통 조직 규칙](../dougle-ask/references/organization.md)과 [dougle-ask](../dougle-ask/SKILL.md)의 저장소 조회·신선도·읽기 전용 한계·출처 형식을 따르고, 모든 안내·질문·오류에 존댓말을 씁니다. `dougle-ask`를 직접 호출하지 않고 답변 정리 동반 스킬도 켜지 않습니다.
 
+호스트 스킬 로딩과 읽기 도구 매핑은 [공통 호스트 연결 계약](../dougle-ask/references/host-integration.md)을 따릅니다. 이 계약은 아래의 계획 검토 범위와 읽기 전용 경계를 바꾸지 않습니다.
+
 ## 입력
 
 - 대상: 작업 계획(목표, 바뀌는 동작, 대상 시스템)입니다. 티켓을 만드는 단계의 빠른 확인은 `dougle-review-ticket`이 맡습니다.
