@@ -182,12 +182,16 @@ def test_agent_and_model_preferences_apply_to_new_runs_and_keep_followups(codex_
     ]}), encoding="utf-8")
     monkeypatch.setenv("CODEX_HOME", str(cache.parent))
     path = "/api/agent-settings"
-    assert request(app, "GET", path)[1]["model_options"]["codex"] == ["gpt-test-codex"]
+    options = [{"id": "gpt-test-codex", "label": "gpt-test-codex"}]
+    assert request(app, "GET", path)[1]["model_options"]["codex"] == options
     assert request(app, "POST", path, body={"agent": "codex", "model": "--bad"})[:2] == (
         400, {"error": "invalid_model"},
     )
     monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test-codex")
-    assert request(app, "POST", path, body={"agent": "codex", "model": "gpt-test-codex"})[0] == 200
+    status, saved, _ = request(app, "POST", path, body={"agent": "codex", "model": "gpt-test-codex"})
+    assert status == 200 and saved["model_options"]["codex"] == options
+    cache.unlink()
+    assert request(app, "GET", path)[1]["model_options"]["codex"] == options
     original = start(app, "합성 질문")
     wait(original, lambda: original.closed)
     assert original.status == "done" and original.model == "gpt-test-codex"
@@ -229,7 +233,7 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
     monkeypatch.setattr(account, "gh_accounts", lambda: [])
     monkeypatch.setattr(account, "aws_identity", lambda: None)
     monkeypatch.setattr(account, "slack_connector", lambda path: "ok" if path == app.runner.claude_bin else "missing")
-    codex = {"path": app.runner.adapters["codex"].binary, "version": "0.121.0-beta.2", "model": None}
+    codex = {"path": app.runner.adapters["codex"].binary, "version": "0.121.0-beta.2", "model": None, "model_label": None}
     claude = {"path": app.runner.claude_bin, "version": "2.1.43", "model": None}
 
     status, config, _ = request(app, "GET", "/api/config")
@@ -242,7 +246,7 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
     assert request(app, "GET", settings)[1]["agent_status"] == codex
     status, saved, _ = request(app, "POST", settings, body={"agent": "claude", "model": "claude-sonnet-5-5"})
     assert status == 200 and saved["agent"] == "claude"
-    assert saved["agent_status"] == claude | {"model": "claude-sonnet-5-5"}
+    assert saved["agent_status"] == claude | {"model": "claude-sonnet-5-5", "model_label": "Sonnet 5.5"}
     assert request(app, "GET", "/api/config")[1]["agent_status"] == saved["agent_status"]
     assert request(app, "POST", settings, body={"agent": "claude", "model": ""})[0] == 400
     assert request(app, "GET", settings)[1]["agent_status"] == saved["agent_status"]
@@ -265,7 +269,8 @@ def test_agent_status_distinguishes_a_missing_cli_from_an_unknown_version(codex_
         monkeypatch.setattr(subprocess, "run", version)
     status, config, _ = request(app, "GET", "/api/config")
     assert status == 200 and config["agent"] == "codex"
-    assert config["agent_status"] == {"path": None if failure == "missing" else binary, "version": None, "model": None}
+    assert config["agent_status"] == {"path": None if failure == "missing" else binary, "version": None,
+                                      "model": None, "model_label": None}
 
 
 def test_codex_approvals_questions_and_resume(codex_app):
@@ -788,6 +793,86 @@ def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch):
     assert len(log.read_text().splitlines()) == 2 * (len(destination) + 1)
 
 
+@pytest.mark.parametrize("failed_write", ["parent", "child"])
+def test_manual_receipt_write_failure_blocks_retry_after_restart(qna_app, monkeypatch, failed_write):
+    app, _, self_log = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    log = install_manual(app)
+    store = app.runner.store
+    write = store.write
+
+    def fail_result(data, *, required=False):
+        if log.exists() and (data["id"] == ask.id) == (failed_write == "parent"):
+            assert required
+            raise OSError("private path")
+        write(data, required=required)
+
+    monkeypatch.setattr(store, "write", fail_result)
+    data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
+    url = f"/api/runs/{ask.id}/slack-send"
+    sent = request(app, "POST", url, body=data)[1]
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "failed" and app.runner.active() is None
+    assert run.events[-1]["status"] == "failed" and not run.events[-2]["ok"]
+    assert "저장하지 못했습니다" in run.events[-3]["text"] and "private path" not in str(run.events)
+    record, = ask.summary()["sends"]
+    assert record["kind"] == "slack_send_uncertain" and record["error"] == "delivery_result_unavailable"
+    assert record["permalink"] == json.loads(run.result)["t1"]
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
+    app.runner = Runner(workdir=app.runner.workdir, store=store, agent_name="codex")
+    error = "delivery_uncertain" if failed_write == "parent" else "already_sent"
+    assert request(app, "POST", url, body=data)[:2] == (409, {"error": error})
+    assert len(log.read_text().splitlines()) == 1 and not self_log.exists()
+
+
+def test_self_dm_receipt_write_failure_keeps_claim(qna_app, monkeypatch):
+    app, _, log = qna_app
+    write = app.runner.store.write
+
+    def fail_parent(data, *, required=False):
+        if log.exists() and data["phase"] == "run":
+            assert required
+            raise OSError
+        write(data, required=required)
+
+    monkeypatch.setattr(app.runner.store, "write", fail_parent)
+    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (503, {"error": "qna_unavailable"})
+    send, = [run for run in app.runner.runs.values() if run.phase == "send"]
+    assert send.closed and send.status == "failed"
+    app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
+    assert len(log.read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_manual_duplicate_receipt_and_cancellation(qna_app, monkeypatch, cancel):
+    app, _, _ = qna_app
+    ask = start(app, "합성 질문")
+    wait(ask, lambda: ask.closed)
+    install_manual(app)
+    attempts = []
+
+    def deliver(run, target, *, self_only):
+        assert not self_only
+        attempts.append(target["key"])
+        if cancel:
+            run.cancel_requested = True
+            return None
+        return DM_LINK
+
+    monkeypatch.setattr(personal_slack, "deliver", deliver)
+    data = {"destinations": [d["id"] for d in app.destinations.list()["destinations"]], "text": "본문\n**✦ dougle**"}
+    sent = request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[1]
+    run = app.runner.runs[sent["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == ("cancelled" if cancel else "failed")
+    assert attempts == (["t1"] if cancel else ["t1", "t2"])
+    assert json.loads(run.result) == {"t1": None if cancel else DM_LINK, "t2": None}
+    assert ask.summary()["sends"][1]["error"] == ("cancelled" if cancel else "no_confirmed_receipt")
+
+
 def test_codex_without_browser_never_uses_self_command(qna_app):
     app, _, log = qna_app
     ask = start(app, "합성 질문")
@@ -855,7 +940,8 @@ def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
     log = install_manual(app)
     deliver, command = personal_slack.deliver, personal_slack.command
 
-    def slow_send(run, target):
+    def slow_send(run, target, *, self_only):
+        assert not self_only
         entered.set()
         assert release.wait(5)
         return deliver(run, target)
@@ -879,8 +965,15 @@ def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
     assert run.status == "done" and not self_log.exists() and not calls() and len(log.read_text().splitlines()) == 1
 
 
-@pytest.mark.parametrize("saved", ["opus", "claude-3-5-sonnet-20241022"])
-def test_claude_options_preserve_saved_preferences(codex_app, saved):
+@pytest.mark.parametrize(("saved", "label"), [
+    ("opus", None),
+    ("claude-3-5-sonnet-20241022", "Sonnet 3.5"),
+    ("claude-opus-5-5-20260101", "Opus 5.5 (20260101)"),
+    ("claude-5.5-opus", "Opus 5.5 (claude-5.5-opus)"),
+    ("claude-sonnet-4-20250514", "Sonnet 4"),
+    ("claude-opus-5-5", "Opus 5.5"),
+])
+def test_claude_options_preserve_saved_preferences(codex_app, saved, label):
     app, _ = codex_app
     path = app.runner.preferences_path
     path.parent.mkdir(exist_ok=True, parents=True)
@@ -888,8 +981,18 @@ def test_claude_options_preserve_saved_preferences(codex_app, saved):
     path.write_text(raw)
     runner = Runner(claude_bin=app.runner.claude_bin, preferences_path=path)
     settings = runner.agent_preferences()
-    assert settings["model_options"]["claude"] == [
-        "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+    expected = [
+        {"id": "claude-opus-5-5", "label": "Opus 5.5"},
+        {"id": "claude-sonnet-5-5", "label": "Sonnet 5.5"},
+        {"id": "claude-haiku-5-5", "label": "Haiku 5.5"},
+        {"id": "claude-fable-5-2", "label": "Fable 5.2"},
+    ]
+    if label and saved != "claude-opus-5-5":
+        expected.append({"id": saved, "label": label})
+    assert settings["model_options"]["claude"] == expected
+    assert app.agent_status("claude", saved)["model_label"] == label
+    with pytest.raises(RunError, match="invalid_model"):
+        runner.set_agent_preferences("claude", "claude-opus-5-5-20260102")
     assert settings["models"]["claude"] == saved and path.read_text() == raw
     if saved == "opus":
         with pytest.raises(RunError, match="invalid_model"):

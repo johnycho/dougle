@@ -12,7 +12,10 @@ function modelSelect() {
 
 const initial = {
   agent: 'claude', models: { claude: 'sonnet', codex: 'gpt-test' },
-  model_options: { claude: ['sonnet', 'claude-opus-5-5', 'claude-fable-5-2'], codex: ['gpt-test', 'gpt-new'] },
+  model_options: {
+    claude: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-fable-5-2', label: 'Fable 5.2' }],
+    codex: ['gpt-test', 'gpt-new'].map(id => ({ id, label: id })),
+  },
   available: { claude: true, codex: true }, agent_locked: false,
 };
 
@@ -75,9 +78,11 @@ it('offers no selectable version with no models and disables saving for a missin
 });
 
 it('keeps unlisted saved IDs per agent, reloads on reopen and saves the selected version', async () => {
-  const saved = { ...initial, models: { ...initial.models, claude: 'claude-3-5-sonnet-20241022' } };
+  const legacy = { id: 'claude-3-5-sonnet-20241022', label: 'Sonnet 3.5' };
+  const saved = { ...initial, models: { ...initial.models, claude: legacy.id },
+    model_options: { ...initial.model_options, claude: [...initial.model_options.claude, legacy] } };
   vi.mocked(api).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved)
-    .mockResolvedValueOnce({ ...saved, models: { ...saved.models, claude: 'claude-opus-5-5' } });
+    .mockResolvedValueOnce({ ...initial, models: { ...saved.models, claude: 'claude-opus-5-5' } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
   const details = container.querySelector('details')!;
   details.open = true;
@@ -116,10 +121,28 @@ it('requires explicit Codex selection without changing an unset model', async ()
 });
 
 it('preserves an explicitly saved Codex model outside the CLI list', async () => {
-  vi.mocked(api).mockResolvedValueOnce({ ...initial, agent: 'codex', models: { codex: 'custom' } });
+  vi.mocked(api).mockResolvedValueOnce({ ...initial, agent: 'codex', models: { codex: 'custom' },
+    model_options: { ...initial.model_options, codex: [...initial.model_options.codex, { id: 'custom', label: 'custom' }] } });
   const { container } = render(<AgentSettings onUpdate={vi.fn()}>Codex</AgentSettings>);
   container.querySelector('details')!.open = true;
   await screen.findByRole('combobox', { name: 'Model' });
   expect(modelSelect().value).toBe('custom');
   expect(modelSelect().textContent).not.toContain('CLI 기본 모델');
+});
+
+it('distinguishes a dated version from the default and saves its exact ID', async () => {
+  const dated = { id: 'claude-opus-5-5-20260101', label: 'Opus 5.5 (20260101)' };
+  const saved = { ...initial, models: { claude: dated.id },
+    model_options: { ...initial.model_options, claude: [...initial.model_options.claude, dated] } };
+  vi.mocked(api).mockResolvedValueOnce(saved).mockResolvedValueOnce(saved);
+  const { container } = render(<AgentSettings onUpdate={vi.fn()}>Claude Code</AgentSettings>);
+  container.querySelector('details')!.open = true;
+  await screen.findByRole('combobox', { name: 'Model' });
+  const model = modelSelect();
+  expect(model.value).toBe(dated.id);
+  expect(screen.getByRole('option', { name: 'Opus 5.5' })).toHaveProperty('value', 'claude-opus-5-5');
+  expect(screen.getByRole('option', { name: dated.label })).toHaveProperty('selected', true);
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+  await screen.findByRole('status');
+  expect(api).toHaveBeenLastCalledWith('/api/agent-settings', { body: { agent: 'claude', model: dated.id } });
 });

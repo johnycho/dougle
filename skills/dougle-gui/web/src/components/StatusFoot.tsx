@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorCode, message, type Err } from '../lib/api';
-import { AGENT_LABELS, AgentSettings, modelLabel, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
+import { AGENT_LABELS, AgentSettings, type Agent, type AgentStatus, type Preferences } from './AgentSettings';
 import { CheckingText, RunningIcon } from './ui';
 
 // ---- sidebar footer: approvals, accounts, plugin, environment -------------
@@ -105,7 +105,7 @@ export function StatusFoot() {
   const [awsBusy, setAwsBusy] = useState(false);
   const [slackBusy, setSlackBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginRequest: 0, loaded: false,
+  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginRequest: 0, pluginAt: 0, loaded: false,
     awsPoll: 0 as ReturnType<typeof setInterval> | 0, slackPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
   const panelRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -121,12 +121,12 @@ export function StatusFoot() {
 
   const updateAgent = (settings: Preferences) => {
     agentRevision.current += 1;
-    if (data?.cfg.agent !== settings.agent) void pluginBadge();
     setData(d => d && { ...d, who: { ...d.who, agent: settings.agent, slack: settings.slack ?? (d.cfg.agent === settings.agent ? d.who.slack : undefined) }, cfg: { ...d.cfg, agent: settings.agent, agent_status: settings.agent_status } });
   };
 
   const pluginBadge = async () => {
-    if (!r.loaded || r.pluginBusy) return;
+    if (r.pluginBusy) return;
+    r.pluginAt = Date.now();
     const request = ++r.pluginRequest;
     let st: PluginState;
     try { st = await api<PluginState>('/api/plugin'); }
@@ -170,7 +170,6 @@ export function StatusFoot() {
     setSlackBusy(r.slackPolling);
     setSwitching(false);
     setOverview(null);
-    pluginBadge();
     envStatus();
   };
 
@@ -186,22 +185,25 @@ export function StatusFoot() {
   refs.current = { whoami, refreshWhoami, pluginBadge };
   useEffect(() => {
     refs.current.whoami();
-    const onVisible = () => refs.current.refreshWhoami(false);
-    const onFocus = () => refs.current.refreshWhoami(false);
-    const minute = setInterval(() => refs.current.refreshWhoami(true), 60000);
-    // The badge checks again every minute, so a released version shows up without a reload.
-    const pluginMinute = setInterval(() => refs.current.pluginBadge(), 60000);
-    const pluginVisible = () => { if (!document.hidden) refs.current.pluginBadge(); };
-    document.addEventListener('visibilitychange', onVisible);
-    document.addEventListener('visibilitychange', pluginVisible);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      clearInterval(minute); clearInterval(pluginMinute);
-      document.removeEventListener('visibilitychange', onVisible);
-      document.removeEventListener('visibilitychange', pluginVisible);
-      window.removeEventListener('focus', onFocus);
+    refs.current.pluginBadge();
+    const onReturn = () => {
+      if (document.hidden) return;
+      refs.current.refreshWhoami(false);
+      // Visibility and focus often fire together when returning to the window.
+      if (Date.now() - r.pluginAt >= 15000) refs.current.pluginBadge();
     };
-  }, []);
+    const minute = setInterval(() => {
+      refs.current.refreshWhoami(true);
+      refs.current.pluginBadge();
+    }, 60000);
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      clearInterval(minute);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [r]);
 
   // The AWS session's end, counted down every minute.
   const expires = data?.who.aws?.expires;
@@ -251,7 +253,7 @@ export function StatusFoot() {
   const cliVersion = !cli ? '알 수 없음' : !cli.path ? 'CLI 없음' : cli.version ? `v${cli.version}` : '알 수 없음';
   const model = cli?.model || '';
   const name = agent === 'claude' ? 'Claude' : AGENT_LABELS[agent];
-  const displayModel = modelLabel(agent, model) || (agent === 'claude' ? '버전 선택' : '모델 선택');
+  const displayModel = cli?.model_label || (agent === 'claude' ? '버전 선택' : '모델 선택');
   const settingsLabel = `Agent 설정, ${name} ${cliVersion}, Model ${displayModel}`;
   const agentDot = <i className={`dot ${agentTone}`} />;
   const agentCells = (
@@ -260,7 +262,7 @@ export function StatusFoot() {
         <b>{name}</b> <span className="agent-version">{cliVersion}</span>
       </span>
       <span className="agent-model-row">
-        <span>Model</span><span className="agent-model" title={modelLabel(agent, model) ? model : displayModel}>{displayModel}</span>
+        <span>Model</span><span className="agent-model" title={cli?.model_label ? model : displayModel}>{displayModel}</span>
       </span>
     </>
   );

@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.client import HTTPException
 from pathlib import Path
 
@@ -733,7 +733,7 @@ class Runner:
     def _agent_preferences(self) -> dict:
         return {"agent": self.agent.name, "models": dict(self.models), "agent_locked": self.agent_locked,
                 "available": {name: adapter.executable() is not None for name, adapter in self.adapters.items()},
-                "model_options": agent_settings.model_options()}
+                "model_options": agent_settings.model_options(self.models)}
 
     def set_agent_preferences(self, name, model) -> dict:
         if not isinstance(name, str) or name not in self.adapters:
@@ -745,9 +745,8 @@ class Runner:
                 raise RunError("another_run_active", 409)
             if self.agent_locked and name != self.agent.name:
                 raise RunError("agent_locked", 409)
-            if name == "claude" and model not in agent_settings.CLAUDE_MODELS:
-                if model != self.models.get(name) or not agent_settings.CLAUDE_VERSIONED.fullmatch(model):
-                    raise RunError("invalid_model")
+            if name == "claude" and model not in agent_settings.claude_options(self.models.get(name)):
+                raise RunError("invalid_model")
             adapter = self.adapters[name]
             if adapter.executable() is None:
                 raise RunError(f"{name}_not_found", 503)
@@ -1057,29 +1056,63 @@ class Runner:
         threading.Thread(target=self._personal_worker, args=(parent, run, targets), daemon=True).start()
         return run
 
-    def _personal_worker(self, parent, run, targets):
-        links = {}
+    def _personal_worker(self, parent, run, targets, *, self_only=False):
+        links = {target["key"]: None for target in targets}
+        storage_error = None
         for target in targets:
-            link = personal_slack.deliver(run, target)
+            link = None
+            if not run.cancel_requested and storage_error is None:
+                link = personal_slack.deliver(run, target, self_only=self_only)
             if link in links.values():
                 link = None
+            links[target["key"]] = link
             with parent.cond:
                 record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
+                if storage_error:
+                    record["error"] = "delivery_not_attempted"
+                    continue
                 if link:
                     record.update(kind="slack_send", channel=target["channel"], parts=1, permalink=link, duplicate=False)
                     record.pop("error")
                 else:
                     record["error"] = "cancelled" if run.cancel_requested else "no_confirmed_receipt"
-                links[target["key"]] = link
-                self.store.save(parent)
-        run.result = json.dumps(links)
-        run.status = "cancelled" if run.cancel_requested else "done" if all(links.values()) else "failed"
-        run.finished = time.time()
-        run.emit({"kind": "result", "text": run.result, "ok": run.status == "done"})
-        run.emit({"kind": "exit", "code": None, "status": run.status, "finished": run.finished})
-        self.store.save(run)
+                try:
+                    self.store.save(parent, required=True)
+                except OSError as exc:
+                    # Keep the receipt for diagnosis and the durable reservation for duplicate prevention.
+                    record.update(kind="slack_send_uncertain", error="delivery_result_unavailable")
+                    storage_error = exc
+
+        def completion() -> Run:
+            status = "cancelled" if run.cancel_requested else "done" if all(links.values()) else "failed"
+            completed = replace(run, events=list(run.events), result=json.dumps(links), finished=time.time(),
+                                status="failed" if storage_error else status)
+            if storage_error:
+                completed.emit({"kind": "stderr", "text": "Slack 전송 결과를 저장하지 못했습니다. 재전송 전에 Slack을 확인해 주세요."})
+            completed.emit({"kind": "result", "text": completed.result, "ok": completed.status == "done"})
+            completed.emit({"kind": "exit", "code": run.process.returncode if run.process else None,
+                            "status": completed.status, "finished": completed.finished})
+            return completed
+
+        # Polling clients can read status without the condition. Publish completion only after the write.
+        with run.cond:
+            completed = completion()
+            try:
+                self.store.save(completed, required=True)
+            except OSError as exc:
+                if storage_error is None:
+                    # The send panel reads the parent's records, even if the child failed.
+                    with parent.cond:
+                        record.update(kind="slack_send_uncertain", error="delivery_result_unavailable")
+                storage_error = exc
+                completed = completion()
+            run.result, run.finished, run.last_activity = completed.result, completed.finished, completed.last_activity
+            run.events, run.status, run.closed = completed.events, completed.status, True
+            run.cond.notify_all()
         with self.slot:
             self.slot.notify_all()
+        if self_only and storage_error:
+            raise storage_error
 
     def send_summary_image(self, parent: Run, target: dict, token: str, png: bytes, resend: bool) -> Run:
         if not slack_signature.signed(target["text"]):
@@ -1122,22 +1155,7 @@ class Runner:
             self.store.save(run, required=True)
             self.runs[run.id] = run
             self._trim()
-        link = personal_slack.deliver(run, target, self_only=True)
-        with parent.cond:
-            record = next(e for e in parent.events if e.get("delivery_id") == f"mcp-{run.id}-{target['key']}")
-            if link:
-                record.update(kind="slack_send", channel=target["channel"], parts=1, permalink=link, duplicate=False)
-                record.pop("error")
-            else:
-                record["error"] = "no_confirmed_receipt"
-        run.result = json.dumps({target["key"]: link})
-        run.status = "done" if link else "cancelled" if run.cancel_requested else "failed"
-        run.finished = time.time()
-        run.emit({"kind": "result", "text": run.result, "ok": bool(link)})
-        run.emit({"kind": "exit", "code": run.process.returncode if run.process else None,
-                  "status": run.status, "finished": run.finished})
-        self.store.save(parent, required=True)
-        self.store.save(run, required=True)
+        self._personal_worker(parent, run, [target], self_only=True)
         return run
 
     def _reserve_delivery(self, parent: Run, run_id: str, targets: list[dict], resend: bool) -> None:

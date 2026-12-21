@@ -24,7 +24,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, account, personal_slack, qna, slack_image
+from . import __version__, account, agent_settings, personal_slack, qna, slack_image
 from .account import AccountError
 from .destinations import DestinationError, Destinations
 from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
@@ -197,7 +197,7 @@ class App:
         return {"path": path, "version": version}
 
     def agent_status(self, name: str, model: str | None) -> dict:
-        return self.cli_status(name) | {"model": model}
+        return self.cli_status(name) | {"model": model, "model_label": agent_settings.model_label(name, model)}
 
     def agent_settings(self, preferences: dict) -> dict:
         name = preferences["agent"]

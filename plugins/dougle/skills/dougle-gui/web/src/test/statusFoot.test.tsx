@@ -27,19 +27,50 @@ function later<T>() {
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 const posts = (calls: { url: string; method: string }[], url: string) => calls.filter(c => c.method === 'POST' && c.url === url).length;
 
+describe('plugin status refresh', () => {
+  it('checks once per minute and once for paired visibility and focus events', async () => {
+    const calls = stubFetch(BASE);
+    const checks = () => calls.filter(c => c.url === '/api/plugin').length;
+    render(<StatusFoot />);
+    await flush();
+    expect(checks()).toBe(1);
+    await wait(60000);
+    expect(checks()).toBe(2);
+    await wait(16000);
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent.focus(window);
+    await flush();
+    expect(checks()).toBe(3);
+  });
+
+  it('updates the badge even when account refresh fails', async () => {
+    let version = '0.8.77';
+    stubFetch({ ...BASE, '/api/whoami': () => {
+      if (version !== '0.8.77') throw new Error('offline');
+      return WHO;
+    }, '/api/plugin': () => ({ installed: version, latest: version }) });
+    render(<StatusFoot />);
+    await flush();
+    version = '0.8.78';
+    await wait(60000);
+    expect(button('plugin').textContent).toContain('v0.8.78');
+  });
+});
+
 describe('agent status', () => {
   it.each([
     ['claude', 'claude-fable-5-2', 'Fable 5.2'],
     ['claude', 'opus', '버전 선택'],
     ['claude', 'claude-opus-5-5', 'Opus 5.5'],
-    ['claude', 'claude-sonnet-4-20250514', 'Sonnet 4'],
+    ['claude', 'claude-opus-5-5-20260101', 'Opus 5.5 (20260101)'],
     ['claude', 'claude-3-5-haiku-20241022', 'Haiku 3.5'],
     ['claude', 'custom-opus-5-5', '버전 선택'],
     ['codex', 'gpt-6.2-sol', 'gpt-6.2-sol'],
     ['codex', 'opus', 'opus'],
     ['codex', '', '모델 선택'],
   ])('shows %s model %s in both tables', async (agent, model, label) => {
-    stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent, agent_status: { ...WHO.claude, model } } });
+    stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent, agent_status: { ...WHO.claude, model,
+      model_label: !model || label === '버전 선택' ? null : label } } });
     const { container } = render(<StatusFoot />);
     await flush();
     const tables = container.querySelectorAll('.agent-table');
@@ -77,16 +108,16 @@ describe('agent status', () => {
   });
 
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
-    const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { claude: ['claude-opus-5-5'], codex: ['gpt-test'] }, available: { claude: true, codex: true }, agent_locked: false,
+    const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { claude: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], codex: [{ id: 'gpt-test', label: 'gpt-test' }] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
     const saved = { ...initial, agent: 'codex', slack: 'configured', models: { codex: 'gpt-test' },
-      agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test' } };
+      agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test', model_label: 'gpt-test' } };
     const config = { ...BASE['/api/config'], agent: initial.agent, agent_status: initial.agent_status };
     const stale = later<typeof config>();
     let requests = 0;
-    stubFetch({ ...BASE, '/api/config': () => ++requests === 1 ? config : stale.promise,
+    const calls = stubFetch({ ...BASE, '/api/config': () => ++requests === 1 ? config : stale.promise,
       '/api/agent-settings': body => (body as {agent?: string})?.agent === 'codex' ? saved : body
-        ? { ...initial, models: { claude: 'claude-opus-5-5' }, agent_status: { ...WHO.claude, model: 'claude-opus-5-5' } } : initial });
+        ? { ...initial, models: { claude: 'claude-opus-5-5' }, agent_status: { ...WHO.claude, model: 'claude-opus-5-5', model_label: 'Opus 5.5' } } : initial });
 
     const { container } = render(<StatusFoot />);
     await flush();
@@ -140,6 +171,7 @@ describe('agent status', () => {
     await flush();
     expect(row.querySelector('.agent-model')?.textContent).toBe('Opus 5.5');
     expect(disclosure.querySelector('.agent-model')?.textContent).toBe('Opus 5.5');
+    expect(calls.filter(c => c.url === '/api/plugin')).toHaveLength(2);
     expect(slack.textContent).toBe('Slack연결됨');
     expect(button('slack-connect').textContent).toBe('재연결');
     fireEvent.keyDown(model, { key: 'Escape' });
@@ -351,6 +383,8 @@ describe('Dougle 업데이트', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(confirm.mock.calls[1][0]).toBe('Dougle v0.8.99 → v0.8.106\n\n업데이트할까요? 필요하면 같은 주소에서 GUI를 다시 시작합니다.');
     expect(posts(calls, '/api/plugin/update')).toBe(1);
+    expect(calls.filter(c => c.url === '/api/plugin?fresh=1')).toHaveLength(2);
+    expect(calls.filter(c => c.url === '/api/plugin')).toHaveLength(3);
     expect(calls.find(c => c.url === '/api/plugin/update')?.body).toEqual({ plan: 'checked' });
     expect(alert).toHaveBeenCalledWith('Codex 업데이트 실패 · 설치 파일과 공식 배포본의 일치 여부를 확인하지 못했습니다.');
   });

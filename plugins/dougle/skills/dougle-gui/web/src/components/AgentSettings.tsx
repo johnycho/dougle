@@ -3,32 +3,22 @@ import { api, errorCode, message, type Err } from '../lib/api';
 
 export type Agent = 'claude' | 'codex';
 export const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
-export function modelLabel(agent: Agent, id: string) {
-  if (agent !== 'claude') return id;
-  const versioned = /^claude-(opus|sonnet|haiku|fable)-(\d{1,2})(?:[-.](\d{1,2}))?(?:-\d{8})?$/.exec(id);
-  const legacy = /^claude-(\d{1,2})(?:[-.](\d{1,2}))?-(opus|sonnet|haiku|fable)(?:-\d{8})?$/.exec(id);
-  const family = versioned?.[1] || legacy?.[3];
-  if (!family) return '';
-  const name = family[0].toUpperCase() + family.slice(1);
-  const major = versioned?.[2] || legacy?.[1];
-  const minor = versioned?.[3] || legacy?.[2];
-  return name + ' ' + major + (minor ? '.' + minor : '');
-}
-
-function selectable(agent: Agent, id = '') {
-  return modelLabel(agent, id) ? id : '';
+function savedModel(settings: Preferences, agent: Agent) {
+  const model = settings.models[agent];
+  return settings.model_options?.[agent]?.some(option => option.id === model) ? model || '' : '';
 }
 
 export interface AgentStatus {
   path: string | null;
   version: string | null;
   model: string | null;
+  model_label: string | null;
 }
 export interface Preferences {
   agent: Agent;
   agent_status?: AgentStatus;
   models: Partial<Record<Agent, string>>;
-  model_options?: Record<Agent, string[]>;
+  model_options?: Record<Agent, { id: string; label: string }[]>;
   available: Record<Agent, boolean>;
   agent_locked: boolean;
   slack?: string;
@@ -56,7 +46,7 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
   function update(settings: Preferences) {
     setSaved(settings);
     setAgent(settings.agent);
-    setModel(selectable(settings.agent, settings.models[settings.agent]));
+    setModel(savedModel(settings, settings.agent));
     onUpdate(settings);
   }
 
@@ -70,10 +60,8 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
     finally { setBusy(false); }
   }
 
-  const options = new Set((saved?.model_options?.[agent] || []).filter(id => selectable(agent, id)));
-  const savedModel = selectable(agent, saved?.models[agent]);
-  if (savedModel) options.add(savedModel);
-  const needsModel = !options.has(model);
+  const options = saved?.model_options?.[agent] || [];
+  const needsModel = !options.some(option => option.id === model);
   const placeholder = agent === 'claude' ? '버전 선택' : '모델 선택';
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -109,7 +97,7 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
             <select value={agent} disabled={busy || saved.agent_locked} onChange={ev => {
               const selected = ev.target.value as Agent;
               setAgent(selected);
-              setModel(selectable(selected, saved.models[selected]));
+              setModel(savedModel(saved, selected));
               setError('');
               setConfirmation('');
             }}>
@@ -125,11 +113,11 @@ export function AgentSettings({ children, onUpdate, onOpenChange, label }: {
             <select value={model} disabled={busy} title={model || placeholder}
               onChange={ev => { setModel(ev.target.value); setConfirmation(''); setError(''); }}>
               {needsModel && <option value="" hidden disabled>{placeholder}</option>}
-              {Array.from(options, id => <option key={id} value={id}>{modelLabel(agent, id)}</option>)}
+              {options.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select>
           </label>
           {agent === 'claude' && <small>사용 가능한 모델은 계정에 따라 다릅니다.</small>}
-          {agent === 'codex' && !options.size && <small>선택할 모델이 없습니다. Codex CLI의 모델 목록을 확인해 주세요.</small>}
+          {agent === 'codex' && !options.length && <small>선택할 모델이 없습니다. Codex CLI의 모델 목록을 확인해 주세요.</small>}
           <button type="submit" className="mini primary" disabled={busy || needsModel || !saved.available[agent]}>저장</button>
         </form>
       ) : busy ? <small>설정을 확인하고 있습니다…</small> : null}
