@@ -1,6 +1,6 @@
 {
   "name": "dougle",
-  "version": "0.8.103",
+  "version": "0.8.104",
   "description": "Domain knowledge skills with an optional local Slack approval bot.",
   "skills": "./skills/"
 }

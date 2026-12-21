@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.104 Preview
+
+Claude Code와 Codex 플러그인에 [GUI 변경 사항 #81](https://github.com/thisisnew/dougle/pull/81)을 반영했습니다. 왼쪽 아래 상태 요약과 상세 카드에서 Agent 이름과 CLI 버전, 모델을 2행 2열 표로 확인하고 표를 눌러 설정을 여닫을 수 있습니다. Claude 모델 ID에 버전이 있으면 이름과 버전을 표시하고, 별칭은 ‘자동’으로 표시합니다. 저장된 모델 ID와 실행 방식은 그대로이며 봇 버전은 0.1.31입니다.
+
 ## 0.8.103 Preview
 
 Claude Code와 Codex CLI에서 조사 결론 아래에 [요약 화면](skills/dougle-ask/references/visualization.md)을 먼저 표시합니다. 그 아래의 강조 링크로 브라우저에서 상세 근거를 확인합니다. 새 근거가 들어오면 같은 세션의 요약과 상세 화면을 함께 갱신합니다.
