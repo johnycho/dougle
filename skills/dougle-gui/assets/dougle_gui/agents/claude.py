@@ -4,10 +4,58 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 from .base import AgentEvent, AgentRun
+
+
+class ClaudeLimit:
+    """Track only the main CLI turn. Never inspect prompts, tool output, stderr or assistant prose."""
+
+    def __init__(self):
+        self.assistant_error = None
+        self.failed = False
+        self.results = 0
+
+    def observe(self, event: AgentEvent) -> None:
+        data = event.data
+        if data.get("parent_tool_use_id"):
+            return
+        if event.kind in ("assistant", "user"):
+            self.assistant_error = data.get("error") if event.kind == "assistant" else None
+            self.failed = False
+        elif event.kind == "result":
+            self.results += 1
+            self.failed = False
+            if (self.results != 1 or data.get("is_error") is not True
+                    or data.get("subtype") not in ("success", "error_during_execution")):
+                return
+            error = data.get("error") or self.assistant_error
+            if isinstance(error, dict):
+                error = error.get("type")
+            if error:
+                self.failed = error in ("rate_limit", "rate_limit_error", "usage_limit")
+                return
+            # Older CLI versions put their own limit notice in the terminal error result.
+            text = data.get("result")
+            if not text and isinstance(data.get("errors"), list) and len(data["errors"]) == 1:
+                text = data["errors"][0]
+            if not isinstance(text, str):
+                return
+            if text.startswith("API Error: 429 "):
+                try:
+                    payload = json.loads(text.removeprefix("API Error: 429 "))
+                except (ValueError, RecursionError):
+                    return
+                details = payload.get("error") if isinstance(payload, dict) else None
+                self.failed = isinstance(details, dict) and details.get("type") == "rate_limit_error"
+                return
+            self.failed = bool(re.fullmatch(
+                r"(?:You've hit your (?:session |weekly )?limit|Claude AI usage limit reached|"
+                r"Claude usage limit reached)(?:[.!]|[ ·—-]+resets? [^\n]+)?",
+                text.strip(), re.I))
 
 
 class ClaudeAdapter:

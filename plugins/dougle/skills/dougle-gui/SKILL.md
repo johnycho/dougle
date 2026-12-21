@@ -67,4 +67,4 @@ The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forward
 
 ## 로컬 3qna 자동화
 
-같은 PC에서 직접 호출하는 `POST /api/qna`는 요청에 지정된 Codex 또는 Claude로 조사와 질문자용 Slack 정리를 마친 뒤 저장된 ‘내 DM’ 한 곳에만 전송합니다. GUI가 신뢰하는 어댑터는 `DOUGLE_SELF_DM_COMMAND` 또는 환경변수가 없을 때 GUI 설정 폴더의 `self-dm-command`에 절대경로 한 줄로 지정합니다. 세부 계약은 README.md를 참고하세요. 전송 결과가 불확실하면 다시 보내지 마세요.
+같은 PC에서 직접 호출하는 `POST /api/qna`는 요청에 지정된 Codex 또는 Claude로 조사와 질문자용 Slack 정리를 마친 뒤 저장된 ‘내 DM’ 한 곳에만 전송합니다. Claude가 조사 또는 정리 중 사용 한도 오류로 종료된 경우에만 Codex로 한 번 전환합니다. 정리 단계에서는 기존 조사 결과를 새 Codex 세션에 넘깁니다. 응답의 `agent`가 최종 에이전트입니다. GUI가 신뢰하는 어댑터는 `DOUGLE_SELF_DM_COMMAND` 또는 환경변수가 없을 때 GUI 설정 폴더의 `self-dm-command`에 절대경로 한 줄로 지정합니다. 세부 계약은 README.md를 참고하세요. 전송 결과가 불확실하면 다시 보내지 마세요.

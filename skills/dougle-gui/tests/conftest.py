@@ -99,6 +99,22 @@ prompt = args[args.index("-p") + 1]
 def out(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 out({{"type": "system", "subtype": "init", "session_id": "11111111-2222-3333-4444-555555555555"}})
+failure = os.environ.get("FAKE_QNA_FAILURE")
+if failure and ("--resume" in args) == (os.environ.get("FAKE_QNA_PHASE") == "compose"):
+    if failure == "write":
+        out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "attempt",
+             "name": "mcp__claude_ai_Slack__slack_send_message", "input": {{}}}}]}}}})
+    if failure == "ambiguous":
+        out({{"type": "rate_limit_event", "rate_limit_info": {{"status": "rejected"}}}})
+        out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "You've hit your limit"}}]}}}})
+        print("Rate limit exceeded", file=sys.stderr)
+    if failure in ("limit", "write", "cancel", "timeout"):
+        out({{"type": "assistant", "error": "rate_limit", "message": {{"content": []}}}})
+    out({{"type": "result", "subtype": "success", "is_error": True,
+         "result": "You've hit your limit · resets 7pm" if failure == "notice" else "CLI_FAILURE_ONLY"}})
+    if failure in ("cancel", "timeout"):
+        time.sleep(30)
+    sys.exit(1)
 if "SLOW" in prompt:
     time.sleep(30)
 out({{"type": "assistant", "message": {{"content": [

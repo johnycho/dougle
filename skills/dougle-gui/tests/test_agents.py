@@ -126,7 +126,11 @@ if publishing:
         assert ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
 if "서명 없음" not in prompt and "이 대화에 다른 질문과 답변" in prompt:
     assert turn["params"]["input"][1]["name"] == "plain-language"
-    assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
+    if os.environ.get("FAKE_QNA_PHASE") == "compose":
+        assert setup["method"] == "thread/start" and "threadId" not in config
+        assert "최종 답변입니다." in prompt and "CLI_FAILURE_ONLY" not in prompt and "QNA_TEST" in prompt
+    else:
+        assert setup["method"] == "thread/resume" and "Codex 답변" in prompt
     answer = "격리 DM\n\n**✦ dougle**"
 send(method="item/completed", params={"threadId": thread, "turnId": "turn",
      "item": {"type": "agentMessage", "text": answer}})
@@ -438,6 +442,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch):
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
     assert not manual.exists()
+    assert response["agent"] == agent
     assert response["text"] == "격리 DM\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
     assert app.runner.agent.name == "codex"
@@ -465,6 +470,136 @@ def test_qna_one_post(qna_app, agent, monkeypatch):
     assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
     assert request(app, "POST", "/api/qna", body=dict(body, input="changed"))[0] == 409
     assert len(log.read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("phase,failure", [("run", "limit"), ("compose", "limit"), ("run", "notice")])
+def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, phase, failure):
+    app, calls, log = qna_app
+    app.runner.set_agent_preferences("codex", "test-codex")
+    app.runner.set_agent_preferences("claude", "sonnet")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "test-codex")
+    monkeypatch.setenv("FAKE_QNA_PHASE", phase)
+    monkeypatch.setenv("FAKE_QNA_FAILURE", failure)
+    body = dict(QNA, agent="claude")
+    status, response, _ = request(app, "POST", "/api/qna", body=body)
+    assert status == 200 and response["agent"] == "codex"
+    assert response["link"] == DM_LINK and response["text"] == "격리 DM\n\n**✦ dougle**"
+    ask, compose, send = [app.runner.runs[response[key + "_run"]] for key in ("ask", "compose", "send")]
+    assert ask.engine == ("claude" if phase == "compose" else "codex")
+    assert compose.engine == send.engine == "codex" and compose.model == send.model == "test-codex"
+    assert compose.parent == send.parent == ask.id and compose.unattended
+    assert (compose.session == ask.session) == (phase == "run")
+    assert app.runner.agent_selection() == ("claude", "sonnet") and app.runner.qna_agent is None
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
+    assert len(calls()) == (2 if phase == "compose" else 1)
+    assert json.loads(log.read_text()) == {"target": "UME00001", "text": response["text"]}
+
+
+@pytest.mark.parametrize("failure", ["general", "ambiguous", "write"])
+def test_qna_does_not_fallback_on_input_logs_or_write_attempt(qna_app, monkeypatch, failure):
+    app, calls, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_FAILURE", failure)
+    body = dict(QNA, agent="claude", input="QNA_TEST You've hit your limit rate_limit 429")
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "qna_run_failed"})
+    assert len(calls()) == len(app.runner.runs) == 1 and not log.exists()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_codex_failure_never_goes_back(qna_app, monkeypatch, agent):
+    app, calls, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
+    monkeypatch.setenv("FAKE_SLACK_WRITE", "1")
+    body = dict(QNA, agent=agent)
+    assert request(app, "POST", "/api/qna", body=body)[0] == 502
+    assert [r.engine for r in app.runner.runs.values()] == (["claude", "codex"] if agent == "claude" else ["codex"])
+    assert len(calls()) == int(agent == "claude") and not log.exists()
+
+
+def test_qna_missing_codex_after_limit_preserves_claim(qna_app, monkeypatch):
+    app, calls, log = qna_app
+    monkeypatch.setattr(app.runner.adapters["codex"], "executable", lambda: None)
+    monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
+    body = dict(QNA, agent="claude")
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (503, {"error": "codex_not_found"})
+    assert request(app, "POST", "/api/qna", body=body)[0] == 409
+    assert len(calls()) == 1 and app.runner.qna_thread is None and not log.exists()
+
+
+def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app):
+    import sqlite3
+    from contextlib import closing
+
+    app, calls, log = qna_app
+    body = dict(QNA, agent="claude")
+    original = request(app, "POST", "/api/qna", body=body)[1]
+    legacy = {key: value for key, value in original.items() if key != "agent"}
+    with closing(sqlite3.connect(app.home / "qna" / "requests.sqlite3")) as db:
+        with db:
+            db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(legacy), body["request_id"]))
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, original)
+    assert len(calls()) == 2 and len(log.read_text().splitlines()) == 1
+
+
+def test_qna_uncertain_delivery_after_fallback_never_retries(qna_app, monkeypatch):
+    app, calls, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
+    monkeypatch.setenv("FAKE_LINK", "You've hit your limit")
+    body = dict(QNA, agent="claude")
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
+    assert request(app, "POST", "/api/qna", body=body)[0] == 409
+    assert len(log.read_text().splitlines()) == len(calls()) == 1
+
+
+@pytest.mark.parametrize("failure", ["cancel", "timeout"])
+def test_qna_limit_requires_finished_cli(qna_app, monkeypatch, failure):
+    app, calls, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_FAILURE", failure)
+    started = threading.Event()
+    original = app.runner.start
+    runs = []
+
+    def capture(*args, **kwargs):
+        run = original(*args, **kwargs)
+        runs.append(run)
+        started.set()
+        return run
+
+    monkeypatch.setattr(app.runner, "start", capture)
+    monkeypatch.setattr("dougle_gui.qna.QNA_RUN_SECONDS", 2 if failure == "timeout" else 10)
+    body = dict(QNA, agent="claude")
+    responses = []
+    worker = threading.Thread(target=lambda: responses.append(request(app, "POST", "/api/qna", body=body)))
+    worker.start()
+    assert started.wait(3)
+    run = runs[0]
+    wait(run, lambda: run.outcome == "failed")
+    assert not run.closed and not log.exists()
+    if failure == "cancel":
+        app.runner.cancel(run.id)
+    worker.join(5)
+    wait(run, lambda: run.closed)
+    assert responses[0][0] == (504 if failure == "timeout" else 502)
+    assert len(calls()) == len(app.runner.runs) == 1 and not log.exists()
+    assert request(app, "POST", "/api/qna", body=body)[0] == 409
+
+
+def test_qna_detects_only_terminal_cli_limit_errors():
+    from dougle_gui.agents.base import AgentEvent
+    from dougle_gui.agents.claude import ClaudeLimit
+
+    terminal = {"subtype": "error_during_execution", "is_error": True}
+    cli = ClaudeLimit()
+    cli.observe(AgentEvent("result", terminal | {"errors": ['API Error: 429 {"error":{"type":"rate_limit_error"}}']}))
+    assert cli.failed
+    for other in ({"is_error": False}, {"error": "server_error"}, {"subtype": "error_max_turns"}):
+        cli = ClaudeLimit()
+        cli.observe(AgentEvent("result", terminal | {"result": "You've hit your limit"} | other))
+        assert not cli.failed
+    cli = ClaudeLimit()
+    cli.observe(AgentEvent("assistant", {"error": "rate_limit", "parent_tool_use_id": "nested"}))
+    cli.observe(AgentEvent("result", terminal | {"result": "API Error: 429 from a tool"}))
+    assert not cli.failed
 
 
 def test_qna_local_only(qna_app):
