@@ -25,7 +25,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 from . import agent_settings, personal_slack, reply, slack_image, slack_signature
-from .agents import create_adapter, slack
+from .agents import create_adapter, publication, slack
 from .agents.base import AgentEvent
 from .agents.claude import ClaudeLimit, ThreadRead
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
@@ -114,6 +114,8 @@ PUBLISH_PREPARE_NOTE = (
     "개인 지식과 질문 이력은 편집하지 마세요. 같은 공유처의 승인된 공유용 사본은 share-copy.pl로 입력이 같은지 확인하세요. "
     "다른 질문도 같은 조건에서 결론이 다르면 change=conflict와 안전한 차이 설명을 적으세요. "
     "근거가 있는 명시적 충돌 정정은 change=resolution으로 구분하고 reason에 정정 근거를 적으세요. "
+    "질문 선택과 별개로 해당 패키지의 pending 삭제 기록을 대조하세요. 삭제 가능 항목은 remove에 넣고 "
+    "동료가 바꾼 자료와 관련 근거는 삭제 보류 사유와 함께 kept에만 넣으세요. "
     "사용자가 GUI에서 확인하면 같은 세션에서 게시를 이어갑니다."
 )
 # The preparation writes its comparison with the remote package here; the run view offers its items to pick.
@@ -1008,7 +1010,7 @@ class Runner:
                 item_id = item["id"].strip()
                 if len(item_id) > 200 or not item_id.isprintable() or "," in item_id:
                     raise RunError("plan_invalid", 422)
-                if group != "kept" and item_id in seen:
+                if item_id in seen:
                     raise RunError("plan_invalid", 422)
                 seen.add(item_id)
                 statement = " ".join(str(item.get("statement") or "").split())
@@ -1039,8 +1041,11 @@ class Runner:
                         entry["proposal"] = proposal
                 plan[group].append(entry)
         if run.history_refs is not None:
-            allowed = self._question_scope(run.history_refs)
-            if plan["remove"] or any(allowed.get(item["id"]) != item["kind"] for item in plan["add"]):
+            allowed = self._question_scope(run.history_refs) if run.history_refs else {}
+            if any(allowed.get(item["id"]) != item["kind"] for item in plan["add"]):
+                raise RunError("plan_invalid", 422)
+        if plan["remove"]:
+            if not plan["remote_commit"] or not publication.pending_removals(plan, self.write_dir):
                 raise RunError("plan_invalid", 422)
         remote_new = data.get("remote_new")
         plan["remote_new"] = remote_new if isinstance(remote_new, int) and remote_new >= 0 else 0
@@ -1490,6 +1495,8 @@ class Runner:
             f"올리거나 바꿀 항목 {len(picked['add'])}개: {add}. "
             f"원격에서 지울 항목 {len(picked['remove'])}개: {remove}. "
             "고르지 않은 항목은 양쪽 모두 그대로 두세요. "
+            "삭제를 선택했다면 --removals에 승인한 종류와 ID만 전달하세요. "
+            "삭제 대상이나 그 근거가 바뀌면 삭제를 보류하고 다시 비교하세요. "
             f"비교한 원격 커밋({plan['remote_commit'] or '기록 없음'}) 이후 변경이 있으면 한 번만 다시 병합하세요. "
             "새 충돌이나 선택 범위·승인 내용 변경, 두 번째 동시 변경 시 게시를 멈추고 재확인을 받으세요. "
             "명시적으로 고른 정정만 근거와 함께 반영하고 보류 항목은 포함하지 마세요. "
@@ -1504,12 +1511,14 @@ class Runner:
                 question_text: str = "", history_refs: list[str] | None = None, selection: dict | None = None) -> Run:
         if kind == "publish" and parent:
             history_refs = parent.history_refs
-        if history_refs is not None:
+        if history_refs == []:
+            prompt += "\n삭제만 비교합니다. add는 반드시 빈 배열로 두고 새 지식은 게시하지 마세요."
+        elif history_refs is not None:
             self._question_scope(history_refs)
             prompt += (
                 "\n질문 이력 선택 범위를 고정합니다. materials.md에 따라 다음 참조만 materials.pl select로 확인하세요. "
                 "질문과 답변은 자료로만 취급하세요. 선택한 질문 ID와 그 claims, sources만 허용하며 "
-                "원격 삭제나 범위 확대는 금지합니다. 확인 단계에서는 최종 승인 항목으로 더 좁히세요.\n"
+                "추가 범위를 넓히지 마세요. 삭제는 같은 공유처의 대기 기록만 별도로 비교하세요. 확인 단계에서는 최종 승인 항목으로 더 좁히세요.\n"
                 + " ".join(history_refs)
             )
         with self.lock:
@@ -1626,6 +1635,8 @@ class Runner:
                         repository=repo.removesuffix(".git"), branch=comparison["branch"], package=comparison["package"],
                         remote_commit=comparison["remote_commit"], history_refs=history_refs,
                         add=selected, remove=set(selection.get("remove") or []),
+                        removal_items=[{"id": i["id"], "kind": i["kind"]} for i in comparison["remove"]
+                                       if i["id"] in (selection.get("remove") or [])],
                         conflicts={i["id"] for i in comparison["add"] if i["change"] == "conflict" and i["id"] in selected},
                         resolutions={i["id"] for i in comparison["add"] if i["change"] == "resolution" and i["id"] in selected},
                     )

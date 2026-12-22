@@ -292,15 +292,30 @@ def _plan(**extra):
             "package": "knowledge/receiving", "remote_commit": "abc123",
             "add": [{"id": "S001/C01", "kind": "claim", "change": "new", "statement": "입고는 검수 후 확정됩니다."},
                     {"id": "S002", "kind": "source", "change": "changed", "statement": "입고 API"}],
-            "remove": [{"id": "S003/C02", "kind": "claim", "statement": "옛 규칙", "reason": "source deleted by the publisher"}],
+            "remove": [],
             "kept": [{"id": "S004/C01", "statement": "팀원이 고친 규칙", "reason": "팀원이 그 뒤 수정함"}],
             "remote_new": 3, **extra}
+
+
+REMOVALS = [{"id": "S003/C02", "kind": "claim", "statement": "옛 규칙", "reason": "source deleted by the publisher"}]
+
+
+def _pending_removal(root):
+    folder = root / "sharing/team"
+    folder.mkdir(parents=True)
+    (folder / "binding.md").write_text("- Repository: github.com/org/knowledge\n- Branch: dougle-knowledge\n"
+                                       "- Package path: knowledge/receiving/\n")
+    notes = folder / "removals.md"
+    notes.write_text("## R-op-1\n- ID: S003/C02\n- Kind: claim\n- State: pending\n")
+    return notes
 
 
 def test_publish_preparation_writes_a_comparison_that_confirm_picks_from(fake_claude, tmp_path):
     import json
     binary, calls = fake_claude
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    root = tmp_path / ".dougle"
+    _pending_removal(root)
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, write_dir=root, plan_dir=tmp_path / "plans")
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge 에 receiving 공유"))
     argv = calls()[0]
     path = tmp_path / "plans" / f"{prepare.id}.json"
@@ -310,7 +325,7 @@ def test_publish_preparation_writes_a_comparison_that_confirm_picks_from(fake_cl
     with pytest.raises(RunError) as err:
         runner.plan(prepare.id)
     assert err.value.code == "plan_not_found"
-    path.write_text(json.dumps(_plan()), encoding="utf-8")
+    path.write_text(json.dumps(_plan(remove=REMOVALS)), encoding="utf-8")
     plan = runner.plan(prepare.id)
     assert [i["id"] for i in plan["add"]] == ["S001/C01", "S002"] and plan["remove"][0]["id"] == "S003/C02"
     assert plan["kept"][0]["reason"] == "팀원이 그 뒤 수정함" and plan["remote_new"] == 3
@@ -807,7 +822,7 @@ def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claud
     refs = [row["ref"]]
     binary, _ = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path, write_dir=root, plan_dir=tmp_path / "plans")
-    for invalid in ([], ["unknown"], refs * 2):
+    for invalid in (["unknown"], refs * 2):
         with pytest.raises(RunError):
             runner.start("publish", "공유", history_refs=invalid)
     prepare = wait(runner.start("publish", "공유", history_refs=refs))
@@ -815,11 +830,12 @@ def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claud
     with pytest.raises(RunError, match="invalid_selection"):
         runner.confirm_publish(prepare.id)
     plan = runner.plan_path(prepare.id)
-    for extra in ({"remove": []}, {"add": []}):
+    for extra in ({"remove": []}, {"add": [], "remove": REMOVALS}):
         plan.write_text(json.dumps(_plan(**extra)))
         with pytest.raises(RunError, match="plan_invalid"):
             runner.plan(prepare.id)
-    plan.write_text(json.dumps(_plan(add=[{"id": row["id"]}, {"id": "S001/C01"}], remove=[])))
+    _pending_removal(root)
+    plan.write_text(json.dumps(_plan(add=[{"id": row["id"]}, {"id": "S001/C01"}], remove=REMOVALS)))
     assert len(runner.plan(prepare.id)["add"]) == 2
     path, = (root / "questions").glob("*.json")
     original = path.read_bytes()
@@ -827,6 +843,32 @@ def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claud
     with pytest.raises(RunError, match="preparation_stale"):
         runner.confirm_publish(prepare.id, {"add": [row["id"]]})
     path.write_bytes(original)
-    confirmed = wait(runner.confirm_publish(prepare.id, {"add": [row["id"]]}))
+    confirmed = wait(runner.confirm_publish(prepare.id, {"add": [row["id"]], "remove": ["S003/C02"]}))
+    assert "원격에서 지울 항목 1개: S003/C02" in confirmed.argv[2]
     assert confirmed.history_refs == refs
     assert row["id"] in confirmed.argv[2]
+
+
+def test_removals_without_questions_are_scoped_and_rechecked(fake_claude, tmp_path):
+    root = tmp_path / ".dougle"
+    notes = _pending_removal(root)
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, write_dir=root, plan_dir=tmp_path / "plans")
+    prep = wait(runner.start("publish", "삭제만", history_refs=[]))
+    assert "삭제만 비교" in prep.argv[2]
+    path = runner.plan_path(prep.id)
+    plan = _plan(add=[], remove=REMOVALS)
+    for extra in ({"add": [{"id": "other"}]}, {"branch": "other"}, {"package": "knowledge/other"},
+                  {"repository": "other/knowledge"}, {"kept": REMOVALS}, {"remove": [{"id": "S003/C02", "kind": "source"}]}):
+        path.write_text(json.dumps({**plan, **extra}))
+        with pytest.raises(RunError, match="plan_invalid"):
+            runner.plan(prep.id)
+    path.write_text(json.dumps(plan))
+    assert runner.plan(prep.id)["remove"][0]["id"] == "S003/C02"
+    original = notes.read_text()
+    notes.write_text(original.replace("pending", "cancelled"))
+    with pytest.raises(RunError, match="plan_invalid"):
+        runner.confirm_publish(prep.id, {"remove": ["S003/C02"]})
+    notes.write_text(original)
+    result = wait(runner.confirm_publish(prep.id, {"remove": ["S003/C02"]}))
+    assert "올리거나 바꿀 항목 0개" in result.argv[2]

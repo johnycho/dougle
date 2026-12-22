@@ -45,8 +45,8 @@ export function PagePublish() {
     const pkg = scope.trim();
     if (!target || !pkg) throw new Error(!target ? 'empty_repo' : 'empty_scope');
     if (refs.length) return startRun('publish', `${target}의 ${pkg} 패키지에 선택한 질문 ${refs.length}개만 공유해 주세요.`, undefined, refs);
-    if (!whole && !picked.length) throw new Error('empty_selection');
-    const chosen = whole ? '패키지 전체를 비교하고 원격 삭제 후보도 따로 보여 주세요.'
+    if (!whole && !picked.length) return startRun('publish', `${target}의 ${pkg} 패키지에서 삭제할 항목만 비교해 주세요.`, undefined, []);
+    const chosen = whole ? '패키지 전체를 비교해 주세요.'
       : `다음 토픽만 공유해 주세요. ${picked.join(', ')}`;
     return startRun('publish', `${target}의 ${pkg} 지식 패키지에서 ${chosen}`);
   });
@@ -77,14 +77,14 @@ export function PagePublish() {
               <span className="pick-title">{t.title}</span><span className="chip">{`지식 ${t.claims}개`}</span></label>
           ))}</div>
           <label className="pick"><input type="checkbox" disabled={!!refs.length || !!picked.length} checked={whole}
-            onChange={e => setWhole(e.target.checked)} /> 패키지 전체 비교 · 원격 삭제 후보 확인</label>
+            onChange={e => setWhole(e.target.checked)} /> 패키지 전체 비교</label>
         </details>
         <label htmlFor="publish-repo">대상 저장소</label>
         <input type="text" id="publish-repo" name="repo" value={repo} onChange={ev => setRepo(ev.target.value)} placeholder="https://github.com/org/knowledge" />
         <label htmlFor="publish-scope">공유할 지식 패키지</label>
         <input type="text" id="publish-scope" name="scope" value={scope} onChange={ev => setScope(ev.target.value)} placeholder="지식 패키지 이름 (예: receiving)" />
         {match && <p className="hint">기존 패키지에서 바뀌는 내용만 보여드립니다.</p>}
-        <div className="actions"><button className="primary" disabled={!whole && !picked.length && !refs.length}>게시 준비</button></div>
+        <div className="actions"><button className="primary" disabled={!repo.trim() || !scope.trim() || (!match && !whole && !picked.length && !refs.length)}>{whole || picked.length || refs.length || !match ? '게시 준비' : '삭제 목록 확인'}</button></div>
       </form>
       {out.node}
     </>

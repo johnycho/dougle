@@ -2,7 +2,19 @@
 
 게시 전 `scripts/check-publication.pl`을 실행합니다. 기존 민감정보 검사와 같은 표준 Perl 환경을 사용하며 봇·Python·서버 설치는 필요하지 않습니다. 검사 실패·실행 불가이면 게시하지 않습니다. PR은 만들지 않습니다.
 
-질문을 골랐다면 기존 다섯 인자 뒤에 `--questions <ref> ...`를 반드시 붙입니다. 선택한 질문과 연결된 근거만 L에 넣고 다른 원격 지식은 그대로 보존합니다. 구조 검사는 참조의 변경, 허용되지 않은 지식·근거 ID와 삭제 목록 변경을 거부합니다. 본문 내용이 선택한 질문과 실제로 관련 있는지는 별도로 대조해야 합니다.
+선택 인자는 `--resolve <approval.json>`, `--removals <removals.json>`, `--questions <ref> ...` 순으로 필요한 것만 붙입니다. 질문을 골랐다면 `--questions`가 필수입니다. 선택한 질문과 연결된 근거만 L의 claims에 넣습니다. 구조 검사는 참조의 변경과 허용되지 않은 지식·근거 ID, 승인 범위 밖의 삭제를 거부합니다. 본문 내용이 선택한 질문과 실제로 관련 있는지는 별도로 대조해야 합니다.
+
+## 삭제 확인
+
+삭제를 최종 확인했다면 로컬 임시 파일 `removals.json`을 다음 형식으로 만들고 `--removals`로 전달합니다. 이 파일은 공유하지 않습니다. 삭제만 반영할 때는 `only`를 true로 지정하고 L의 claims를 비웁니다.
+
+```json
+{"repository":"org/team","branch":"dougle-knowledge","package":"knowledge/receiving","only":false,"remove":[{"kind":"source","id":"S003"},{"kind":"claim","id":"S003/C02"}]}
+```
+
+- `binding.md`에 Repository, Branch, Package path를 각각 한 줄로 기록합니다. 같은 공유처의 `removals.md`에 대기 중인 종류와 ID만 허용합니다. 기존 기록을 정확히 대조할 수 없으면 삭제를 보류합니다.
+- L과 F에 R보다 새로 늘어난 삭제 항목은 이 선택과 일치해야 합니다. 확인한 항목만 빼고 이전 삭제 기록은 보존합니다. 원격의 다른 지식은 그대로 둡니다. 지운 자료 외에 다른 근거가 있는 지식은 R에서 해당 근거만 빼고 verified인 경우 needs_recheck로 바꿉니다.
+- B 이후 팀원이 변경한 지식이나 자료와 그 근거는 함께 보류합니다. 다시 확인할 때 변경된 버전을 검토하고 새 삭제 요청을 받습니다. 같은 선택으로 재시도하지 않습니다.
 
 ## 영구 ID와 입력
 

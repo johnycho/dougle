@@ -2043,3 +2043,59 @@ def test_remote_projection_must_match_the_team_snapshot():
     publication.check_remote(get, "a" * 40, package, remote, entries, set())
     with pytest.raises(ValueError):
         publication.check_remote(get, "a" * 40, package, {"claims": [], "files": {}}, entries, set())
+
+
+def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path):
+    folder = tmp_path / "review"
+    spec = make_reviewed_copy(folder)
+    stage = folder / "stage"
+    binding = tmp_path / ".dougle/sharing/team"
+    binding.mkdir(parents=True)
+    (binding / "binding.md").write_text("Repository: github.com/demo/team\nBranch: main\nPackage path: knowledge/demo\n")
+    notes = binding / "removals.md"
+    notes.write_text("## R-1-1\n- Kind: source\n- ID: S003\n- State: pending\n"
+                     "## R-1-2\n- Kind: claim\n- ID: S003/C01\n- State: pending\n")
+    items = [{"id": "S003", "kind": "source"}, {"id": "S003/C01", "kind": "claim"}]
+    selected = dict(repository="demo/team", branch="main", package="knowledge/demo", remove=items, only=True)
+    (folder / "selection.json").write_text(json.dumps(selected))
+    removed = [dict(item, removed_at="2026-12-22T00:00:00Z", reason="source removed") for item in items]
+    body = "# Dougle removals\n\n```json\n" + json.dumps(removed, sort_keys=True, separators=(",", ":")) + "\n```\n"
+    (stage / "removed.md").write_text(body)
+    original = json.loads((folder / "F.json").read_text())
+    claims = [json.loads(json.dumps(original["claims"][0]).replace("S001", key)) for key in ("S001", "S002", "S003")]
+    paths = []
+    for name in ("B", "L", "R", "F"):
+        data = dict(original, claims=claims, files=dict(original["files"]))
+        if name in ("B", "R"):
+            data["files"]["sources/S003.md"] = hashlib.sha256(b"C").hexdigest()
+        else:
+            data.update(claims=claims[:2] if name == "F" else [], removed=removed)
+            data["files"]["removed.md"] = hashlib.sha256(body.encode()).hexdigest()
+        paths.append(folder / (name + ".json"))
+        paths[-1].write_text(json.dumps(data))
+    (stage / "publication.md").write_text("# Dougle publication\n\n```json\n" + paths[-1].read_text() + "\n```\n")
+    ledger = subprocess.check_output(["/usr/bin/perl", publication.SCRIPTS / "check-publication.pl", *paths, stage,
+                                      "--removals", folder / "selection.json"], env={"HOME": str(tmp_path)})
+    (stage / "publication-ledger.md").write_bytes(ledger)
+    scan = subprocess.check_output(["/bin/sh", publication.SCRIPTS / "check-sensitive.sh", stage])
+    spec["packageDigest"] = json.loads(scan)["packageDigest"]
+    ctx = dict(selected, cwd=str(tmp_path), store=str(tmp_path / ".dougle"), history_refs=[], add=set(),
+               remove={i["id"] for i in items}, removal_items=items, resolutions=set(), conflicts=set(),
+               remote_commit=spec["parent"])
+    _, entries, remote = publication.checked_stage(spec, ctx)
+    staged = {entry["path"]: entry["content"] for entry in entries}
+    assert len(remote["claims"]) == 3
+    assert json.loads(staged["publication.md"].split("```json\n")[1].split("\n```")[0])["claims"] == claims[:2]
+    assert "sources/S003.md" not in staged and staged["removed.md"] == body
+    with pytest.raises(ValueError):
+        publication.checked_stage(dict(spec, parent="a" * 40), ctx)
+    prior = json.loads(paths[0].read_text())
+    prior["files"]["sources/S003.md"] = hashlib.sha256(b"previous C").hexdigest()
+    paths[0].write_text(json.dumps(prior))
+    with pytest.raises(subprocess.CalledProcessError) as changed:
+        publication.checked_stage(spec, ctx)
+    assert b"removal_conflicts_change" in changed.value.stderr
+    paths[0].write_bytes(paths[2].read_bytes())
+    notes.write_text(notes.read_text().replace("pending", "cancelled"))
+    with pytest.raises(subprocess.CalledProcessError):
+        publication.checked_stage(spec, ctx)

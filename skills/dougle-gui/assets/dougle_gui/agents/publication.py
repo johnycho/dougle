@@ -21,6 +21,19 @@ def sha(value):
     return value
 
 
+def pending_removals(plan, store):
+    """Check the model's deletion candidates against this binding again at confirmation."""
+    try:
+        result = subprocess.run(
+            ["/usr/bin/perl", str(SCRIPTS / "check-publication.pl"), "--check-removals"],
+            input=json.dumps(plan).encode(), env={"PATH": os.defpath, "HOME": str(store.parent)},
+            capture_output=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
 def checked_stage(spec, context):
     """Snapshot once, run both installed gates, and construct the upload from those same bytes."""
     folder = Path(spec["directory"])
@@ -28,7 +41,7 @@ def checked_stage(spec, context):
     require(not folder.is_symlink())
     require(spec["reviewed"] is True and re.fullmatch(r"knowledge/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*", context["package"]))
     parent = sha(spec["parent"])
-    require(not context["resolutions"] or parent == context["remote_commit"])
+    require(not (context["resolutions"] or context["remove"]) or parent == context["remote_commit"])
     stage = folder / "stage"
     require(stage.is_dir() and not stage.is_symlink())
     env = {"PATH": os.defpath, "HOME": str(Path(context["store"]).parent)}
@@ -50,6 +63,13 @@ def checked_stage(spec, context):
             require({e["id"] for e in json.loads(data)["approved"]} == context["resolutions"])
             (root / "approval.json").write_bytes(data)
             command += ["--resolve", str(root / "approval.json")]
+        if context["remove"]:
+            items = context["removal_items"]
+            require({item["id"] for item in items} == context["remove"])
+            selection = {key: context[key] for key in ("repository", "branch", "package")}
+            selection.update(remove=items, only=not context["add"])
+            (root / "removals.json").write_text(json.dumps(selection))
+            command += ["--removals", str(root / "removals.json")]
         if context.get("history_refs"):
             command += ["--questions", *context["history_refs"]]
         entries = []
@@ -102,7 +122,13 @@ def check_remote(api, base, package, remote, entries, removals):
     files = {i["path"]: i for i in listing["tree"] if i["type"] != "tree"}
     require(all(i["type"] == "blob" and i["mode"] == "100644" for i in files.values()))
     missing = files.keys() - {i["path"] for i in entries}
-    require(not missing or (removals and all(p.startswith(("sources/", "topics/")) for p in missing)))
+    for path in missing:
+        if path.startswith("sources/"):
+            require(path.endswith(".md") and path[8:-3] in removals)
+        elif path == "removed.md":
+            require(remote.get("removed") and not any(i["path"] == "removed.md" for i in entries))
+        else:
+            require(removals and path.startswith("topics/"))
     if "publication.md" in files:
         blob = api("GET", "blobs/" + sha(files["publication.md"]["sha"]))
         require(blob["encoding"] == "base64")

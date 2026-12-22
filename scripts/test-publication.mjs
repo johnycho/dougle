@@ -6,6 +6,13 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 const root=mkdtempSync(join(tmpdir(),'dougle-publication-')), stage=join(root,'stage')
 mkdirSync(stage)
+const binding=join(root,'.dougle/sharing/team')
+mkdirSync(binding,{recursive:true})
+writeFileSync(join(binding,'binding.md'),'- Repository: github.com/org/team\n- Branch: main\n- Package path: knowledge/p/\n')
+const selection=join(root,'removals.json')
+const pending=items=>writeFileSync(join(binding,'removals.md'),items.map(({id,kind},i)=>
+ `## R-clean-${i}\n- ID: ${id}\n- Kind: ${kind}\n- State: pending\n`).join(''))
+
 const text='Original evidence and conditions.\n'
 writeFileSync(join(stage,'topic.md'),text)
 const files={'topic.md':createHash('sha256').update(text).digest('hex')}
@@ -26,7 +33,7 @@ function stageRemovals(f){
 }
 const claim=(statement='confirmed after approval')=>({id:'source-a/C01',scope:'source-a',core:{statement,scope:'source-a',dependencies:[]},dependencies:[],evidence:[{source:'source-a',revision:'v1',locator:'section1',provenance:'observed'}],history:[],alternatives:[],status:'needs_recheck'})
 let checks=0
-function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false}={}){
+function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false,selected,questions,only=false}={}){
  if(!skipRemovalFile)stageRemovals(f)
  for(const [name,claims] of Object.entries({b,l,r,f}))writeFileSync(join(root,name),JSON.stringify(snapshot(claims)))
  writeFileSync(join(stage,'publication.md'),'# Dougle publication\n\n```json\n'+JSON.stringify(snapshot(f))+'\n```\n')
@@ -36,7 +43,13 @@ function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false}=
   writeFileSync(join(root,'approval.json'),JSON.stringify({approved,local:digest(l),remote:stale?'stale':digest(r)}))
   args.push('--resolve',join(root,'approval.json'))
  }
- const p=spawnSync('perl',[resolve('skills/dougle-publish/scripts/check-publication.pl'),...['b','l','r','f'].map(n=>join(root,n)),stage,...args],{encoding:'utf8'})
+ const remove=selected??(l.removed||[]).filter(i=>!(r.removed||[]).some(e=>e.id===i.id && e.kind===i.kind))
+ if(remove.length){
+  writeFileSync(selection,JSON.stringify({repository:'org/team',branch:'main',package:'knowledge/p',remove,only}))
+  args.push('--removals',selection)
+ }
+ if(questions)args.push('--questions',...questions)
+ const p=spawnSync('perl',[resolve('skills/dougle-publish/scripts/check-publication.pl'),...['b','l','r','f'].map(n=>join(root,n)),stage,...args],{encoding:'utf8',env:{...process.env,HOME:root}})
  if(expected) {assert.notEqual(p.status,0);assert.ok(p.stderr.includes(expected),p.stderr)}
  let ledger=null
  if(!expected) {assert.equal(p.status,0,p.stderr);ledger=JSON.parse(p.stdout.split('```json\n')[1].split('\n```')[0]);assert.equal(ledger.format,'dougle-publication-ledger/v1')}
@@ -95,6 +108,7 @@ try {
  const at='2026-12-04T00:00:00Z'
  const rmClaim={id:'source-a/C01',kind:'claim',removed_at:at,reason:'only supporting source deleted'}
  const rmSource={id:'source-a',kind:'source',removed_at:at,reason:'source deleted by the publisher'}
+ pending([rmSource,rmClaim])
  // 1. Disconnected-only, never published: excluded, and cannot be listed as a removal.
  run([kept],[kept],[kept],[kept])
  run([kept],{claims:[kept],removed:[rmClaim]},[kept],{claims:[kept],removed:[rmClaim]},'untracked_removal')
@@ -102,14 +116,14 @@ try {
  const removedLedger=run([c,kept],{claims:[kept],removed:[rmClaim,rmSource]},[c,kept],{claims:[kept],removed:[rmClaim,rmSource]})
  assert.equal(decisionOf(removedLedger,'source-a/C01'),'REMOVE')
  assert.equal(removedLedger.removed.length,2)
- run([c,kept],{claims:[kept],removed:[rmClaim,rmSource]},[c,kept],[kept],'removal_lost')
+ run([c,kept],{claims:[kept],removed:[rmClaim,rmSource]},[c,kept],[kept],'removal_selection')
  run([c,kept],{claims:[kept],removed:[rmClaim]},[c,kept],{claims:[kept],removed:[rmClaim]},'removal_list_mismatch',{skipRemovalFile:true})
  run([c,kept],{claims:[kept],removed:[rmClaim]},[c,kept],{claims:[kept,c],removed:[rmClaim]},'removed_claim_present')
  run([c,kept],{claims:[kept],removed:[{...rmClaim,reason:'deleted from /Users/someone/notes'}]},[c,kept],{claims:[kept],removed:[{...rmClaim,reason:'deleted from /Users/someone/notes'}]},'removal_entry_unsafe')
  // A teammate changed the claim since B: the owner's removal does not delete it.
  const teammate=claim('confirmed after QA approval');teammate.history=[c.core]
  run([c,kept],{claims:[kept],removed:[rmClaim]},[teammate,kept],{claims:[kept],removed:[rmClaim]},'removal_conflicts_change')
- assert.equal(decisionOf(run([c,kept],{claims:[kept],removed:[rmClaim]},[teammate,kept],[teammate,kept]),'source-a/C01'),'KEEP_REMOTE')
+ assert.equal(decisionOf(run([c,kept],[kept],[teammate,kept],[teammate,kept]),'source-a/C01'),'KEEP_REMOTE')
  // 3. Claim with other evidence stays current; only the removed source's evidence leaves.
  const both=claim();both.evidence=[...c.evidence,{source:'source-b',revision:'v3',locator:'s9',provenance:'observed'}]
  const remaining=structuredClone(both);remaining.evidence=[both.evidence[1]]
@@ -119,6 +133,29 @@ try {
  // 4. Scoped omission without a removal entry deletes nothing.
  assert.equal(decisionOf(run([c,kept],[kept],[c,kept],[c,kept]),'source-a/C01'),'KEEP_REMOTE')
  run([c,kept],[kept],[c,kept],[kept],'missing_claim')
+ const selectedClaim=otherClaim('S002/C02','S002','kept on other support')
+ // Deletions do not widen the question selection, even after the last question is gone.
+ const q={reviewed:true,scope:'shipping',intent:'status',case:'general',question:'When is it ready?',
+  answer:'After approval.',claims:[selectedClaim.id],sources:['S002']}
+ mkdirSync(join(root,'.dougle/sources'))
+ writeFileSync(join(root,'.dougle/sources/S002.md'),'State: read\n')
+ const saved=spawnSync('perl',[resolve('skills/dougle-ask/assets/materials.pl'),'record'],
+  {input:JSON.stringify(q),env:{...process.env,HOME:root},encoding:'utf8'})
+ assert.equal(saved.status,0,saved.stderr)
+ const questions=[JSON.parse(saved.stdout).ref]
+ const del={claims:[],removed:[rmSource,rmClaim]}, mixed={...del,claims:[selectedClaim]}
+ run([c],mixed,[c],mixed,null,{questions})
+ run([c,selectedClaim],del,[c,selectedClaim],mixed,null,{only:true})
+ run([c],mixed,[c],mixed,'removal_only',{only:true})
+ run([c],mixed,[c],mixed,'removal_selection',{questions,selected:[]})
+ run([c],mixed,[c],mixed,'removal_selection',{questions,selected:[rmClaim]})
+ run([c],del,[c],{...del,claims:[selectedClaim]},'question_remote_scope',{only:true})
+ run([both],{claims:[],removed:[rmSource]},[both],{claims:[remaining],removed:[rmSource]},null,{questions})
+ run([both],{claims:[],removed:[rmSource]},[{...both,history:[c.core]}],
+     {claims:[remaining],removed:[rmSource]},'removal_conflicts_change',{questions})
+ pending([rmClaim])
+ run([c],mixed,[c],mixed,'removal_not_pending',{questions})
+ pending([rmSource,rmClaim])
  // 5. Recipient kept the claim on its own evidence and publishes it again.
  const afterRemoval={claims:[kept],removed:[rmClaim,rmSource]}
  const own=otherClaim('source-a/C01','source-a','confirmed after approval');own.evidence=[{source:'source-r',revision:'r8',locator:'p2',provenance:'observed'}]

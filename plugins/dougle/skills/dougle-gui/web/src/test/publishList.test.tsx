@@ -349,3 +349,33 @@ it('requires a deliberate choice for a team correction, even after select all', 
   fireEvent.click(document.querySelector('[data-review]') as HTMLButtonElement);
   expect(document.querySelector('[data-review-box]')?.textContent).toContain('입고 규정 개정본');
 });
+
+it('preselects safe removals, warns before sending, and respects opt-out', () => {
+  const confirm = vi.fn();
+  const plan = { ...PLAN, remove: [{id:'C', statement:'삭제한 자료'}, {id:'D', statement:'보류', hold:'확인 필요'}],
+    kept:[{id:'E', statement:'팀원 수정본', reason:'동료가 변경했습니다.'}] };
+  const ui = render(<PlanPicker plan={plan} confirm={confirm} />);
+  expect(box('C').checked).toBe(true);
+  expect(box('D').checked).toBe(false);
+  expect(box('D').disabled).toBe(true);
+  expect(row('E')).toBeNull();
+  fireEvent.click(ui.getByText('반영'));
+  expect(document.querySelector('[data-review-box]')?.textContent).toContain('백업한 뒤 삭제');
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(box('C'));
+  expect(ui.queryByText('이대로 반영')).toBeNull();
+  fireEvent.click(ui.getByText('반영'));
+  fireEvent.click(ui.getByText('이대로 반영'));
+  expect(confirm).toHaveBeenCalledWith({selection: {add: expect.any(Array), remove: []}}, expect.any(Function));
+});
+
+it('offers deletions alone when the last question has disappeared', async () => {
+  const calls = stubFetch({
+    '/api/overview': {bindings: [{repository: 'github.com/org/knowledge', project: 'receiving'}]},
+    '/api/topics': [], '/api/question-history': [],
+  });
+  const ui = render(<PagePublish />);
+  const button = await ui.findByText('삭제 목록 확인');
+  await act(async () => { fireEvent.click(button); });
+  expect(calls.find(c => c.url === '/api/runs')?.body).toMatchObject({kind: 'publish', history_refs: []});
+});

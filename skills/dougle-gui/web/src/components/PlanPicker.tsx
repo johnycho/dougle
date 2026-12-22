@@ -46,7 +46,7 @@ export interface FixHooks {
 }
 const GROUPS: [Group, string, string][] = [
   ['add', '추가하거나 변경할 지식', '내 PC에만 있거나 원격과 달라진 지식입니다.'],
-  ['remove', '원격에서 삭제할 지식', '정리하기로 삭제한 소스와 그 지식 중 팀 저장소에 남아 있는 것입니다.'],
+  ['remove', '원격에서 삭제할 지식', '팀원이 다음에 가져오면 해당 사본도 삭제됩니다. 팀에 남길 항목은 선택을 해제하세요.'],
 ];
 const NO_FIX: FixHooks = { proposals: {}, errors: [], busy: false, request: () => {}, apply: () => {} };
 
@@ -103,7 +103,8 @@ function FixReview({ p, hold, approved, busy, onApprove, onUndo, onAgain, onExcl
 
 export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confirm: Confirm; fix?: FixHooks }) {
   const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => ({
-    add: new Set(plan.add.filter(i => !i.hold && i.change !== 'resolution').map(i => i.id)), remove: new Set<string>(),
+    add: new Set(plan.add.filter(i => !i.hold && i.change !== 'resolution').map(i => i.id)),
+    remove: new Set(plan.remove.filter(i => !i.hold).map(i => i.id)),
   }));
   // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
   const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
@@ -245,13 +246,13 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   return (
     <div className="panel confirm plan"><h2 style={{ marginTop: 0 }}>원격과 비교한 결과</h2>
       {target ? <p className="hint" style={{ marginTop: 0 }}>{target}{plan.remote_commit ? <>{' · 원격 '}<code>{plan.remote_commit.slice(0, 12)}</code></> : null}</p> : null}
-      {plan.add.length || plan.remove.length ? GROUPS.map(section) : <p className="empty">원격과 다른 점이 없어 공유할 지식이 없습니다.</p>}
-      {plan.kept.length ? <details><summary>{`삭제할 수 없어 남는 지식 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
+      {plan.add.length || plan.remove.length ? GROUPS.map(section) : !plan.kept.length && <p className="empty">반영할 변경 사항이 없습니다.</p>}
+      {plan.kept.length ? <details open><summary>{`삭제 보류 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}
       <div className="actions"><span className="hint" data-picked="">{`올릴 지식 ${up}개 · 삭제할 지식 ${down}개 선택`}</span><button className="primary" data-review="" disabled={!(up || down) || applying}
         onClick={() => { setErrors([]); setGoing(false); setReview({ add: order('add'), remove: order('remove'), seq: (review?.seq || 0) + 1 }); }}>반영</button></div>
       <div data-review-box="">{review ? <>
-        <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 삭제한 지식은 팀원이 다음에 가져오기를 하면 팀원의 더글에서도 삭제됩니다.' : ''}</div>
+        <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 팀원이 다음에 가져오면 해당 사본을 백업한 뒤 삭제합니다. 팀원이 직접 연결한 근거와 정정은 남습니다.' : ''}</div>
         {list('add', '올릴 지식', review.add)}{list('remove', '삭제할 지식', review.remove)}
         <div className="actions"><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
           onClick={() => { setGoing(true); confirm({ selection: { add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>이대로 반영</button></div>

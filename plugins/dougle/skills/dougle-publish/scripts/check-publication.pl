@@ -31,7 +31,64 @@ sub contains_all {
     my %found = map { encoded($_) => 1 } @$actual;
     return !grep { !$found{encoded($_)} } @$required;
 }
-@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--resolve APPROVAL] [--questions REF ...]');
+# Read only the pending notes for the exact destination. No store contents go into the ledger.
+sub repository {
+    my ($repo) = @_;
+    $repo =~ s/\s*\(.*$//;
+    $repo =~ s{\Ahttps?://}{};
+    $repo =~ s{\Agithub\.com/}{};
+    $repo =~ s{/\z}{};
+    $repo =~ s/\.git\z//;
+    return lc $repo;
+}
+sub approved_removals {
+    my ($data) = @_;
+    my $plan = eval { $json->decode($data) };
+    fail('removal_selection') unless object($plan) && array($plan->{remove}) && @{$plan->{remove}}
+        && string($plan->{branch}) && string($plan->{repository}) && string($plan->{package});
+    my $package = $plan->{package} =~ s{/\z}{}r;
+    fail('removal_binding') unless $ENV{HOME} && !-l "$ENV{HOME}/.dougle";
+    my $root = "$ENV{HOME}/.dougle/sharing";
+    fail('removal_binding') if -l $root;
+    opendir(my $dir, $root) or fail('removal_binding');
+    my @bindings;
+    for my $name (readdir $dir) {
+        my $path = "$root/$name";
+        next if $name =~ /^\./ || -l $path || !-f "$path/binding.md" || -l "$path/binding.md";
+        my $text = read_bytes("$path/binding.md");
+        my %fields;
+        while ($text =~ /^[ \t*-]*(Repository|Branch|Package path):[ \t]*(.+?)[ \t\r]*$/gmi) {
+            $fields{lc $1} = $2;
+        }
+        next unless repository($fields{repository}//'') eq repository($plan->{repository})
+            && ($fields{branch}//'') eq $plan->{branch}
+            && ($fields{'package path'}//'') =~ m{\A\Q$package\E/?\z};
+        push @bindings, $path;
+    }
+    closedir $dir;
+    fail('removal_binding') unless @bindings == 1;
+    my %pending;
+    for my $note (split /^## /m, read_bytes("$bindings[0]/removals.md")) {
+        next unless $note =~ /\AR-\S+/;
+        my ($id) = $note =~ /^- ID: (\S+)\s*$/m;
+        my ($kind) = $note =~ /^- Kind: (claim|source)\s*$/m;
+        next unless $id && $kind;
+        $pending{$kind}{$id} = ($note =~ /^- State: pending\s*$/m) ? 1 : 0;
+    }
+    my %picked = (source=>{}, claim=>{});
+    for my $entry (@{$plan->{remove}}) {
+        fail('removal_selection') unless object($entry) && string($entry->{id}) && string($entry->{kind});
+        my ($kind,$id) = @$entry{qw(kind id)};
+        fail('removal_not_pending') unless $pending{$kind}{$id} && !$picked{$kind}{$id};
+        $picked{$kind}{$id} = 1;
+    }
+    return (\%picked, $package, $plan->{only});
+}
+if (@ARGV == 1 && $ARGV[0] eq '--check-removals') {
+    approved_removals(do { local $/; <STDIN> });
+    exit 0;
+}
+@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--resolve APPROVAL] [--removals SELECTION] [--questions REF ...]');
 my ($bp, $lp, $rp, $fp, $stage, @selection) = @ARGV;
 my @raw = map { read_bytes($_) } ($bp, $lp, $rp, $fp);
 my @snap = map { eval { $json->decode($_) } // fail('invalid_json') } @raw;
@@ -102,15 +159,54 @@ for my $s (@snap) {
 }
 my ($b, $l, $r, $f) = @maps;
 my ($rb, $rl, $rr, $rf) = @removals;
-# A question export can retain remote material but can never change unrelated records.
-if (@selection) {
-    fail('question_selection_required') unless shift(@selection) eq '--questions' && @selection;
-    my $helper = "$FindBin::Bin/../../dougle-ask/assets/materials.pl";
-    open my $pipe, '-|', $^X, $helper, 'select', @selection or fail('question_unavailable');
-    my $rows = eval { $json->decode(do { local $/; <$pipe> }) };
-    close $pipe or fail('question_unavailable');
-    fail('question_unavailable') unless array($rows) && @$rows;
+# Every new removal must match the confirmed selection, including kind, in both L and F.
+my ($picked, $package, $only) = ({claim=>{}, source=>{}}, undef, 0);
+if (@selection && $selection[0] eq '--removals') {
+    shift @selection;
+    fail('removal_selection') unless @selection;
+    ($picked, $package, $only) = approved_removals(read_bytes(shift @selection));
+    fail('removal_binding') unless $package eq "knowledge/$snap[2]{project}";
+}
+for my $kind ('claim','source') {
+    for my $set ($rl,$rf) {
+        my %added = map { $_=>1 } grep { !$rr->{$kind}{$_} } keys %{$set->{$kind}};
+        fail('removal_selection') unless encoded(\%added) eq encoded($picked->{$kind});
+    }
+}
+for my $id (keys %{$picked->{claim}}) {
+    fail('untracked_removal') unless $b->{$id} || $r->{$id};
+    fail('removal_conflicts_change') unless $b->{$id} && $r->{$id} && encoded($b->{$id}) eq encoded($r->{$id});
+}
+for my $id (keys %{$picked->{source}}) {
+    my $path = "sources/$id.md";
+    fail('removal_conflicts_change') unless ($snap[0]{files}{$path}//'') eq ($snap[2]{files}{$path}//'');
+    fail('removed_source_present') if exists $snap[3]{files}{$path};
+}
+for my $path (keys %{$snap[2]{files}}) {
+    next unless $path =~ m{\Asources/(.+)\.md\z};
+    fail('source_omitted') unless exists $snap[3]{files}{$path} || $picked->{source}{$1};
+}
+if (keys %{$picked->{source}}) {
+    my %affected = map { $_=>1 } (keys %$b, keys %$r);
+    for my $cid (keys %affected) {
+        my @before = map { @{$_->{evidence}} } grep { defined } ($b->{$cid}, $r->{$cid});
+        next unless grep { $picked->{source}{$_->{source}} } @before;
+        fail('removal_conflicts_change') unless encoded($b->{$cid}) eq encoded($r->{$cid});
+    }
+}
+# Deletions are independent of the selected questions. Never expand their addition scope.
+if (@selection || $only) {
+    my $rows = [];
+    if (@selection) {
+        fail('question_selection_required') unless shift(@selection) eq '--questions' && @selection;
+        my $helper = "$FindBin::Bin/../../dougle-ask/assets/materials.pl";
+        open my $pipe, '-|', $^X, $helper, 'select', @selection or fail('question_unavailable');
+        $rows = eval { $json->decode(do { local $/; <$pipe> }) };
+        close $pipe or fail('question_unavailable');
+        fail('question_unavailable') unless array($rows) && @$rows;
+    }
     my (%allowed, %source);
+    fail('removal_only') if $only && keys %$l;
     for my $q (@$rows) {
         $allowed{$_} = 1 for ($q->{id}, @{$q->{claims}});
         $source{$_} = 1 for @{$q->{sources}};
@@ -123,12 +219,21 @@ if (@selection) {
     }
     for my $id (keys %$r, keys %$f) {
         next if $allowed{$id} && $l->{$id};
-        fail('question_remote_scope') unless encoded($r->{$id}) eq encoded($f->{$id});
+        next if $picked->{claim}{$id};
+        my $expected = $r->{$id};
+        if ($expected) {
+            my @left = grep { !$picked->{source}{$_->{source}} } @{$expected->{evidence}};
+            if (@left < @{$expected->{evidence}}) {
+                my $status = $expected->{status} eq 'verified' ? 'needs_recheck' : $expected->{status};
+                $expected = {%$expected, evidence=>\@left, status=>$status};
+            }
+        }
+        fail('question_remote_scope') unless encoded($expected) eq encoded($f->{$id});
     }
-    fail('question_removal') unless encoded($rr) eq encoded($rf);
+    fail('question_removal') unless contains_all($snap[3]{removed}//[], $snap[2]{removed}//[]);
     for my $path (keys %{$snap[3]{files}}, keys %{$snap[2]{files}}) {
         next unless $path =~ m{\Asources/(.+)\.md\z};
-        next if $source{$1};
+        next if $source{$1} || $picked->{source}{$1};
         fail('question_source_file_scope') unless ($snap[2]{files}{$path}//'') eq ($snap[3]{files}{$path}//'');
     }
 }

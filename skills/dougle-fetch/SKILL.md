@@ -33,7 +33,7 @@ Prepare merged notes and backups, reread active files, then apply only affected 
 
 Report added, enriched, unchanged, conflicts, withdrawals, removed (claims and sources removed because the package's removal list names them, and claims kept on the user's own evidence or corrections), unverified and unprocessed items. Explain any missing recipient source access: identify the affected original and the missing host reader, login or read permission supported by the observed error, and give the next connection/permission step. Do not merely say "unverified", invent a role name or require token issuance. Shared-repository access does not grant original-source access. Fetch never triggers publish and never replaces the whole memory directory. A later relevant question automatically checks the required original evidence through dougle-ask; importing alone does not make it current.
 
-To remove a previously fetched package from local knowledge, use dougle-remove; fetch itself never deletes local knowledge.
+검사를 마친 패키지의 명시적 삭제 목록은 별도 확인 없이 이번 Fetch에서 반영합니다. 해당 패키지에서만 가져온 자료와 지식, 관련 색인·상세 자료·질문 이력을 백업한 뒤 정리합니다. 직접 연결한 자료, 개인 정정과 다른 근거가 남은 지식에서는 해당 패키지의 근거만 뺍니다. 이전 버전을 건너뛰어도 누적 목록을 적용하고 반복 실행해도 이미 정리한 항목을 다시 세지 않습니다. 삭제한 항목과 남긴 이유, 백업 위치를 보고합니다. 패키지 전체의 연결 해제는 dougle-remove에서만 합니다.
 
 ## Load task details before acting
 

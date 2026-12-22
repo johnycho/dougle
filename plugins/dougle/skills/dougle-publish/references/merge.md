@@ -107,7 +107,9 @@ whole record, core and evidence, equals B; an added evidence entry or a correcti
   names. On fetch this keeps the recipient's own independently connected evidence and reported
   corrections; mark the claim `needs_recheck` when the dropped evidence was part of what
   established it. On publish a teammate's change since B wins over the owner's removal; drop
-  the claim entry from the removal list and report the kept claim.
+  the claim entry from the removal list and report the kept claim. Hold the source and its
+  affected removals together if its file or any referencing claim differs between B and R.
+  Review the teammate's revision before requesting removal again.
 
 A `source` entry deletes that source's package record and lets its evidence be dropped from
 every claim; on fetch, delete the imported source record only when no recipient-connected
