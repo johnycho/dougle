@@ -884,38 +884,55 @@ def test_qna_no_retry_after_bad_receipt(qna_app, monkeypatch):
     assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain" and send.status == "failed"
 
 
-def test_qna_waits_for_manual_and_rejects_duplicate(qna_app, monkeypatch):
-    app, _, log = qna_app
+@pytest.fixture
+def pending_manual(qna_app, monkeypatch):
+    app, _, _ = qna_app
+    app.runner.set_auto_approve(False)
+    monkeypatch.setattr(app.runner, "approval_timeout", 30)
     manual = app.runner.start("ask", "취소")
+    try:
+        wait(manual, lambda: any(card["status"] == "pending" for card in manual.approvals.values()))
+        yield manual
+    finally:
+        if not manual.cancel_requested:
+            app.runner.cancel(manual.id)
+        wait(manual, lambda: manual.closed)
+
+
+def test_qna_waits_for_manual_and_rejects_duplicate(qna_app, pending_manual, monkeypatch):
+    app, _, log = qna_app
     waiting = threading.Event()
-    original = app.runner.slot.wait_for
+    original = app.runner.slot.wait
 
     def observe(*args):
         waiting.set()
         return original(*args)
 
-    monkeypatch.setattr(app.runner.slot, "wait_for", observe)
+    monkeypatch.setattr(app.runner.slot, "wait", observe)
     responses = []
     worker = threading.Thread(target=lambda: responses.append(request(app, "POST", "/api/qna", body=QNA)))
     worker.start()
-    assert waiting.wait(3) and worker.is_alive() and not log.exists()
-    app.runner.cancel(manual.id)
-    duplicate = request(app, "POST", "/api/qna", body=QNA)
-    worker.join(5)
+    try:
+        assert waiting.wait(5) and worker.is_alive() and not log.exists()
+        assert not pending_manual.cancel_requested
+        app.runner.cancel(pending_manual.id)
+        duplicate = request(app, "POST", "/api/qna", body=QNA)
+    finally:
+        if not pending_manual.cancel_requested:
+            app.runner.cancel(pending_manual.id)
+        worker.join(5)
+    assert not worker.is_alive()
+    assert pending_manual.status == "cancelled"
     assert sorted([responses[0][0], duplicate[0]]) in ([200, 409], [200, 200])
     assert len(log.read_text().splitlines()) == 1
 
 
-def test_qna_manual_wait_timeout(qna_app, monkeypatch):
+def test_qna_manual_wait_timeout(qna_app, pending_manual, monkeypatch):
     app, _, log = qna_app
     monkeypatch.setattr("dougle_gui.runs.QNA_WAIT_SECONDS", 0)
-    manual = app.runner.start("ask", "취소")
-    try:
-        assert request(app, "POST", "/api/qna", body=QNA)[:2] == (503, {"error": "qna_wait_timeout"})
-        assert not log.exists() and not manual.cancel_requested
-    finally:
-        app.runner.cancel(manual.id)
-        wait(manual, lambda: manual.closed)
+    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (503, {"error": "qna_wait_timeout"})
+    assert not log.exists() and not pending_manual.cancel_requested
+    assert app.runner.active() is pending_manual
 
 
 def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
