@@ -33,6 +33,7 @@ export const ERRORS: Record<string, string> = {
   empty_repo: '저장소 주소를 입력해 주세요.',
   empty_scope: '공유할 지식 패키지를 입력해 주세요.',
   unsupported_repository: 'GitHub 저장소 주소(https://github.com/조직/저장소)를 입력해 주세요.',
+  unsafe_manifest: '팀 자료 목록에서 민감정보가 의심되거나 검사를 마치지 못했습니다. 내용을 확인한 뒤 다시 시도해 주세요.',
   repository_not_accessible: '저장소를 찾을 수 없거나 접근 권한이 없습니다. 주소와 gh 로그인 계정(gh auth status)을 확인해 주세요.',
   gh_not_found: 'GitHub CLI(gh)를 찾지 못했습니다. gh 를 설치하고 로그인해 주세요.',
   gh_not_logged_in: 'gh 로그인이 필요합니다. 터미널에서 gh auth login 을 실행해 주세요.',

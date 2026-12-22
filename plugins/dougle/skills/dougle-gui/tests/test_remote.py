@@ -156,3 +156,13 @@ def test_missing_gh(tmp_path):
     with pytest.raises(RemoteError) as err:
         Remote(gh_bin="definitely-not-installed-gh").packages("https://github.com/org/kb")
     assert err.value.code == "gh_not_found"
+
+
+def test_private_manifest_never_reaches_preview(tmp_path):
+    remote, _ = make_gh(tmp_path, {
+        "repos/org/kb": {"default_branch": "main"},
+        "repos/org/kb/contents/knowledge?ref=main": [{"type": "dir", "name": "demo"}],
+        "repos/org/kb/contents/knowledge/demo/manifest.md?ref=main": manifest_entry(MANIFEST + "\nprivate@example.com"),
+    })
+    with pytest.raises(RemoteError, match="unsafe_manifest"):
+        remote.packages("github.com/org/kb")

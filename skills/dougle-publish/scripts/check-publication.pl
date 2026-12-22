@@ -31,10 +31,29 @@ sub contains_all {
     my %found = map { encoded($_) => 1 } @$actual;
     return !grep { !$found{encoded($_)} } @$required;
 }
-@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--questions REF ...]');
+@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--resolve APPROVAL] [--questions REF ...]');
 my ($bp, $lp, $rp, $fp, $stage, @selection) = @ARGV;
 my @raw = map { read_bytes($_) } ($bp, $lp, $rp, $fp);
 my @snap = map { eval { $json->decode($_) } // fail('invalid_json') } @raw;
+# A separate, explicit approval is bound to the exact remote projection and the
+# proposed local claims. It must be renewed if the disputed inputs change.
+my %resolve;
+if (@selection && $selection[0] eq '--resolve') {
+    shift @selection;
+    fail('resolution_required') unless @selection;
+    my $bytes = read_bytes(shift @selection);
+    my $approval = eval { $json->decode($bytes) };
+    fail('resolution_stale') unless object($approval)
+        && ($approval->{remote}//'') eq sha256_hex($raw[2])
+        && ($approval->{local}//'') eq sha256_hex($raw[1])
+        && array($approval->{approved}) && @{$approval->{approved}};
+    for my $entry (@{$approval->{approved}}) {
+        fail('resolution_invalid') unless object($entry) && string($entry->{id})
+            && string($entry->{reason}) && $entry->{reason} =~ /\S/
+            && object($entry->{evidence}) && !exists $resolve{$entry->{id}};
+        $resolve{$entry->{id}} = $entry;
+    }
+}
 my @maps;
 my @removals;
 for my $s (@snap) {
@@ -57,6 +76,11 @@ for my $s (@snap) {
         }
         fail('invalid_status') unless ($c->{status}//'') =~ /\A(?:needs_recheck|verified|unresolved|withdrawn)\z/;
         fail('withdrawal_reason_missing') if $c->{status} eq 'withdrawn' && !string($c->{core}->{withdrawal_reason});
+        if (exists $c->{conflicts}) {
+            fail('conflict_links_invalid') unless array($c->{conflicts})
+                && !grep { !string($_) || $_ eq $c->{id} } @{$c->{conflicts}};
+            fail('unresolved_mark_missing') if @{$c->{conflicts}} && $c->{status} ne 'unresolved';
+        }
         $map{$c->{id}} = $c;
     }
     push @maps, \%map;
@@ -167,15 +191,34 @@ for my $id (sort keys %ids) {
     my $alternatives = union_field(\@inputs, 'alternatives');
     # Existing unresolved alternatives cannot be silently resolved by this automatic gate.
     push @$alternatives, map { $_->{core} } @inputs if $decision eq 'CONFLICT';
-    fail('alternative_lost') unless contains_all($fc->{alternatives}, $alternatives);
-    if ($decision eq 'CONFLICT' || @$alternatives) {
-        fail('unresolved_mark_missing') unless $fc->{status} eq 'unresolved';
-        fail('invented_conflict_core') unless grep { encoded($_->{core}) eq encoded($fc->{core}) } @inputs;
+    my $links = uniq([map { @{$_->{conflicts}//[]} } @inputs]);
+    my $current = $fc->{conflicts}//[];
+    fail('conflict_peer_missing') if grep { !exists $f->{$_} } @$current;
+    if (my $approval = delete $resolve{$id}) {
+        fail('resolution_not_disputed') unless $lc && $rc && $rc->{status} eq 'unresolved'
+            && (@{$rc->{alternatives}} || @{$rc->{conflicts}//[]});
+        fail('resolution_disputed') if $decision eq 'CONFLICT'
+            || !contains_all($rc->{alternatives}, $alternatives)
+            || !contains_all($rc->{conflicts}//[], $links);
+        fail('resolution_evidence_missing') unless contains_all($lc->{evidence}, [$approval->{evidence}]);
+        fail('resolution_invalid') unless $same->($lc,$fc) && $fc->{status} eq 'needs_recheck'
+            && !@$current && !@{$fc->{alternatives}};
+        my $event = {resolution=>$approval->{reason}, evidence=>$approval->{evidence},
+                     alternatives=>$rc->{alternatives}, conflicts=>$rc->{conflicts}//[]};
+        fail('resolution_history_missing') unless contains_all($fc->{history}, [$event]);
+        $decision = 'RESOLVE';
     } else {
-        fail('wrong_merge_core') unless $same->($fc,$winner);
-        # Publication/byte equality is not a source freshness certificate.
-        fail('new_verification_claim') if $fc->{status} eq 'verified' &&
-            !grep { $_->{status} eq 'verified' && encoded($_) eq encoded($fc) } @inputs;
+        fail('alternative_lost') unless contains_all($fc->{alternatives}, $alternatives);
+        fail('conflict_link_lost') unless contains_all($current, $links);
+        if ($decision eq 'CONFLICT' || @$alternatives || @$current) {
+            fail('unresolved_mark_missing') unless $fc->{status} eq 'unresolved';
+            fail('invented_conflict_core') unless grep { encoded($_->{core}) eq encoded($fc->{core}) } @inputs;
+        } else {
+            fail('wrong_merge_core') unless $same->($fc,$winner);
+            # Publication/byte equality is not a source freshness certificate.
+            fail('new_verification_claim') if $fc->{status} eq 'verified' &&
+                !grep { $_->{status} eq 'verified' && encoded($_) eq encoded($fc) } @inputs;
+        }
     }
     fail('withdrawal_state_lost') if grep { $_->{status} eq 'withdrawn' && encoded($_->{core}) eq encoded($fc->{core}) && $fc->{status} ne 'withdrawn' && $fc->{status} ne 'unresolved' } @inputs;
     my @deps = @{$fc->{dependencies}};
@@ -189,6 +232,7 @@ for my $id (sort keys %ids) {
     }
     push @decisions, {id=>$id, decision=>$decision};
 }
+fail('resolution_unused') if keys %resolve;
 fail('unsafe_stage') if -l $stage || !-d $stage;
 $stage = abs_path($stage);
 my %actual;

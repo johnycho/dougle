@@ -1,6 +1,6 @@
 """List the knowledge packages a shared GitHub repository offers (read-only).
 
-Uses the user's existing `gh` login. Nothing is cloned or written; the result
+Uses the user's existing `gh` login. No knowledge is imported; the result
 only helps the user pick what to fetch. The fetch skill still validates the
 package itself.
 """
@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
+
+from .agents.publication import SCRIPTS
 
 PACKAGE_ROOT = "knowledge"
 SHARING_BRANCH = "dougle-knowledge"
@@ -71,6 +76,23 @@ def split_items(text: str) -> list[str]:
             current += char
     items.append(current.strip())
     return [item for item in items if item]
+
+
+def check_preview(name: str, data: bytes) -> str:
+    """Screen the remote manifest before even its preview reaches the browser."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="dougle-preview-") as folder:
+            path = Path(folder) / name / "manifest.md"
+            path.parent.mkdir()
+            path.write_bytes(data)
+            result = subprocess.run(["/bin/sh", str(SCRIPTS / "check-sensitive.sh"), folder],
+                                    capture_output=True, timeout=GH_TIMEOUT, env={"PATH": os.defpath}, check=True)
+            receipt = json.loads(result.stdout)
+            if receipt["status"] != "PASS" or receipt["filesChecked"] != 1 or not receipt["packageDigest"]:
+                raise RemoteError("unsafe_manifest", 422)
+            return data.decode("utf-8")
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        raise RemoteError("unsafe_manifest", 422) from exc
 
 
 def summarize_manifest(text: str) -> dict:
@@ -175,7 +197,7 @@ class Remote:
                 if not isinstance(manifest, dict) or manifest.get("encoding") != "base64":
                     continue
                 try:
-                    text = base64.b64decode(manifest.get("content", "")).decode("utf-8", errors="replace")
+                    text = check_preview(name, base64.b64decode(manifest.get("content", "")))
                 except ValueError:
                     continue
                 summary = summarize_manifest(text)

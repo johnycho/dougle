@@ -43,7 +43,11 @@ class CodexAdapter:
             if kind == "publish":
                 tools.append(github.REPORT)
                 prompt += ("\n준비 및 변경안 단계의 JSON 파일 저장은 dougle_report에 report 객체를 전달하세요. "
-                           "확인 단계에서는 선택 범위와 검사 통과를 재확인하고 Git Data API로 게시하세요.")
+                           "확인 단계에서는 현재 작업 폴더의 전용 하위 폴더에 B.json, L.json, R.json, F.json과 완성된 stage/를 만드세요. "
+                           "정정할 때는 approval.json도 준비하세요. 검사 후 dougle_github를 method=PUBLISH, "
+                           "path=repos/OWNER/REPO/git/refs/heads/BRANCH로 호출하세요. body에는 directory(하위 폴더 절대경로), "
+                           "parent(확인한 부모 커밋 전체 SHA), reviewed(의미 검토 완료 시 true), packageDigest(최종 검사값), "
+                           "create(브랜치 최초 생성 때만 true)를 넣으세요. 원격 변경은 이 도구로만 합니다.")
         if kind and phase != "compose":
             prompt = prompt.replace(f"/dougle:dougle-{kind}", f"$dougle-{kind}", 1)
             prompt = (f"${skill} 스킬({skill_path})을 읽고 적용하세요. 필요한 연결이 없으면 스킬의 동의 절차를 "

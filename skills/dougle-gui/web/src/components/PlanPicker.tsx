@@ -8,7 +8,7 @@ import { ErrorBox, ListTable } from './ui';
 // counted, never offered for deletion. Publishing asks once more with the exact picked list.
 //
 // An item the review or the sensitive-data scan held back is shown as 변경 필요 with its reason on a line of its own,
-// and starts unpicked; picking it asks once. The preparation proposes replacement wording for each held item in the
+// and stays locked until a new comparison clears it. The preparation proposes replacement wording for each held item in the
 // same run, so the proposal is open under its row from the start, the original and the new wording side by side. Only
 // approved proposals are applied, by another preparation that then compares again (다시 확인 중); 다시 제안 asks the
 // session for another one (a run that changes nothing) and 제외 leaves the item out of this publish (제외됨).
@@ -16,7 +16,7 @@ import { ErrorBox, ListTable } from './ui';
 // and are shown as written, also those of plans made before the plain-wording rule.
 //
 // The 타입 column: 추가 (new here), 변경 (changed; a conflict keeps both sides), 삭제 (leaves the remote package).
-const PLAN_TYPE: Record<string, [string, string?]> = { new: ['추가'], changed: ['변경'], conflict: ['변경', '원격도 변경되어 둘 다 남김'] };
+const PLAN_TYPE: Record<string, [string, string?]> = { new: ['추가'], changed: ['변경'], conflict: ['지식 충돌', '두 설명과 근거를 함께 보관합니다.'], resolution: ['정정', '근거를 확인하고 직접 선택해 주세요.'] };
 // A hold without a reason (`true`, or the old `[보류]` prefix alone) reaches the page as '보류'.
 const holdReason = (hold?: string) => (hold && hold !== '보류' ? hold : '');
 const NO_REASON = '검토에서 변경이 필요하다고 표시됐지만 이유가 적혀 있지 않습니다.';
@@ -50,11 +50,11 @@ const GROUPS: [Group, string, string][] = [
 ];
 const NO_FIX: FixHooks = { proposals: {}, errors: [], busy: false, request: () => {}, apply: () => {} };
 
-// A group's header box picks every item that is not held (held ones only one by one), and clears the whole group.
+// A group's header box picks every item that is not held (held items stay disabled), and clears the whole group.
 function AllBox({ group, on, all, onChange }: { group: string; on: number; all: boolean; onChange: (checked: boolean) => void }) {
   const ref = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = on > 0 && !all; });
-  return <label className="box-hit" title="변경이 필요한 항목은 제외하고 모두 선택합니다."><input type="checkbox" ref={ref} data-all={group} aria-label="모두 선택" checked={all} onChange={ev => onChange(ev.target.checked)} /></label>;
+  return <label className="box-hit" title="변경이 필요한 항목과 정정안은 제외하고 선택합니다."><input type="checkbox" ref={ref} data-all={group} aria-label="모두 선택" checked={all} onChange={ev => onChange(ev.target.checked)} /></label>;
 }
 
 // An id may break after each '/', so a long topic path wraps between its parts rather than inside a word.
@@ -103,7 +103,7 @@ function FixReview({ p, hold, approved, busy, onApprove, onUndo, onAgain, onExcl
 
 export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confirm: Confirm; fix?: FixHooks }) {
   const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => ({
-    add: new Set(plan.add.filter(i => !i.hold).map(i => i.id)), remove: new Set<string>(),
+    add: new Set(plan.add.filter(i => !i.hold && i.change !== 'resolution').map(i => i.id)), remove: new Set<string>(),
   }));
   // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
   const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
@@ -119,7 +119,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
 
   const change = (next: Record<Group, Set<string>>) => { setPicked(next); setReview(null); setErrors([]); setGoing(false); };
   const toggle = (group: Group, item: PlanItem, on: boolean) => {
-    if (on && item.hold && !window.confirm(`변경이 필요한 항목입니다.\n${holdReason(item.hold) || NO_REASON}\n\n변경하지 않고 그대로 이번 공유에 넣을까요?`)) return;
+    if (item.hold) return;
     const set = new Set(picked[group]);
     if (on) set.add(item.id); else set.delete(item.id);
     if (on && excluded.has(item.id)) setExcluded(prev => { const next = new Set(prev); next.delete(item.id); return next; });
@@ -192,7 +192,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   const section = ([group, title, hint]: [Group, string, string]) => {
     const items = plan[group];
     if (!items.length) return null;
-    const free = items.filter(i => !i.hold);
+    const free = items.filter(i => !i.hold && i.change !== 'resolution');
     const all = free.length > 0 && free.every(i => picked[group].has(i.id));
     const held = items.filter(i => i.hold).length;
     return (
@@ -200,15 +200,15 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
         <h3>{`${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${items.length}`}</span>{held ? <>{' '}<span className="chip warn" data-held={group}>{`${group === 'add' ? '변경 필요' : '확인 필요'} ${held}`}</span></> : null}</h3>
         <p className="hint" style={{ marginTop: 0 }}>{hint}</p>
         {group === 'add' && heldAdd.length ? <div className="notice warn hold-bar">
-          <span>{`변경이 필요한 항목 ${heldAdd.length}건은 처음에 선택하지 않았습니다. `}{heldAdd.length > fixable.length
-            ? '항목 아래 변경 제안의 변경 전과 변경 후를 비교해 승인하면, 승인한 것만 내 PC 지식에 반영한 뒤 다시 확인합니다.'
-            : '변경안 받기를 누르면 변경안을 만들고, 승인한 것만 내 PC 지식에 반영한 뒤 다시 확인합니다.'}
+          <span>{`변경이 필요한 항목 ${heldAdd.length}건은 수정 전에는 공유할 수 없습니다. `}{heldAdd.length > fixable.length
+            ? '항목 아래 변경 제안의 변경 전과 변경 후를 비교해 승인하면, 승인한 것만 공유용 사본에 반영한 뒤 다시 확인합니다.'
+            : '변경안 받기를 누르면 변경안을 만들고, 승인한 것만 공유용 사본에 반영한 뒤 다시 확인합니다.'}
             {heldAdd.length > fixable.length && fixable.length ? ` 변경안이 없는 ${fixable.length}건은 변경안 받기로 받을 수 있습니다.` : ''}</span>
           {fixable.length > 1 ? <button type="button" className="mini" data-fix-all="" disabled={fix.busy || applying} onClick={() => ask(fixable)}>{`${fixable.length}건 모두 변경안 받기`}</button> : null}
         </div> : null}
         <ListTable className="plan-table" box="plan-scroll"><colgroup><col className="c-check" /><col className="c-id" /><col /><col className="c-change" /><col className="c-state" /></colgroup>
           <thead><tr><th data-label="" data-card="check"><AllBox group={group} on={picked[group].size} all={all}
-            onChange={on => change({ ...picked, [group]: on ? new Set([...free.map(i => i.id), ...items.filter(i => i.hold && picked[group].has(i.id)).map(i => i.id)]) : new Set<string>() })} /></th>
+            onChange={on => change({ ...picked, [group]: on ? new Set([...free.map(i => i.id), ...items.filter(i => !i.hold && i.change === 'resolution' && picked[group].has(i.id)).map(i => i.id)]) : new Set<string>() })} /></th>
             <th data-card="main">지식 ID</th><th data-label="">내용</th><th data-card="type">타입</th><th data-card="state">상태</th></tr></thead>
           <tbody>{items.map(item => {
             const p = group === 'add' ? shown(item.id) : null;
@@ -217,9 +217,9 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
             return (
               <Fragment key={item.id}>
                 <tr className={cls} data-id={item.id}>
-                  <td><label className="box-hit"><input type="checkbox" name={group} value={item.id} aria-label={`${item.id} 선택`} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item, ev.target.checked)} /></label></td>
+                  <td><label className="box-hit"><input type="checkbox" name={group} value={item.id} aria-label={`${item.id} 선택`} disabled={!!item.hold} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item, ev.target.checked)} /></label></td>
                   <td className="plan-id"><code>{idParts(item.id)}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null}</td>
-                  <td className="msg plan-msg">{item.statement}{group === 'remove' && item.reason ? <span className="hint">{` · ${item.reason}`}</span> : null}</td>
+                  <td className="msg plan-msg">{item.statement}{item.reason && (group === 'remove' || item.change === 'conflict' || item.change === 'resolution') ? <span className="hint">{` · ${item.reason}`}</span> : null}</td>
                   <td className="plan-change">{typeCell(group, item)}</td>
                   <td className="plan-state"><div className="state-box">{stateCell(group, item)}</div></td>
                 </tr>
@@ -238,8 +238,8 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   };
   const list = (group: Group, verb: string, ids: string[]) => {
     const items = plan[group].filter(item => ids.includes(item.id));
-    return items.length ? <><h3>{`${verb} ${items.length}개`}</h3><ul>{items.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement}`}{item.hold
-      ? <>{' '}<span className="chip warn">변경 없이 공유</span>{' '}<span className="hint">{holdReason(item.hold) || NO_REASON}</span></> : null}</li>)}</ul></> : null;
+    return items.length ? <><h3>{`${verb} ${items.length}개`}</h3><ul>{items.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement}`}{item.change === 'conflict' && <strong> · 충돌한 두 설명을 함께 보관합니다.</strong>}
+        {item.change === 'resolution' && <strong> · 정정 근거 {item.reason}</strong>}</li>)}</ul></> : null;
   };
 
   return (

@@ -151,7 +151,7 @@ def test_only_one_run_at_a_time_and_cancel(fake_claude, tmp_path):
 
 def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, tmp_path):
     binary, calls = fake_claude
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
     assert prepare.phase == "prepare" and prepare.status == "done"
     argv = calls()[0]
@@ -162,7 +162,8 @@ def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, 
     assert "Bash(gh repo:*)" not in blocked  # read-only `gh repo view` stays allowed
     # Without an approval channel, calls that would be asked about are denied instead.
     assert "Bash(gh api:*)" in blocked and "--settings" not in argv
-    confirm = wait(runner.confirm_publish(prepare.id))
+    runner.plan_path(prepare.id).write_text(json.dumps(_plan()))
+    confirm = wait(runner.confirm_publish(prepare.id, {"add": ["S001/C01"]}))
     assert confirm.phase == "confirm" and confirm.parent == prepare.id
     # Both steps are one job in the run list.
     assert prepare.summary()["root"] == prepare.id and confirm.summary()["root"] == prepare.id
@@ -246,20 +247,21 @@ def test_follow_up_needs_a_gui_run_of_that_kind_in_the_session(fake_claude, tmp_
 
 def test_publish_follow_up_stays_a_preparation_and_only_confirm_publishes(fake_claude, tmp_path):
     binary, calls = fake_claude
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge 에 receiving 지식 패키지를 공유해 주세요"))
     redo = wait(runner.start("publish", "C02 항목을 빼고 다시 준비해 주세요", session=prepare.session))
     assert redo.phase == "prepare" and redo.parent == prepare.id and redo.summary()["root"] == prepare.id
     argv = calls()[1]
     assert argv[argv.index("--resume") + 1] == prepare.session
-    assert argv[argv.index("-p") + 1] == f"C02 항목을 빼고 다시 준비해 주세요\n\n{PUBLISH_PREPARE_NOTE}"
+    assert argv[argv.index("-p") + 1].startswith(f"C02 항목을 빼고 다시 준비해 주세요\n\n{PUBLISH_PREPARE_NOTE}")
     blocked = set(argv[argv.index("--disallowedTools") + 1].split(","))
     assert set(PUBLISH_PREPARE_BLOCKED) <= blocked and "Bash(gh api:*)" in blocked
     # The superseded preparation can no longer be confirmed; the latest one can, once.
     with pytest.raises(RunError) as err:
         runner.confirm_publish(prepare.id)
     assert err.value.code == "already_confirmed"
-    confirm = wait(runner.confirm_publish(redo.id))
+    runner.plan_path(redo.id).write_text(json.dumps(_plan()))
+    confirm = wait(runner.confirm_publish(redo.id, {"add": ["S001/C01"]}))
     assert confirm.phase == "confirm" and confirm.summary()["root"] == prepare.id
     # A follow-up after publishing is again only a preparation, with remote writes blocked.
     after = wait(runner.start("publish", "게시 결과를 다시 확인해 주세요", session=confirm.session))
@@ -337,9 +339,13 @@ def test_a_malformed_comparison_is_refused(fake_claude, tmp_path):
         with pytest.raises(RunError) as err:
             runner.plan(prepare.id)
         assert err.value.code == "plan_invalid"
-    # Without a plan directory nothing changes: the prompt names no file and confirm takes the whole report.
+    # Without a comparison the confirmation must fail closed.
     plain = Runner(claude_bin=str(binary), workdir=tmp_path)
-    assert "dougle-publish-plan" not in wait(plain.start("publish", "x")).argv[2]
+    missing = wait(plain.start("publish", "x"))
+    with pytest.raises(RunError, match="invalid_selection"):
+        plain.confirm_publish(missing.id)
+    with pytest.raises(RunError, match="plan_not_found"):
+        plain.confirm_publish(missing.id, {"add": ["S001/C01"]})
 
 
 def _held_plan():
@@ -369,6 +375,9 @@ def test_held_items_carry_their_reason_apart_from_the_statement(fake_claude, tmp
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
     (tmp_path / "plans" / f"{prepare.id}.json").write_text(json.dumps(_held_plan()), encoding="utf-8")
     add = runner.plan(prepare.id)["add"]
+    for selection in (None, {"add": ["S001/C02"]}, {"add": ["S001/C01", "S001/C03"]}, {"add": ["S002"]}):
+        with pytest.raises(RunError, match="invalid_selection"):
+            runner.confirm_publish(prepare.id, selection)
     assert [(i["hold"], i["statement"]) for i in add] == [
         ("", "입고는 검수 후 확정됩니다."), ("직원 이름 포함, 수정 필요", "반품 화면 변경 이력"),
         ("보안 세부", "토큰 검증 방식"), ("보류", "출처")]
@@ -405,7 +414,7 @@ def test_the_preparation_proposes_fixes_for_its_held_items_and_they_can_be_appli
     apply = wait(runner.apply_fix(prepare.id, [{"run": prepare.id, "id": "S001/C02"}]))
     text = calls()[-1][calls()[-1].index("-p") + 1]
     assert apply.phase == "prepare" and apply.parent == prepare.id and apply.title == "변경안 반영: S001/C02"
-    assert "홍길동 님이 보고한" in text and "담당자가 보고한" in text and '"proposal"' in text
+    assert "홍길동 님이 보고한" not in text and "담당자가 보고한" in text and '"proposal"' in text
 
 
 def test_a_fix_proposal_reads_only_and_writes_its_own_file(fake_claude, tmp_path):
@@ -479,9 +488,9 @@ def test_approved_proposals_are_applied_by_another_preparation(fake_claude, tmp_
     argv = calls()[-1]
     prompt = argv[argv.index("-p") + 1]
     assert argv[argv.index("--resume") + 1] == prepare.session
-    # The texts come from the proposal file; the run backs the note up, prepares again and writes a new comparison.
-    assert "승인한 항목만 로컬 지식에 반영하세요" in prompt and "백업" in prompt and "### S001/C02" in prompt
-    assert "홍길동 님이 보고한" in prompt and "담당자가 보고한" in prompt and "S001/C03" not in prompt
+    # The texts come from the proposal file; only the approved wording is sent for the sharing copy.
+    assert "공유용 사본만 수정" in prompt and "개인 노트와 질문 이력은 절대 수정하지 마세요" in prompt and "### S001/C02" in prompt
+    assert "홍길동 님이 보고한" not in prompt and "담당자가 보고한" in prompt and "S001/C03" not in prompt
     assert PUBLISH_PREPARE_NOTE in prompt and str(tmp_path / "plans" / f"{apply.id}.json") in prompt
     assert "Bash(git push:*)" in argv[argv.index("--disallowedTools") + 1].split(",")
     # The old comparison is superseded: neither confirmed nor fixed again.
@@ -508,7 +517,7 @@ def test_a_follow_up_after_a_fix_proposal_continues_the_preparation(fake_claude,
 
 def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_claude, tmp_path):
     binary, _ = fake_claude
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
     wait(runner.start("ask", "질문은 비교 대상을 바꾸지 않음"))
     wait(runner.start("remove", "가져온 패키지 삭제"))
@@ -517,7 +526,8 @@ def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_clau
     assert err.value.code == "preparation_stale"
     # Preparing again after the cleanup can be confirmed.
     redo = wait(runner.start("publish", "다시 준비", prepare.session))
-    assert wait(runner.confirm_publish(redo.id)).phase == "confirm"
+    runner.plan_path(redo.id).write_text(json.dumps(_plan()))
+    assert wait(runner.confirm_publish(redo.id, {"add": ["S001/C01"]})).phase == "confirm"
 
 
 

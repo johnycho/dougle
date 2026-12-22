@@ -149,8 +149,10 @@ package diff and a normal fast-forward push, or equivalent expected-head atomic 
 A per-file SHA alone is insufficient to atomically replace several package files. An API
 without a checked whole-package write cannot be used for this operation.
 
+Only an explicitly selected, evidence-backed correction may move incompatible alternatives or cross-ID conflict links into history. Keep the prior statements, reasoning and evidence. Fetch must preserve a competing local correction as unresolved. A newer time, publisher identity or repeated uploads never decide which is true. Keep private source notes separate from approved export wording during synchronization.
+
 If remote head changes, read the new R and recompute once from the preserved local input,
-then repeat semantic review and the full sensitive-data scan. If it changes again, leave
+then repeat semantic review and the full sensitive-data scan. Require a fresh decision for new conflicts, changed corrections or any change in approved scope. If it changes again, leave
 remote and checkpoints unchanged and report concurrent editing. Never force-push. If the
 package already equals the merged result, skip the commit, verify that pinned remote tree,
 and still finish any needed local reconciliation/checkpointing below.

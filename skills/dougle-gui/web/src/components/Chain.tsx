@@ -9,18 +9,6 @@ import { ErrorBox, JobState, RunState } from './ui';
 
 export { PlanPicker, type Plan, type PlanItem } from './PlanPicker';
 
-function SimpleConfirm({ confirm }: { confirm: Confirm }) {
-  const [errors, setErrors] = useState<Err[]>([]);
-  const [busy, setBusy] = useState(false);
-  return (
-    <div className="panel confirm"><div className="notice warn">위 준비 결과에서 게시될 내용, 제외된 자료, 민감정보 검사 결과를 확인해 주세요.<br />"이 내용으로 게시"를 누르면 같은 세션에서 원격 저장소에 게시합니다.</div>
-      <div className="actions"><button className="primary" disabled={busy}
-        onClick={() => { setBusy(true); confirm({}, e => { setErrors(l => [...l, e]); setBusy(false); }); }}>이 내용으로 게시</button></div>
-      {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
-    </div>
-  );
-}
-
 // Suggested follow-ups by kind and outcome: [button label, instruction, fill]. A `fill` one goes into the input to be
 // completed (which item to leave out, how far to narrow) instead of being sent right away.
 export type FollowUp = [string, string, boolean?];
@@ -109,7 +97,7 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
   const confirmBox = async (done: Run) => {
     if (done.phase !== 'prepare' || done.status !== 'done') return;
     let plan: Plan | null = null;
-    try { plan = await api<Plan>(`/api/runs/${done.id}/plan`); } catch (_) { /* no comparison file: confirm the whole report */ }
+    try { plan = await api<Plan>(`/api/runs/${done.id}/plan`); } catch (_) { /* A missing or rejected plan cannot be confirmed. */ }
     if (s.ids[mainIndex()] !== done.id) return;
     // The plan goes right under the preparation; fix runs and the follow-up box come after it. The proposals the
     // preparation made for its held items open at once; one from a later fix run (다시 제안) replaces them.
@@ -191,7 +179,7 @@ export function Chain({ rootId, onDone, onReady }: { rootId: string; onDone?: (r
           <Fragment key={id}>
             <RunBox runId={id} stateNode={stateNode} onFinish={finished(id)}
               onReport={rep => { s.reports.set(id, { ...rep, phase: rep.phase ?? r.phase }); redraw(); }} />
-            {c && c.id === id ? (c.plan ? <PlanPicker key={c.id} plan={c.plan} confirm={confirm(c.id)} fix={fixHooks(c.id)} /> : <SimpleConfirm confirm={confirm(c.id)} />) : null}
+            {c && c.id === id ? (c.plan ? <PlanPicker key={c.id} plan={c.plan} confirm={confirm(c.id)} fix={fixHooks(c.id)} /> : <p className="notice warn">비교 결과를 확인할 수 없습니다. 게시 준비를 다시 진행해 주세요.</p>) : null}
           </Fragment>
         );
       })}

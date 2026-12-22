@@ -26,11 +26,17 @@ function stageRemovals(f){
 }
 const claim=(statement='confirmed after approval')=>({id:'source-a/C01',scope:'source-a',core:{statement,scope:'source-a',dependencies:[]},dependencies:[],evidence:[{source:'source-a',revision:'v1',locator:'section1',provenance:'observed'}],history:[],alternatives:[],status:'needs_recheck'})
 let checks=0
-function run(b,l,r,f,expected=null,{skipRemovalFile=false}={}){
+function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false}={}){
  if(!skipRemovalFile)stageRemovals(f)
  for(const [name,claims] of Object.entries({b,l,r,f}))writeFileSync(join(root,name),JSON.stringify(snapshot(claims)))
  writeFileSync(join(stage,'publication.md'),'# Dougle publication\n\n```json\n'+JSON.stringify(snapshot(f))+'\n```\n')
- const p=spawnSync('perl',[resolve('skills/dougle-publish/scripts/check-publication.pl'),...['b','l','r','f'].map(n=>join(root,n)),stage],{encoding:'utf8'})
+ const args=[]
+ if(approved){
+  const digest=claims=>createHash('sha256').update(JSON.stringify(snapshot(claims))).digest('hex')
+  writeFileSync(join(root,'approval.json'),JSON.stringify({approved,local:digest(l),remote:stale?'stale':digest(r)}))
+  args.push('--resolve',join(root,'approval.json'))
+ }
+ const p=spawnSync('perl',[resolve('skills/dougle-publish/scripts/check-publication.pl'),...['b','l','r','f'].map(n=>join(root,n)),stage,...args],{encoding:'utf8'})
  if(expected) {assert.notEqual(p.status,0);assert.ok(p.stderr.includes(expected),p.stderr)}
  let ledger=null
  if(!expected) {assert.equal(p.status,0,p.stderr);ledger=JSON.parse(p.stdout.split('```json\n')[1].split('\n```')[0]);assert.equal(ledger.format,'dougle-publication-ledger/v1')}
@@ -57,6 +63,21 @@ try {
  conflict.history=[c.core,other.core];conflict.alternatives=[c.core,changed.core,other.core];conflict.status='unresolved'
  run([c],[changed],[other],[conflict])
  run([c],[changed],[other],[changed],'history_lost')
+ // A decision must address this exact conflict and survive later merges as history.
+ const correction={...conflict,status:'needs_recheck',alternatives:[],history:[...conflict.history]}
+ const approved=[{id:c.id,reason:'Checked the current policy',evidence:c.evidence[0]}]
+ run([conflict],[correction],[conflict],[correction],'alternative_lost')
+ run([conflict],[correction],[conflict],[correction],'resolution_history_missing',{approved})
+ correction.history.push({resolution:approved[0].reason,evidence:c.evidence[0],alternatives:conflict.alternatives,conflicts:[]})
+ run([conflict],[correction],[conflict],[correction],'resolution_stale',{approved,stale:true})
+ run([conflict],[correction],[conflict],[correction],'resolution_evidence_missing',{approved:[{...approved[0],evidence:{}}]})
+ assert.equal(decisionOf(run([conflict],[correction],[conflict],[correction],null,{approved}),c.id),'RESOLVE')
+ run([correction],[correction],[correction],[correction])
+ const cross={...changed,id:'source-a/C02',conflicts:[c.id],status:'unresolved'}
+ run([], [cross], [c], [c,cross])
+ run([], [cross], [], [cross],'conflict_peer_missing')
+ run([c,cross], [c], [c,cross], [c,{...cross,conflicts:[]}],'conflict_link_lost')
+ run([], [{...cross,status:'verified'}], [c], [c,cross],'unresolved_mark_missing')
  const lost=structuredClone(c);lost.evidence=[{...c.evidence[0],revision:'v2'}]
  run([c],[lost],[c],[lost],'evidence_lost')
  const dep=structuredClone(c);dep.dependencies=['missing'];dep.core.dependencies=['missing']

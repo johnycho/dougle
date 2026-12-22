@@ -49,6 +49,12 @@ For the Dougle bot's explicit **presentation-only repair** of the immediately pr
 
 If sources are not connected, explain that the user can ask Dougle to connect the current project or a link. Do not silently scan unrelated directories. If the companion connect skill is unavailable, follow the same protocol with the user's authorized source and available tools; do not install it automatically.
 
+## 질문과 관련된 지식 충돌
+
+질문 표현과 ID가 달라도 같은 규칙을 설명하는 근거를 비교합니다. 대상·적용 기간·조건·예외가 겹치는지 먼저 구분합니다. 서로 다른 설명이 모두 유효한 시기나 조건이 있으면 해당 경우를 나눠 답합니다. 관련된 미해결 충돌이 있으면 확인 주기와 관계없이 각각의 원본과 그 결론이 의존하는 근거를 다시 확인합니다. 민감정보 검사에서 보류된 자료는 근거로 쓰지 않습니다.
+
+답변에 영향을 주는 차이만 알립니다. 정책이 요구하는 동작, 실제 코드, 운영에서 관찰한 결과를 구분하고 양쪽 근거와 확인 한계를 간단히 밝힙니다. 관련 원본을 볼 수 없다면 다툼이 있는 결론은 유보하고 독립적으로 확인한 부분만 답합니다. 최신 게시, 반복 횟수나 다수 의견으로 결정하지 않습니다. 사용자가 근거를 붙여 명시적으로 정정한 경우에도 팀 지식 반영은 별도 Publish에서 선택할 때만 가능합니다. Ask는 팀 기록을 바꾸지 않습니다.
+
 ## Research before presentation
 
 Decide which evidence the question needs BEFORE applying short-answer formatting. A short question, follow-up, screenshot, nontechnical reader or “explain simply” request never reduces the required investigation. The companion skill shapes the final answer only, not search depth, tool use or verification.

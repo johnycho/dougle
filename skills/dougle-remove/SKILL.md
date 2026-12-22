@@ -30,7 +30,7 @@ Requests such as "지워 줘", "더 이상 쓰지 않음" or "정리해 줘" for
 
 ## Plan before writing
 
-[연결 자료의 로컬 삭제](../dougle-ask/references/materials.md#로컬-삭제)에 따라 상세 단위와 관련 질문 요약을 미리보기·백업·정리·복구 범위에 포함합니다. CLI에서는 대상과 영향을 보여 주고 확인을 받은 뒤 진행합니다.
+[연결 자료의 로컬 삭제](../dougle-ask/references/materials.md#로컬-삭제)에 따라 상세 단위, 관련 질문 요약과 해당 항목의 승인된 공유용 사본을 미리보기·백업·정리·복구 범위에 포함합니다. CLI에서는 대상과 영향을 보여 주고 확인을 받은 뒤 진행합니다.
 
 Before any edit, read the affected records completely and build a plan:
 

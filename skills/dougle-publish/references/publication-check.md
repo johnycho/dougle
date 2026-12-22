@@ -18,6 +18,18 @@ core에는 사실의 모든 조건·예외·부정·순서·범위·철회 상�
 
 status는 `needs_recheck`, `verified`, `unresolved`, `withdrawn`입니다. `verified`는 출처 검증을 완료한 동일 입력 레코드가 있는 경우만 유지할 수 있습니다. 새 결론을 게시 성공만으로 verified로 올리지 않습니다. 철회에는 core.withdrawal_reason이 필요하며 근거와 과거 결론은 삭제하지 않습니다. 기존 충돌의 자동 해결은 지원하지 않습니다. 별도의 원문 재검증·정정과 충돌 이력을 갖춘 수동 해결 절차가 필요합니다.
 
+## 지식 충돌과 정정
+
+- 같은 ID의 서로 다른 설명은 기존 `alternatives`에 보존합니다. 서로 다른 ID가 같은 조건에서 충돌하면 공유 범위에 포함된 항목에만 `"conflicts":["S002/C03"]`처럼 상대 지식 ID를 연결하고 `unresolved`로 둡니다. 이미 공유된 상대 항목을 자동 수정하지 않습니다. 다른 질문의 지식과 충돌하는지도 의미 검토에서 확인합니다. 상대 항목이 최종 공유 범위에 없으면 무단으로 포함하지 말고 해당 정정을 보류합니다.
+- 기존 충돌은 일반 병합으로 해제할 수 없습니다. 게시 권한이 있는 사용자가 근거를 첨부하고 정정을 직접 선택한 경우에만 아래 절차를 사용합니다. `L`에 제안한 결론과 근거를 넣습니다. 정정 사유와 그 근거의 대상·조건·시점을 대조하고, 재검토 중 새 이견이 나오면 정정을 중단합니다.
+- 승인 파일은 로컬에만 둡니다. `remote`와 `local`은 R과 L의 정확한 파일 바이트에 대한 SHA-256입니다. `evidence`는 L에 포함된 실제 근거 하나와 정확히 일치해야 합니다.
+
+```json
+{"remote":"<R SHA-256>","local":"<L SHA-256>","approved":[{"id":"S001/C01","reason":"적용 기간이 적힌 개정 규정으로 확인했습니다.","evidence":{"source":"S001","revision":"v2","locator":"2절","provenance":"observed"}}]}
+```
+
+F의 해당 항목은 L과 동일한 core를 쓰고 상태를 `needs_recheck`로 둡니다. 기존 이력·근거·대체한 core를 보존합니다. `history`에 `{"resolution":"<승인한 사유>","evidence":<승인한 근거>,"alternatives":<R의 alternatives>,"conflicts":<R의 conflicts 또는 []>}`를 추가한 뒤 현재 alternatives와 conflicts를 비웁니다. 기존에 다른 항목에서 이쪽을 가리키는 미해결 연결은 해당 항목을 따로 정정할 때까지 남습니다. 검사 명령에서 stage 뒤, `--questions` 앞에 `--resolve approval.json`을 붙입니다. 입력이 바뀌면 기존 승인을 다시 쓰지 않습니다. 해결 사유와 근거도 전체 민감정보 검사를 거칩니다.
+
 ## 명시적 제거 목록
 
 누락은 삭제 지시가 아닙니다. 패키지에서 지운다는 뜻은 `removed` 목록에 적힌 ID뿐입니다. 각 snapshot은 선택 필드 `removed`(없으면 빈 배열)를 가질 수 있으며 항목은 `{"id","kind":"claim|source","removed_at","reason"}`입니다. L의 `removed`는 이전 목록 중 다시 게시하지 않는 항목과 dougle-remove가 남긴 대기 제거 기록입니다. F의 `removed`가 비어 있지 않으면 stage에 `removed.md`를 `# Dougle removals\n\n` 뒤 json 코드 펜스에 F `removed`의 canonical JSON을 넣어 만들고, 비어 있으면 만들지 않습니다. reason은 짧은 중립 문구만 쓰고 경로·개인정보·노트 내용을 넣지 않습니다.

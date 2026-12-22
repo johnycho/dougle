@@ -5,7 +5,7 @@ from dougle_gui import runs as runs_module
 from dougle_gui.runs import Runner
 from dougle_gui.runstore import RunStore
 
-from .test_runs import wait
+from .test_runs import _plan, wait
 
 
 def saved(root, run_id, timeout=10):
@@ -24,20 +24,21 @@ def saved(root, run_id, timeout=10):
 def test_runs_survive_a_restart(fake_claude, tmp_path):
     binary, _ = fake_claude
     root = tmp_path / "runs"
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path, store=RunStore(root))
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, store=RunStore(root), plan_dir=tmp_path / "plans")
     ask = wait(runner.start("ask", "질문", source="3qna 자동화"))
     prepare = wait(runner.start("publish", "https://github.com/org/knowledge"))
     record = saved(root, ask.id)
     assert record["source"] == "3qna 자동화" and record["result"] == "최종 답변입니다."
     assert "argv" not in record and "secret" not in record
+    runner.plan_path(prepare.id).write_text(json.dumps(_plan()))
     saved(root, prepare.id)
     assert not list(root.glob("*.tmp"))
-    again = Runner(claude_bin=str(binary), workdir=tmp_path, store=RunStore(root))
+    again = Runner(claude_bin=str(binary), workdir=tmp_path, store=RunStore(root), plan_dir=tmp_path / "plans")
     loaded = again.runs[ask.id]
     assert loaded.summary() | {"events": 0} == ask.summary() | {"events": 0}
     assert loaded.events == ask.events and loaded.closed
     # A finished preparation can still be confirmed after the restart: it resumes the same session.
-    confirm = wait(again.confirm_publish(prepare.id))
+    confirm = wait(again.confirm_publish(prepare.id, {"add": ["S001/C01"]}))
     assert confirm.summary()["root"] == prepare.id and saved(root, confirm.id)["parent"] == prepare.id
 
 

@@ -93,3 +93,28 @@ test('publication gate checks the exact question and evidence set', t => {
   assert.match(check([claim], []).stderr, /question_selection_required/)
   assert.match(check([claim], ['unknown']).stderr, /question_unavailable/)
 })
+
+test('approved wording is separate and expires for another destination or changed evidence', t => {
+  const {root, perl} = fixture(t)
+  mkdirSync(join(root, 'sharing'))
+  const cmd = resolve('skills/dougle-publish/scripts/share-copy.pl')
+  const target = {repository:'demo/team', branch:'main', package:'knowledge/demo', id:'S001/C01', inputs:['sources/S001.md']}
+  function use(op, options={}) {
+    return perl([cmd,op], {...target, ...options})
+  }
+  const before = JSON.parse(use('lookup').stdout)
+  assert.ok(before.fingerprint && !before.proposed)
+  const approval = {...before, proposed:'입고 담당자가 확인합니다.', approved:true}
+  assert.notEqual(use('approve', {...approval, proposed:'person@example.com'}).status, 0)
+  assert.notEqual(use('approve', {...approval, approved:false}).status, 0)
+  const saved = use('approve', approval)
+  assert.equal(saved.status, 0, saved.stderr)
+  assert.equal(JSON.parse(use('lookup').stdout).proposed, approval.proposed)
+  for (const change of [{repository:'demo/other'}, {branch:'dev'}, {package:'knowledge/other'}, {id:'S001/C02'}]) {
+    assert.equal(JSON.parse(use('lookup',change).stdout).proposed, undefined)
+  }
+  assert.notEqual(use('lookup',{inputs:['../policy']}).status, 0)
+  writeFileSync(join(root, 'sources/S001.md'), 'State: changed\n')
+  assert.equal(JSON.parse(use('lookup').stdout).proposed, undefined)
+  assert.notEqual(use('approve',approval).status, 0)
+})

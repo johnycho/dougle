@@ -77,7 +77,7 @@ describe('원격과 비교한 결과 표', () => {
     };
     render(<PlanPicker plan={plan} confirm={vi.fn()} />);
     const type = (id: string) => row(id).cells[3].textContent;
-    expect([type('a/new'), type('a/both'), type('a/held'), type('r/gone')]).toEqual(['추가', '변경원격도 변경되어 둘 다 남김', '변경', '삭제']);
+    expect([type('a/new'), type('a/both'), type('a/held'), type('r/gone')]).toEqual(['추가', '지식 충돌두 설명과 근거를 함께 보관합니다.', '변경', '삭제']);
     const state = (id: string) => row(id).querySelector('[data-state]')?.textContent;
     expect(state('a/new')).toBe('공유 가능');
     expect(state('r/gone')).toBe('공유 가능');
@@ -96,7 +96,7 @@ describe('원격과 비교한 결과 표', () => {
     expect(rule(css, '.plan-scroll > table.list > thead th')).toContain('position: sticky; top: 0;');
   });
 
-  it('starts with held items unpicked, asks once before picking one, and leaves them out of select-all', () => {
+  it('locks held items for both individual clicks and select-all', () => {
     const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     render(<PlanPicker plan={PLAN} confirm={vi.fn()} />);
     expect(box('customer-return/C-PARTY-HIST2').checked).toBe(false);
@@ -104,19 +104,17 @@ describe('원격과 비교한 결과 표', () => {
     expect(box('S038').checked).toBe(true);
     expect(count()).toBe('2/4');
     fireEvent.click(box('ims/C05'));
-    expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask.mock.calls[0][0]).toBe('변경이 필요한 항목입니다.\n보안 세부(인증 검사 범위)\n\n변경하지 않고 그대로 이번 공유에 넣을까요?');
+    expect(ask).not.toHaveBeenCalled();
+    expect(box('ims/C05').disabled).toBe(true);
     expect(box('ims/C05').checked).toBe(false);
-    fireEvent.click(box('ims/C05'));
-    expect(box('ims/C05').checked).toBe(true);
-    expect(count()).toBe('3/4');
+    expect(count()).toBe('2/4');
     // Clearing and selecting all again picks only the items that are not held.
     const all = document.querySelector('[data-all="add"]') as HTMLInputElement;
     fireEvent.click(all);
     expect(count()).toBe('0/4');
     fireEvent.click(all);
     expect(count()).toBe('2/4');
-    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask).not.toHaveBeenCalled();
   });
 
   it('asks for a proposal for one held item or for all of them', () => {
@@ -128,7 +126,7 @@ describe('원격과 비교한 결과 표', () => {
     fireEvent.click(document.querySelector('[data-fix-all]') as HTMLButtonElement);
     expect(fix.request).toHaveBeenLastCalledWith(['customer-return/C-PARTY-HIST2', 'ims/C05'], false, expect.any(Function));
     expect(document.querySelector('[data-fix-all]')?.textContent).toBe('2건 모두 변경안 받기');
-    expect(document.querySelector('.hold-bar')?.textContent).toContain('변경이 필요한 항목 2건은 처음에 선택하지 않았습니다.');
+    expect(document.querySelector('.hold-bar')?.textContent).toContain('변경이 필요한 항목 2건은 수정 전에는 공유할 수 없습니다.');
   });
 
   it('while a fix run works, shows it on the asked rows and keeps the buttons from starting another', () => {
@@ -249,16 +247,16 @@ describe('원격과 비교한 결과 표', () => {
     expect(phone).not.toContain('.fix-review .actions');
   });
 
-  it('confirms only the picked items, a held one picked on purpose included', () => {
+  it('cannot confirm a held item even after a click', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const confirm = vi.fn(async () => {});
     render(<PlanPicker plan={PLAN} confirm={confirm} />);
     fireEvent.click(box('ims/C05'));
     fireEvent.click(document.querySelector('[data-review]') as HTMLButtonElement);
-    expect(document.querySelector('[data-review-box]')?.textContent).toContain('변경 없이 공유 보안 세부(인증 검사 범위)');
-    expect(document.querySelector('[data-review-box] h3')?.textContent).toBe('올릴 지식 3개');
+    expect(document.querySelector('[data-review-box]')?.textContent).not.toContain('ims/C05');
+    expect(document.querySelector('[data-review-box] h3')?.textContent).toBe('올릴 지식 2개');
     fireEvent.click(document.querySelector('[data-go]') as HTMLButtonElement);
-    expect(confirm).toHaveBeenCalledWith({ selection: { add: ['customer-return/C-PARTY-PRESCAN', 'ims/C05', 'S038'], remove: [] } }, expect.any(Function));
+    expect(confirm).toHaveBeenCalledWith({ selection: { add: ['customer-return/C-PARTY-PRESCAN', 'S038'], remove: [] } }, expect.any(Function));
   });
 
   it('on a phone turns the rows into cards: id first, the sentence under it, the proposal in a card of its own', () => {
@@ -337,4 +335,17 @@ it('only sends references for explicitly selected questions, even across searche
   fireEvent.change(ui.getByLabelText('공유할 지식 패키지'), { target: { value: 'center' } });
   await act(async () => { fireEvent.click(submit); });
   expect(calls.find(c => c.url === '/api/runs')?.body).toMatchObject({ kind: 'publish', history_refs: ['0', '2'] });
+});
+
+it('requires a deliberate choice for a team correction, even after select all', () => {
+  const plan = { ...PLAN, add: [...PLAN.add, {id: 'S001/C03', change: 'resolution', statement: '검수 후 확정됩니다.', reason: '입고 규정 개정본'}] };
+  render(<PlanPicker plan={plan} confirm={vi.fn()} />);
+  const all = document.querySelector('[data-all="add"]') as HTMLInputElement;
+  fireEvent.click(all);
+  fireEvent.click(all);
+  expect(box('S001/C03').checked).toBe(false);
+  fireEvent.click(box('S001/C03'));
+  expect(box('S001/C03').checked).toBe(true);
+  fireEvent.click(document.querySelector('[data-review]') as HTMLButtonElement);
+  expect(document.querySelector('[data-review-box]')?.textContent).toContain('입고 규정 개정본');
 });

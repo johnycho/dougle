@@ -1,3 +1,4 @@
+import hashlib
 import json
 import stat
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from dougle_gui import account, personal_slack, reply
-from dougle_gui.agents import slack
+from dougle_gui.agents import publication, slack
 from dougle_gui.runs import RunError, Runner
 from dougle_gui.runstore import RunStore
 from dougle_gui.server import App, serve
@@ -276,10 +277,13 @@ if publishing:
     body = {"method": "PATCH", "path": "repos/demo/test/git/refs/heads/main", "body": {"sha": "a"*40}}
     if setup["method"] == "thread/start":
         assert not ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
-        report = {"format": "dougle-publish-plan/v1", "repository": "github.com/demo/test", "branch": "main"}
+        report = {"format": "dougle-publish-plan/v1", "repository": "github.com/demo/test", "branch": "main",
+                  "package":"knowledge/demo","remote_commit":"b"*40,"add":[{"id":"S001/C01","statement":"검수 완료"}]}
         assert ask("item/tool/call", tool="dougle_report", arguments={"report": report})["result"]["success"]
     else:
         assert "dynamicTools" not in config
+        assert not ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
+        body.update(method="PUBLISH", body=json.loads(os.environ["FAKE_PUBLISH_SPEC"]))
         assert ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
 if "서명 없음" not in prompt and "이 대화에 다른 질문과 답변" in prompt:
     assert len(turn["params"]["input"]) == 1
@@ -601,16 +605,73 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     assert restored.runs[ask.id].summary()["sends"] == delivery
 
 
+def make_reviewed_copy(folder, statement="검수 완료"):
+    stage = folder / "stage"
+    stage.mkdir(parents=True)
+    claim = {"id": "S001/C01", "scope": "S001", "core": {"scope": "S001", "statement": statement, "dependencies": []},
+             "history": [], "dependencies": [], "alternatives": [], "status": "needs_recheck",
+             "evidence": [{"source": "S001", "revision": "v1", "locator": "rule", "provenance": "observed"}]}
+    manifest = b"# Demo\nFormat: dougle-knowledge/v1\nProject-ID: demo\n"
+    (stage / "manifest.md").write_bytes(manifest)
+    paths = []
+    for name in ("B", "L", "R", "F"):
+        data = {"format": "dougle-publication/v1", "project": "demo", "files": {},
+                "claims": [claim] if name in ("L", "F") else []}
+        if name in ("L", "F"):
+            data["files"]["manifest.md"] = hashlib.sha256(manifest).hexdigest()
+        content = json.dumps(data, ensure_ascii=False)
+        path = folder / (name + ".json")
+        path.write_text(content)
+        paths.append(str(path))
+    (stage / "publication.md").write_text("# Dougle publication\n\n```json\n" + content + "\n```\n")
+    ledger = subprocess.check_output(["/usr/bin/perl", publication.SCRIPTS / "check-publication.pl", *paths, stage])
+    (stage / "publication-ledger.md").write_bytes(ledger)
+    scan = subprocess.run(["/bin/sh", publication.SCRIPTS / "check-sensitive.sh", stage], capture_output=True)
+    return {"directory": str(folder), "packageDigest": json.loads(scan.stdout)["packageDigest"],
+            "reviewed": True, "parent": "b" * 40}
+
+
+def test_publication_blocks_before_remote_io(tmp_path):
+    context = dict(cwd=str(tmp_path), store=str(tmp_path / ".dougle"), add={"S001/C01"}, remove=set(),
+                   package="knowledge/demo", resolutions=set(), conflicts=set(), remote_commit="b" * 40)
+    spec = make_reviewed_copy(tmp_path / "safe")
+    assert publication.checked_stage(spec, context)[0] == spec["parent"]
+    sensitive = make_reviewed_copy(tmp_path / "sensitive", "customer@example.com")
+    for bad in (sensitive, {**spec, "reviewed": False}, {**spec, "packageDigest": "bad"}):
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            publication.publish(bad, context, lambda *_: pytest.fail("unsafe upload reached approval"))
+    (tmp_path / "safe/stage/extra.md").write_text("tampered")
+    with pytest.raises(subprocess.CalledProcessError):
+        publication.checked_stage(spec, context)
+
+
 @pytest.mark.parametrize("auto", [False, True])
 def test_codex_publish_resumes_after_confirmation(codex_app, monkeypatch, tmp_path, auto):
     app, calls = codex_app
     app.runner.set_agent_preferences("codex", "gpt-test")
     monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test")
     gh = tmp_path / "gh"
-    receipt = json.dumps({"ref": "refs/heads/main", "object": {"sha": "a" * 40}})
-    gh.write_text(f"""#!/bin/sh
-printf '%s' "$*" > "{tmp_path / 'args'}"
-printf '%s' '{receipt}'
+    folder = app.runner.workdirs["codex"] / "copy"
+    monkeypatch.setenv("FAKE_PUBLISH_SPEC", json.dumps(make_reviewed_copy(folder)))
+    gh.write_text(f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+route = sys.argv[6]
+Path("{tmp_path / 'args'}").write_text(" ".join(sys.argv[1:]))
+if "/ref/heads/" in route:
+    print(json.dumps(dict(object=dict(sha="b"*40))))
+elif "/commits/" in route:
+    print(json.dumps(dict(tree=dict(sha="c"*40))))
+elif "/trees/" in route:
+    print(json.dumps(dict(tree=[],truncated=False)))
+elif "/refs/heads/" in route:
+    assert json.load(sys.stdin) == dict(sha="a"*40, force=False)
+    print(json.dumps(dict(ref="refs/heads/main",object=dict(sha="a"*40))))
+else:
+    body = json.load(sys.stdin)
+    if route.endswith("/commits"):
+        assert body["parents"] == ["b"*40]
+    print(json.dumps(dict(sha="a"*40)))
 """)
     gh.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -620,7 +681,7 @@ printf '%s' '{receipt}'
     assert app.runner.plan(prepared.id)["branch"] == "main"
     assert not (tmp_path / "args").exists()
     app.runner.set_auto_approve(auto)
-    confirmed = app.runner.confirm_publish(prepared.id)
+    confirmed = app.runner.confirm_publish(prepared.id, {"add": ["S001/C01"]})
     if not auto:
         wait(confirmed, lambda: bool(confirmed.approvals) or confirmed.closed)
         card, = confirmed.approvals.values()
@@ -1943,3 +2004,42 @@ def test_qna_diagnostic_api_and_gui_result(qna_app, monkeypatch, agent, packet, 
     history = (app.runner.store.root / f"{run.id}.json").read_text()
     for private in ("secret_marker", "required_facts", "24시간", "12시간", "오후 3시"):
         assert private not in stream and private not in history and private not in str(body)
+
+
+def test_publication_rechecks_a_moving_head_only_once(monkeypatch):
+    spec = {"parent": "a" * 40}
+    context = dict(repository="demo/test", branch="main", package="knowledge/demo", remote_commit=spec["parent"])
+    monkeypatch.setattr(publication, "checked_stage", lambda body, _: (body["parent"], [], {}))
+    heads = iter(["b" * 40, "c" * 40])
+
+    def moved(args, **opts):
+        assert args[5] == "GET" and args[6].endswith("ref/heads/main")
+        return subprocess.CompletedProcess(args, 0, json.dumps({"object": {"sha": next(heads)}}))
+
+    monkeypatch.setattr(publication.subprocess, "run", moved)
+    assert publication.publish(spec, context, lambda *_: True) is None
+    with pytest.raises(ValueError):
+        publication.publish({"parent": "b" * 40}, context, lambda *_: True)
+    assert not context.get("ref_attempted")
+
+
+def test_remote_projection_must_match_the_team_snapshot():
+    import base64
+
+    package = "knowledge/demo"
+    remote = {"claims": [{"id": "S001/C01"}], "files": {}}
+    entries = [{"path": "publication.md"}]
+
+    def get(method, route):
+        assert method == "GET"
+        if route.startswith("blobs/"):
+            text = "# Dougle publication\n\n```json\n" + json.dumps(remote) + "\n```\n"
+            return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
+        tree = [{"path": path, "sha": "a" * 40, "type": "tree"} for path in package.split("/")]
+        if "recursive" in route:
+            tree = [{"path": "publication.md", "sha": "d" * 40, "type": "blob", "mode": "100644"}]
+        return {"truncated": False, "tree": tree}
+
+    publication.check_remote(get, "a" * 40, package, remote, entries, set())
+    with pytest.raises(ValueError):
+        publication.check_remote(get, "a" * 40, package, {"claims": [], "files": {}}, entries, set())

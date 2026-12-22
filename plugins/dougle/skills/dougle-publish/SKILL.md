@@ -13,6 +13,13 @@ Read [the organization protocol](references/organization.md), [the sharing proto
 
 Use the shared [host integration contract](../dougle-ask/references/host-integration.md) to map actual host tools. Its generic write mapping does not replace this skill's concrete comparison, user confirmation, semantic review, scanner and structural gate.
 
+## 여러 사람이 함께 게시할 때
+
+- 게시 준비와 확인 모두 [팀 게시 규칙](references/sharing.md#team-publication)을 적용합니다. 관련 질문과 원격 자료에서 같은 조건의 업무 규칙을 대조합니다. 충돌은 두 설명과 근거를 보여 주고 미해결로 보존합니다. 정정은 근거를 제시한 게시자가 직접 선택해야 합니다.
+- 개인 노트와 질문 이력은 공유를 위해 고치지 않습니다. [승인된 공유용 문구](scripts/share-copy.pl)는 같은 공유처와 같은 원본에서만 재사용합니다. 보류된 항목은 사용자가 강행을 요청해도 올릴 수 없습니다. 선택하거나 승인한 뒤에도 실제 전송할 자료 전체를 다시 검사합니다.
+- 팀 저장소에서 이미 노출된 정보가 발견되면 작업을 멈추고 값 없이 안내합니다. 이전 커밋 삭제, 강제 갱신, 자동 정리는 금지합니다.
+- 준비 후 다른 팀원이 먼저 게시하면 한 번만 다시 비교합니다. 새 충돌이나 승인 범위 변경이 있으면 다시 확인받습니다. 재검사 없는 재시도는 허용하지 않습니다.
+
 ## 공유 범위
 
 먼저 [질문 이력에서 선택 공유](../dougle-ask/references/materials.md#선택-공유)를 따릅니다. 기본 화면은 중복을 정리한 내 질문입니다. 선택하지 않으면 게시하지 않습니다. 질문을 고르면 준비와 게시에서 같은 참조를 사용하고 구조 검사에 `--questions`를 전달합니다. 원격 삭제는 별도로 요청한 비교에서만 다루고 처음에는 아무것도 선택하지 않습니다. 게시 검증 후 자료별 공유처를 기록합니다.
