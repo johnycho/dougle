@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RemoveForm } from '../pages/Remove';
+import { Recoveries, RemoveForm } from '../pages/Remove';
 import { stubFetch } from './fetchStub';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -51,4 +51,19 @@ it('preselects only the requested source without starting a deletion', () => {
   expect(sources.filter(s => box('source', s.key).checked).map(s => s.key)).toEqual(['S002']);
   expect(box('package', bindings[0].id).checked).toBe(false);
   expect(calls).toHaveLength(0);
+});
+
+it('confirms a specific local recovery without posting backup bodies or paths', async () => {
+  const row = { ref: 'abc', title: '입고 정책', count: 1, at: '2026-12-22T00:00:00Z', kind: 'source' };
+  const calls = stubFetch({ '/api/recoveries': body => body ? { id: 'job' } : [row], '/api/runs': [] });
+  const onStart = vi.fn();
+  const ui = render(<Recoveries onStart={onStart} />);
+  fireEvent.click(await ui.findByText(/최근 삭제한 자료/));
+  fireEvent.click(ui.getByText('복구'));
+  fireEvent.click(ui.getByText('취소'));
+  expect(calls.filter(c => c.method === 'POST')).toHaveLength(0);
+  fireEvent.click(ui.getByText('복구'));
+  await act(async () => { fireEvent.click(ui.getByText('이 PC에 복구')); });
+  expect(calls.filter(c => c.method === 'POST').map(c => c.body)).toEqual([{ref: row.ref}]);
+  expect(onStart).toHaveBeenCalledWith({id:'job'});
 });

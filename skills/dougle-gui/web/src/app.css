@@ -892,3 +892,5 @@ table.pkg-info details ul { margin-top: 4px; }
 .team-update .team-title { flex: 1 1 235px; min-width: 0; overflow-wrap: anywhere; }
 .team-update .team-counts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
 .team-more { margin-bottom: var(--gap); }
+.ask-modes { margin-bottom: 10px; }
+.ask-modes button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); font-weight: 700; }

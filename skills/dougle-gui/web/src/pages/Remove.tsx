@@ -14,7 +14,7 @@ const REMOVE_NOTES = [
   '소스를 삭제하면 그 소스만 근거로 하는 지식을 삭제하고, 다른 근거가 있는 지식은 남깁니다.',
   '지식 패키지를 삭제하면 그 패키지에서 가져온 토픽을 내가 덧붙인 주장·정정까지 모두 삭제하고, 패키지 연결을 해제합니다.',
   '삭제하기 전에 백업을 남기므로 필요하면 복원할 수 있습니다.',
-  '팀 저장소는 바뀌지 않습니다. 팀 저장소에서도 지우려면 패키지 전체 비교에서 따로 선택해 주세요.',
+  '팀 저장소는 바로 바뀌지 않습니다. 다음 게시에서 삭제 후보가 기본 선택됩니다.',
   '원본 자료(코드, 문서, DB)는 변경하지 않습니다.',
 ];
 interface Source { key: string; title: string; state: string; imported?: boolean; package?: string }
@@ -158,6 +158,40 @@ function ConfirmBody({ preview }: { preview: Preview }) {
   );
 }
 
+interface Recovery { ref: string; title: string; at: string; kind: 'package' | 'source' | 'fetch'; count: number }
+const kinds = {source: '연결 자료', package: '팀 패키지', fetch: '가져오기에서 삭제됨'};
+
+export function Recoveries({ onStart }: { onStart: (run: Run) => void }) {
+  const load = useLoad(() => api<Recovery[]>('/api/recoveries'), []);
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Err | null>(null);
+  const restore = async (ref: string) => {
+    setBusy(true); setError(null);
+    try {
+      const run = await api<Run>('/api/recoveries', { body: {ref} });
+      refreshActive(); setSelected(''); onStart(run);
+    } catch (e) { setError(e as Err); }
+    finally { setBusy(false); }
+  };
+  if (load.state === 'loading') return null;
+  if (load.state === 'error') return <ErrorBox err={load.err} />;
+  if (!load.data.length) return null;
+  return <details className="panel"><summary>최근 삭제한 자료 · {load.data.length}건</summary>
+    {load.data.map(item => <div key={item.ref} className="result">
+      <div className="row"><strong>{item.title}</strong><span className="hint">{kinds[item.kind]} · {new Date(item.at).toLocaleString('ko-KR')}</span>
+        <button type="button" disabled={busy} onClick={() => { setSelected(item.ref); setError(null); }}>복구</button>
+      </div>
+      {selected === item.ref && <div className="notice warn">
+        {item.count}개 항목을 이 PC에 복구합니다. 이후에 수정한 내용은 보존하고 팀 저장소는 그대로 둡니다.
+        <div className="actions"><button type="button" disabled={busy} onClick={() => setSelected('')}>취소</button>
+          <button type="button" className="primary" disabled={busy} onClick={() => restore(item.ref)}>이 PC에 복구</button></div>
+        {error && <ErrorBox err={error} />}
+      </div>}
+    </div>)}
+  </details>;
+}
+
 export function PageRemove({ initial }: { initial?: string } = {}) {
   const [reload, setReload] = useState(0);
   const [job, setJob] = useState<Job | null>(null);
@@ -183,15 +217,17 @@ export function PageRemove({ initial }: { initial?: string } = {}) {
   const [sources, overview] = load.data;
   // A package already deleted here has nothing left to remove; one whose deletion stopped midway stays to resume.
   const bindings = (overview.bindings || []).filter(b => b.holds_knowledge || b.pending);
+  const start = (run: Run) => setJob({ root: rootOf(run), seq: Date.now(), onDone: removalDone(rootOf(run)) });
   const jobNode = (
     <div id="out" ref={out}>{job ? <Chain key={`${job.root}:${job.seq}`} rootId={job.root} onDone={job.onDone} /> : null}</div>
   );
   return (
     <>
       <h1>정리하기</h1><p className="sub">내 PC에서 지울 자료를 확인해 주세요.</p>
+      <Recoveries key={reload} onStart={start} />
       <div className="notice ok"><ul style={{ margin: 0, paddingLeft: 18 }}>{REMOVE_NOTES.map(text => <li key={text}>{text}</li>)}</ul></div>
       <RemoveForm key={reload} initial={reload ? undefined : initial} sources={sources} bindings={bindings} job={jobNode}
-        onStart={run => setJob({ root: rootOf(run), seq: Date.now(), onDone: removalDone(rootOf(run)) })} />
+        onStart={start} />
     </>
   );
 }

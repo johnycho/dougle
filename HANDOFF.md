@@ -1,5 +1,9 @@
 # 작업 인계
 
+## 0.8.123 Preview
+
+Claude Code와 Codex의 [삭제 복구](skills/dougle-remove/references/recovery.md), [답변 정정과 변경 영향 분석](skills/dougle-ask/references/changes.md)을 기존 스킬과 GUI에 연결했습니다. 백업 목록과 내용 검증, 의존 경로 계산 및 제안 변경 검사는 읽기 전용 도우미로 처리합니다. 실제 근거 조사와 개인 지식 병합은 호스트가 담당합니다. 기존 자료를 일괄 이전하지 않습니다.
+
 ## 0.8.122 Preview
 
 [팀 지식 업데이트 알림](docs/skills/sharing.md#팀-지식-업데이트-알림)을 추가했습니다. 개인 CLI와 GUI는 같은 읽기 전용 검사기로 연결된 패키지의 변경을 확인합니다. 요약은 요청할 때만 계산하며, 사용자가 가져오기를 선택해야 기존 Fetch가 실행됩니다. 테스트에는 가상 게시 기록과 모의 GitHub 응답을 사용했습니다.

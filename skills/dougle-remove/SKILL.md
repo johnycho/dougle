@@ -1,6 +1,6 @@
 ---
 name: dougle-remove
-description: Delete connected sources or a previously fetched team knowledge package from the common Dougle store on the user's explicit request, with a backup. A source removal keeps claims that other evidence supports; a package removal deletes the topics that came with the package as a whole. Business originals are never touched; never writes to a remote repository, but leaves a local removal note so a separate package comparison can offer previously shared items for deletion. Use for cleaning up Dougle records, not for changing source systems.
+description: List recently deleted material and restore selected local backups, or delete connected sources or a previously fetched team knowledge package from the common Dougle store on the user's explicit request, with a backup. A source removal keeps claims that other evidence supports; a package removal deletes the topics that came with the package as a whole. Business originals are never touched; never writes to a remote repository, but leaves a local removal note so the next publish can offer previously shared items for deletion. Use for cleaning up Dougle records, not for changing source systems.
 ---
 
 # Dougle remove
@@ -15,9 +15,11 @@ Use the shared [host integration contract](../dougle-ask/references/host-integra
 
 ## Resolve exactly what to remove
 
+For a recent-deletions list or recovery request, follow [local recovery](references/recovery.md) and stop there. Never enter the deletion procedure for those requests.
+
 Act only on an explicit removal request. Resolve each target to an exact record: a source by its record ID (qualified legacy IDs such as `old~S001` stay qualified), a fetched package by its sharing binding (repository identity, branch, package path and project ID). Copy IDs exactly from the request or the store; never match by a similar title, folder basename or display name. If a target is missing or ambiguous, ask once with concrete options instead of guessing. Report targets that were not found; never widen the scope to related sources, other packages or the whole store.
 
-There is one action, delete (지우기). For a fetched package it is also called 연결 끊기 (disconnect): deleting a package removes what came with it and ends the connection.
+For a removal request the action is delete (지우기). For a fetched package it is also called 연결 끊기 (disconnect): deleting a package removes what came with it and ends the connection.
 
 | Target | Delete |
 |---|---|
@@ -53,11 +55,11 @@ Removing knowledge locally does not change any team repository. So that the next
 
 Follow [store rules](references/store.md) for overlapping writes: use a real conditional write, a lock honored by all writers, or the established single-writer path; otherwise do not start shared edits.
 
-1. Write the removal notes above first. Then copy every file you will change or remove to a backup inside the common store (for a package, beside its binding under `sharing/<binding-id>/`; for sources, under a dated removal backup folder in the store) before editing.
+1. Follow [the indexed backup procedure](references/recovery.md) before any change, including appending removal notes. Use the same backup for this operation, and finalize its recovery record only after step 6.
 2. Keep an operation record listing the selected targets, planned files, removal notes written, completed and pending edits and the backups, as the merge procedure does. Resume a pending removal before starting a new one for the same target.
 3. Reread each active file immediately before editing; on a concurrent change, recompute the plan for that file. Patch only affected sections; preserve untouched claims, IDs, corrections, provenance, observation times and unresolved conflicts.
 4. Save note edits first, then section maps and index pointers, then the source record or binding state. Validate remaining links; replace a link to a removed record with a plain note that the target was removed, rather than leaving a broken link.
-5. For a package, move its whole binding folder (`sharing/<binding-id>`, with the base, inventory and receipts) into the backup last, after all note edits, so a later fetch of the same repository and package starts as a first fetch with a new binding and a later publish to it is a first publish.
+5. For a package, verify the complete backup of its binding folder (`sharing/<binding-id>`, with the base, inventory and receipts) and remove the active binding last, after all note edits, so a later fetch of the same repository and package starts as a first fetch with a new binding and a later publish to it is a first publish.
 6. Mark the operation complete only after all planned edits and link checks succeed. An interrupted removal stays pending and resumable from the record and backups; never report it as complete.
 
 Never resurrect removed entries through index rebuilding. Deleting Dougle records does not touch the original.

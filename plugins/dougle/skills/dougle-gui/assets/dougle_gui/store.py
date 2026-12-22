@@ -7,6 +7,7 @@ only parses the plain Markdown records so they can be browsed and searched.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -352,6 +353,18 @@ class Store:
             except StoreError:
                 continue
         return [o for o in origins if o]
+
+    def recoveries(self, ref: str | None = None):
+        if ref is not None and (not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref)):
+            raise StoreError("recovery_stale")
+        helper = Path(__file__).resolve().parents[3] / "dougle-remove/assets/recovery.pl"
+        args = ["verify", ref] if ref is not None else ["list"]
+        try:
+            result = subprocess.run(["/usr/bin/perl", str(helper), *args], check=True, capture_output=True,
+                                    env={"PATH": os.defpath, "DOUGLE_RECOVERY_STORE": str(self.root)}, timeout=60)
+            return json.loads(result.stdout)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise StoreError("recovery_stale" if ref else "recovery_unavailable") from exc
 
     def bindings(self) -> list[dict]:
         sharing = self.root / "sharing"

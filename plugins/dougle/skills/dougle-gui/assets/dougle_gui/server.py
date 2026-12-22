@@ -375,6 +375,8 @@ def make_handler(app: App):
                 return self._json(200, {"text": store.material_text(*match.groups())})
             if path == "/api/search":
                 return self._json(200, store.search((query.get("q") or [""])[0][:200]))
+            if path == "/api/recoveries":
+                return self._json(200, store.recoveries())
             if path == "/api/removal":
                 sources = _ids((query.get("sources") or [""])[0], query=True)
                 packages = _ids((query.get("packages") or [""])[0], query=True)
@@ -554,6 +556,11 @@ def make_handler(app: App):
                             kwargs["history_refs"] = data["history_refs"]
                         run = app.runner.start(str(data.get("kind", "")), text, session, source, **kwargs)
                     return self._json(201, run.summary())
+                if url.path == "/api/recoveries":
+                    row = app.store.recoveries(data.get("ref") or "")
+                    text = (f"GUI에서 사용자가 로컬 복구를 확인했습니다. 복구 ID {row['id']}, 확인값 {row['ref']}. "
+                            "복구 절차에 따라 해당 항목만 복구하세요. 삭제, 원격 쓰기, 다른 항목 덮어쓰기는 금지합니다.")
+                    return self._json(201, app.runner.start("remove", text, title="삭제한 자료 복구").summary())
                 if url.path == "/api/removal":
                     # The GUI only names the picked records; dougle-remove makes every change to the store.
                     sources, packages = app.store.removal_targets(_ids(data.get("sources", [])),

@@ -118,3 +118,34 @@ test('approved wording is separate and expires for another destination or change
   assert.equal(JSON.parse(use('lookup').stdout).proposed, undefined)
   assert.notEqual(use('approve',approval).status, 0)
 })
+
+test('correction preview follows downstream evidence, handles cycles and rejects stale or hypothetical approvals', () => {
+  const run = (input, ref) => spawnSync('perl', [resolve('skills/dougle-ask/assets/impact.pl'), ...(ref ? ['check',ref] : [])],
+    {input: JSON.stringify(input), encoding:'utf8'})
+  const nodes = ['order','stock','cancel','retry','unrelated'].map(id =>
+    ({id, revision:'v1', status:'verified', change:'재고 차감 정책 수정'}))
+  const edge = (from, to, status='verified') => ({from,to,status,basis:'rule-1'})
+  const plan = {mode:'correction', nodes, roots:['order'], edges:[
+    edge('order','stock'),edge('stock','cancel'),edge('cancel','stock'),edge('order','retry','possible'),
+    edge('unrelated','order'),
+  ]}
+  const preview = run(plan)
+  assert.equal(preview.status,0,preview.stderr)
+  const {items,eligible,ref} = JSON.parse(preview.stdout)
+  assert.deepEqual(eligible,['order','stock','cancel'])
+  assert.deepEqual(items.map(i=>i.depth), [0,1,1,2])
+  assert.equal(items.find(i=>i.id==='retry').checked,false)
+  assert.equal(items.at(-1).verifiedVia,'stock')
+  assert.equal(run(plan,ref).status,0)
+  for (const field of ['change','revision']) {
+    const next=structuredClone(plan)
+    next.nodes[1][field]+=' updated'
+    assert.notEqual(run(next,ref).status,0)
+  }
+  const analysis = {...plan, mode:'impact', nodes:nodes.map(({change,...n})=>n)}
+  const result=JSON.parse(run(analysis).stdout)
+  assert.deepEqual(result.eligible,[])
+  assert.notEqual(run(analysis,result.ref).status,0)
+  assert.notEqual(run({...plan,edges:[edge('order','missing')]}).status,0)
+  assert.notEqual(run({...plan,nodes:[...nodes,nodes[0]]}).status,0)
+})

@@ -15,7 +15,7 @@ Map this workflow to the current host using the shared [host integration contrac
 
 ## 자료 관리와 연결
 
-[자료 관리와 자료화](../dougle-ask/references/materials.md)를 따릅니다. 목록·조회·검색·삭제 요청은 먼저 자료 관리로 처리하고 아래 연결 절차를 실행하지 않습니다. 삭제는 미리보기와 사용자 확인 후 정확한 자료 키로 dougle-remove에 넘깁니다.
+[자료 관리와 자료화](../dougle-ask/references/materials.md)를 따릅니다. 목록·조회·검색·삭제 요청은 먼저 자료 관리로 처리하고 아래 연결 절차를 실행하지 않습니다. 최근 삭제 목록과 복구 요청은 설치된 dougle-remove에 넘기고 연결이나 삭제를 실행하지 않습니다. 복구 스킬이 없으면 해당 요청만 보류합니다. 삭제는 미리보기와 사용자 확인 후 정확한 자료 키로 dougle-remove에 넘깁니다.
 
 ## Understand and read
 
