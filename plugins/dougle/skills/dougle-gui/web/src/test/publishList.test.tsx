@@ -319,3 +319,22 @@ describe('공유하기의 토픽 고르기', () => {
     expect(rule(css, '.picks > *')).toBe('.picks > * { flex: none; }');
   });
 });
+
+it('only sends references for explicitly selected questions, even across searches', async () => {
+  const calls = stubFetch({
+    '/api/overview': { bindings: [] }, '/api/topics': [],
+    '/api/question-history': ['입고', '재고', '출고'].map((question, i) => ({
+      question, updated: 1, scope: '센터', case: 'general', answer: '확정', ref: String(i),
+    })),
+  });
+  const ui = render(<PagePublish />);
+  const submit = await ui.findByText('게시 준비') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(ui.getByText('입고'));
+  fireEvent.change(ui.getByLabelText('질문 검색'), { target: { value: '출고' } });
+  fireEvent.click(ui.getByText('출고'));
+  fireEvent.change(ui.getByLabelText('대상 저장소'), { target: { value: 'org/team' } });
+  fireEvent.change(ui.getByLabelText('공유할 지식 패키지'), { target: { value: 'center' } });
+  await act(async () => { fireEvent.click(submit); });
+  expect(calls.find(c => c.url === '/api/runs')?.body).toMatchObject({ kind: 'publish', history_refs: ['0', '2'] });
+});

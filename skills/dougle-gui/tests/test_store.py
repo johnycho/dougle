@@ -159,3 +159,32 @@ def test_a_package_without_its_knowledge_is_no_longer_a_cleanup_target(store_roo
     assert store.bindings()[0]["holds_knowledge"] is False
     with pytest.raises(StoreError, match="package_already_removed"):
         store.removal_targets([], ["example"])
+
+
+def test_source_destinations_use_only_matching_publication_receipts(store_root):
+    import json
+
+    for i, repo in enumerate(["team/one", "team/two", "team/one", "team/stale", "team/fetched"]):
+        path = store_root / "sharing" / f"publish-{i}"
+        path.mkdir()
+        commit = "" if i == 4 else "1234567"
+        (path / "binding.md").write_text(f"Repository: https://github.com/{repo}\nLast published commit: {commit}\n")
+        (path / "published-sources.json").write_text(json.dumps({
+            "commit": "abcdef1" if i == 3 else commit, "repository": repo, "sources": ["S001"],
+        }))
+    store = Store(store_root)
+    assert store.source("S001")["published"] == ["team/one", "team/two"]
+    assert next(s for s in store.sources() if s["key"] == "S002")["published"] == []
+
+
+def test_material_units_follow_exact_connected_source(store_root):
+    store = Store(store_root)
+    folder = store_root / "materials/S001"
+    folder.mkdir(parents=True)
+    (folder / "U000001.md").write_text("# 예외\n취소 보류")
+    (folder / "U000002.md").symlink_to(folder / "U000001.md")
+    assert store.material_units("S001") == [{"id": "U000001", "title": "예외"}]
+    assert "취소 보류" in store.material_text("S001", "U000001")
+    for key, unit in [("S999", "U000001"), ("S001", "U000002"), ("S001", "../../index")]:
+        with pytest.raises(StoreError):
+            store.material_text(key, unit)

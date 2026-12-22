@@ -363,10 +363,16 @@ def make_handler(app: App):
             if match := re.fullmatch(r"/api/topics/" + _KEY, path):
                 topic = store.topic(unquote(match.group(1)))
                 return self._json(200, _topic_json(topic, True) | {"text": topic.text})
+            if path == "/api/question-history":
+                fields = ("ref", "question", "answer", "scope", "case", "updated")
+                return self._json(200, [{k: row[k] for k in fields} for row in store.question_history()])
             if path == "/api/sources":
                 return self._json(200, store.sources())
             if match := re.fullmatch(r"/api/sources/" + _KEY, path):
-                return self._json(200, store.source(unquote(match.group(1))))
+                key = unquote(match.group(1))
+                return self._json(200, store.source(key) | {"units": store.material_units(key)})
+            if match := re.fullmatch(r"/api/sources/" + _KEY + r"/(U[0-9]{6,12})", path):
+                return self._json(200, {"text": store.material_text(*match.groups())})
             if path == "/api/search":
                 return self._json(200, store.search((query.get("q") or [""])[0][:200]))
             if path == "/api/removal":
@@ -537,7 +543,12 @@ def make_handler(app: App):
                     if data.get("kind") == "ask" and codex_slack.qna_origin(text):
                         run = qna.start_gui(app.runner, app.destinations, text)
                     else:
-                        run = app.runner.start(str(data.get("kind", "")), text, session, source)
+                        kwargs = {}
+                        if "history_refs" in data:
+                            if not isinstance(data["history_refs"], list):
+                                raise RunError("invalid_selection")
+                            kwargs["history_refs"] = data["history_refs"]
+                        run = app.runner.start(str(data.get("kind", "")), text, session, source, **kwargs)
                     return self._json(201, run.summary())
                 if url.path == "/api/removal":
                     # The GUI only names the picked records; dougle-remove makes every change to the store.

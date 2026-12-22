@@ -57,7 +57,7 @@ Apply exactly one row to each claim that cites a removed or disconnected source 
 | 1 | 1 | 0 | REMOVE |
 | * | * | 1 | CURRENT_WITHOUT_REMOVED |
 
-- EXCLUDE: do not export it as a current claim and list it under excluded material with its reason (for example `only supported by disconnected source S003`). A previously published claim without a removal note stays in the package as it was, because omission is not deletion; say so, and that deleting its source through dougle-remove would remove it from the package on the next publish. Dependents follow the dependency-closure rule above.
+- EXCLUDE: do not export it as a current claim and list it under excluded material with its reason (for example `only supported by disconnected source S003`). A previously published claim without a removal note stays in the package as it was, because omission is not deletion; say so, and that deleting its source through dougle-remove would make it eligible for a separately confirmed remote removal. Dependents follow the dependency-closure rule above.
 - REMOVE: delete the claim from the package files and projection and add a `claim` entry to the removal list. A source named in a removal note that was previously published gets a `source` entry, and its `sources/<source-id>.md` file is deleted from the package. Apply the removal decisions in merge.md against R before deleting: a claim a teammate changed since B is kept, not removed.
 - CURRENT_WITHOUT_REMOVED: export the claim on its remaining evidence. Drop evidence from removed sources; a previously published removed source gets a `source` entry so its package evidence may be dropped. Omit unpublished evidence from a disconnected source; disconnected evidence already in the package stays as published, because omission is not deletion. Mark the claim `needs_recheck` when the dropped evidence was part of what established it.
 
@@ -83,12 +83,14 @@ After the publication carrying a removal is read back and the common base has ad
 
 ## Publish comparison and selection
 
+Question-based publication has no remote deletion candidates. Keep pending removal notes for a separately requested cleanup. Never preselect deletions.
+
 A publish preparation compares the scoped local export with the pinned remote package R and this binding's base B and offers two groups, each item selectable:
 
 | Group | Items | Default |
 |---|---|---|
 | add | Local claims and sources that R lacks or that differ from R (ADD_LOCAL, LOCAL_CHANGE; a CONFLICT is listed as a conflict and publishes both alternatives) | selected |
-| remove | Previously published claims and sources with a pending removal note that the removal table decides as REMOVE | selected |
+| remove | Previously published claims and sources with a pending removal note that the removal table decides as REMOVE | unselected |
 
 Items a removal note names but the removal table keeps (KEEP_OTHER: a teammate changed the claim since B) are listed as kept with that reason and cannot be selected. Remote knowledge the user has not fetched yet (in R but neither in B nor local) is never offered for deletion; report only its count and that dougle-fetch brings it in. Publishing leaves it unchanged, because omission is not deletion.
 

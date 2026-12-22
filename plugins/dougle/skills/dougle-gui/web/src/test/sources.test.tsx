@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import css from '../app.css?raw';
 import { ListTable } from '../components/ui';
@@ -20,7 +20,7 @@ describe('소스 관찰 칸', () => {
     render(<PageSources />);
     const link = (await screen.findByText('fe3c2ae')).closest('a');
     expect(link?.getAttribute('href')).toBe('https://github.com/org/rms-server/commit/fe3c2ae');
-    expect(document.querySelectorAll('td.observed a')).toHaveLength(1);
+    expect(document.querySelectorAll('td.observed ul.obs a')).toHaveLength(1);
     expect(screen.getByText(/20261105-02/)).toBeTruthy();
     // A note of one line is a timeline of one dot as well.
     expect([...document.querySelectorAll('td.observed ul.obs')].map(ul => ul.children.length)).toEqual([2, 2, 1]);
@@ -115,4 +115,18 @@ describe('목록 표의 모바일 카드', () => {
     expect(rule('main:focus-visible')).toContain('box-shadow: none;');
     expect(css.indexOf('main:focus-visible {')).toBeGreaterThan(css.indexOf(':focus-visible { outline: none; box-shadow: var(--ring); }'));
   });
+});
+
+it('finds a material by any published repository and links to its exact removal target', async () => {
+  stubFetch({ '/api/sources': [
+    { key: 'old~S001', title: '입고 정책', observed: '', state: 'read', published: ['team/a', 'team/b'] },
+    { key: 'S001', title: '재고 기준', observed: '', state: 'read', published: [] },
+  ] });
+  render(<PageSources />);
+  const query = await screen.findByLabelText('자료 검색');
+  fireEvent.change(query, { target: { value: 'team/b' } });
+  expect(screen.queryByText('재고 기준')).toBeNull();
+  expect(screen.getByText('team/a').getAttribute('href')).toBe('https://github.com/team/a');
+  expect(screen.getByText('입고 정책').getAttribute('href')).toBe('#/source/old~S001');
+  expect(screen.getByText('삭제').getAttribute('href')).toBe('#/remove/old~S001');
 });

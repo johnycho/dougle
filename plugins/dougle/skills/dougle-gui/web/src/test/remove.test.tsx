@@ -44,3 +44,11 @@ describe('정리하기 selection', () => {
     expect(screen.getByText('삭제 확인')).toBeTruthy();
   });
 });
+
+it('preselects only the requested source without starting a deletion', () => {
+  const calls = stubFetch({});
+  render(<RemoveForm sources={sources} bindings={bindings} initial="S002" job={null} onStart={() => {}} />);
+  expect(sources.filter(s => box('source', s.key).checked).map(s => s.key)).toEqual(['S002']);
+  expect(box('package', bindings[0].id).checked).toBe(false);
+  expect(calls).toHaveLength(0);
+});

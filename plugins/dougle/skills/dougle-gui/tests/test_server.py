@@ -56,6 +56,14 @@ def test_knowledge_endpoints(server):
     assert request(app, "GET", "/api/topics/missing")[0] == 404
     assert request(app, "GET", "/api/topics/..%2Findex")[0] in (400, 404)
     assert request(app, "GET", "/api/sources/S001")[1]["state"] == "partial"
+    assert request(app, "GET", "/api/question-history")[1] == []
+    folder = app.store.root / "materials/S001"
+    folder.mkdir(parents=True)
+    (folder / "U000001.md").write_text("# 검수\n입고 보류")
+    assert request(app, "GET", "/api/sources/S001")[1]["units"] == [{"id": "U000001", "title": "검수"}]
+    assert request(app, "GET", "/api/sources/S001/U000001")[1] == {"text": "# 검수\n입고 보류"}
+    assert request(app, "GET", "/api/removal?sources=S001")[1]["material_units"] == 1
+    assert request(app, "POST", "/api/runs", body={"kind": "publish", "input": "공유", "history_refs": []})[0] == 400
     assert request(app, "GET", "/api/search?q=%ED%9A%8C%EC%86%A1")[1][0]["key"] == "rts-mail"
     assert request(app, "GET", "/api/bot")[0] == 404
     assert request(app, "POST", "/api/bot/start", body={})[0] == 404

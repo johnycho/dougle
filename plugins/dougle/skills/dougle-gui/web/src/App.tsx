@@ -59,7 +59,7 @@ function Page({ hash }: { hash: string }) {
     case 'connect': return <PageConnect />;
     case 'fetch': return <PageFetch />;
     case 'publish': return <PagePublish />;
-    case 'remove': return <PageRemove />;
+    case 'remove': return <PageRemove key={parts[1]} initial={parts[1]} />;
     case 'magazine': return parts[1] ? <PageIssue route={parts[1]} q={params.get('q') || ''} /> : <PageMagazine key={params.get('q') || ''} q={params.get('q') || ''} />;
     case 'slack': return <PageSlack />;
     case 'runs': return <PageRuns key={params.get('q') || ''} q={params.get('q') || ''} />;
@@ -158,7 +158,7 @@ export function App() {
             <button type="button" className="nav-toggle" data-nav-toggle={NAV_GROUP} aria-controls={NAV_GROUP} aria-expanded={navOpen} aria-label={`지식 하위 메뉴 ${navOpen ? '접기' : '펼치기'}`} onClick={toggleNav}><span className="caret" aria-hidden="true"></span></button>
           </div>
           <div className="nav-group" id={NAV_GROUP} hidden={!navOpen}>
-            <NavLink nav="sources" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5" /></svg>소스</NavLink>
+            <NavLink nav="sources" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5" /></svg>자료 관리</NavLink>
             <NavLink nav="connect" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>연결하기</NavLink>
             <NavLink nav="fetch" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>가져오기</NavLink>
             <NavLink nav="publish" section={section} sub onPick={close}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M7 14l5-5 5 5M5 3h14" /></svg>공유하기</NavLink>

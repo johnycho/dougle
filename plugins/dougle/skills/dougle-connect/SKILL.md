@@ -1,6 +1,6 @@
 ---
 name: dougle-connect
-description: Connect and organize requested work material into Dougle's shared domain context using the host AI's existing read and file tools. Use for adding or refreshing code, documents, Confluence or database context; not for changing source code or business data.
+description: Connect and organize requested work material into Dougle's shared domain context using the host AI's existing read and file tools. Use for listing, viewing and managing connected materials (연결한 자료 보기, 자료 관리), delegating removal, adding or refreshing code, documents, Confluence or database context; not for changing source code or business data.
 ---
 
 # Dougle connect
@@ -12,6 +12,10 @@ Always use respectful Korean 존댓말 in explanations, confirmations, follow-up
 Use the current AI session and its existing tools. Do not install a runtime, start a server, run a Dougle executable, create SQLite, or launch another AI. Read [the organization protocol](references/organization.md) before creating or updating memory in the common user store, independent of cwd. It defines the shared format used by all Dougle skills.
 
 Map this workflow to the current host using the shared [host integration contract](../dougle-ask/references/host-integration.md). A missing reader or permitted memory writer remains unavailable; do not emulate it or claim the source was connected.
+
+## 자료 관리와 연결
+
+[자료 관리와 자료화](../dougle-ask/references/materials.md)를 따릅니다. 목록·조회·검색·삭제 요청은 먼저 자료 관리로 처리하고 아래 연결 절차를 실행하지 않습니다. 삭제는 미리보기와 사용자 확인 후 정확한 자료 키로 dougle-remove에 넘깁니다.
 
 ## Understand and read
 
@@ -35,13 +39,13 @@ Apply the organization protocol rather than copying entire files or dumping tool
 
 1. Check existing source identities using the organization protocol before registering. Reuse or refresh the same source, including exact pending requests; create a source only for a new identity. Record actual read time, revision if available, coverage and access state; after the dependent notes are saved, record successful coverage verification under the ask-time freshness policy. The user need not check duplicates.
 2. Extract domain terms and synonyms, responsibilities, business rules, process transitions, and links between documents, code, APIs, tables and events.
-3. Store concise topic notes grounded in specific source locations. Clearly separate observations, user statements and inferences. Leave unsupported relationships unknown.
+3. Cover every safe unit in the approved scope in separate materials files, including exceptions, superseded rules and contradictions. Keep the existing concise topic notes grounded in specific source locations. Clearly separate observations, user statements and inferences. Leave unsupported relationships unknown.
 4. Update existing topics rather than creating overlapping summaries. Preserve conflicts and provenance; do not let a newer timestamp alone decide which claim is true.
 5. Mark affected dependent claims for rechecking when material changes or becomes unavailable. Do not silently overwrite newer concurrent notes or merge unrelated system identities.
 
 The host writes only the Dougle memory directory. If permitted persistent storage is unavailable, continue read-only work and say that context was not saved. Do not change host permissions or project instruction files to enable this skill.
 
-Report connection outcome and significant gaps briefly. Do not expose an internal knowledge browser. If continuation choices are useful, offer only `1 계속 연결하기` and `0 이전으로`. Going back retains connections; do not add a question shortcut.
+Report connection outcome and significant gaps briefly. Keep management separate unless requested. If continuation choices are useful, offer only `1 계속 연결하기` and `0 이전으로`. Going back retains connections; do not add a question shortcut.
 
 After connection, ordinary questions automatically verify and update their relevant evidence through dougle-ask. Reconnecting an existing source reuses its identity and updates only the requested scope; do not send the user to a separate maintenance command.
 

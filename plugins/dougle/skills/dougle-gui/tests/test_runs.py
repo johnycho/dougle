@@ -777,3 +777,46 @@ def test_absent_shared_rules_stop_drafting(fake_claude, tmp_path, monkeypatch):
             runner.start("ask", "질문자용으로 정리해 주세요.")
         assert not calls()
     assert wait(runner.start("ask", "회송 조건을 확인해 주세요.")).status == "done"
+
+
+def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claude, tmp_path):
+    from pathlib import Path
+
+    from dougle_gui.store import Store
+
+    helper = Path(__file__).resolve().parents[2] / "dougle-ask/assets/materials.pl"
+    home = tmp_path / "user"
+    root = home / ".dougle"
+    (root / "sources").mkdir(parents=True)
+    (root / "sources/S001.md").write_text("# S001\nState: read\n")
+    data = dict(reviewed=True, scope="입고", case="general", intent="확정", question="언제 확정하나요?",
+                answer="검수 후 확정합니다.", claims=["S001/C01"], sources=["S001"])
+    subprocess.run(["/usr/bin/perl", str(helper), "record"], env={"HOME": str(home)},
+                   input=json.dumps(data).encode(), check=True, capture_output=True)
+    row, = Store(root).question_history()
+    refs = [row["ref"]]
+    binary, _ = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, write_dir=root, plan_dir=tmp_path / "plans")
+    for invalid in ([], ["unknown"], refs * 2):
+        with pytest.raises(RunError):
+            runner.start("publish", "공유", history_refs=invalid)
+    prepare = wait(runner.start("publish", "공유", history_refs=refs))
+    assert refs[0] in prepare.argv[2]
+    with pytest.raises(RunError, match="invalid_selection"):
+        runner.confirm_publish(prepare.id)
+    plan = runner.plan_path(prepare.id)
+    for extra in ({"remove": []}, {"add": []}):
+        plan.write_text(json.dumps(_plan(**extra)))
+        with pytest.raises(RunError, match="plan_invalid"):
+            runner.plan(prepare.id)
+    plan.write_text(json.dumps(_plan(add=[{"id": row["id"]}, {"id": "S001/C01"}], remove=[])))
+    assert len(runner.plan(prepare.id)["add"]) == 2
+    path, = (root / "questions").glob("*.json")
+    original = path.read_bytes()
+    path.write_bytes(original + b"\n")
+    with pytest.raises(RunError, match="preparation_stale"):
+        runner.confirm_publish(prepare.id, {"add": [row["id"]]})
+    path.write_bytes(original)
+    confirmed = wait(runner.confirm_publish(prepare.id, {"add": [row["id"]]}))
+    assert confirmed.history_refs == refs
+    assert row["id"] in confirmed.argv[2]

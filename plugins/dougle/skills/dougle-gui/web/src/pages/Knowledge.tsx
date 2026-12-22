@@ -129,7 +129,7 @@ export function PageTopic({ topicKey, claimId }: { topicKey: string; claimId?: s
   );
 }
 
-interface Source { key: string; title: string; state: string; observed: string; location?: string; imported?: boolean; package?: string }
+interface Source { published?: string[]; key: string; title: string; state: string; observed: string; location?: string; imported?: boolean; package?: string }
 
 // The observed note as a short timeline: one item per date, with the dates set apart.
 // A GitHub source's commits in the note ("reload 2026-11-06: fe3c2ae") link to that commit.
@@ -146,32 +146,71 @@ function ObservedList({ observed, location }: { observed: string; location?: str
   return <ul className="obs">{lines.map((line, n) => <li key={n}>{dated(line)}</li>)}</ul>;
 }
 
+function Destinations({ source }: { source: Source }) {
+  return source.published?.length ? <div className="chips">{source.published.map(repo =>
+    <a className="chip" key={repo} href={`https://github.com/${repo}`} target="_blank" rel="noreferrer">{repo}</a>
+  )}</div> : <span className="hint">게시 기록 없음</span>;
+}
+
 export function PageSources() {
+  const [query, setQuery] = useState('');
   const load = useLoad(() => api<Source[]>('/api/sources'));
-  if (load.state === 'loading') return <><h1>소스</h1><Loading /></>;
-  if (load.state === 'error') return <><h1>소스</h1><ErrorBox err={load.err} /></>;
-  const sources = load.data;
+  if (load.state === 'loading') return <><h1>자료 관리</h1><Loading /></>;
+  if (load.state === 'error') return <><h1>자료 관리</h1><ErrorBox err={load.err} /></>;
+  const sources = load.data.filter(s => [s.key, s.title, ...(s.published || [])].some(
+    text => text.toLowerCase().includes(query.trim().toLowerCase())));
   return (
     <>
-      <h1>소스</h1><p className="sub">지식의 근거가 되는 원본 기록입니다. 원본 자체는 바뀌지 않습니다.</p>
-      <Legend kind="source" />
-      <div className="panel"><ListTable><thead><tr><th className="num">#</th><th className="fit">ID</th><th className="target" data-card="main">대상</th><th className="fit" data-card="state">상태</th><th className="observed">관찰</th></tr></thead><tbody>
-        {sources.map((s, i) => <tr key={s.key}><td className="num hint">{i + 1}</td><td><a href={`#/source/${encodeURIComponent(s.key)}`}>{tok(s.key)}</a></td><td className="msg">{tok(sourceTitle(s.title))}</td><td><StateChip value={s.state} /></td><td className="observed"><ObservedList observed={s.observed} location={s.location} /></td></tr>)}
-      </tbody></ListTable>
-        {sources.length ? null : <p className="empty">소스가 없습니다. <a href="#/connect">연결하기</a>로 자료를 연결하거나 <a href="#/fetch">가져오기</a>로 팀 지식을 받아 주세요.</p>}</div>
+      <h1>자료 관리</h1>
+      <div className="panel">
+        <input type="search" aria-label="자료 검색" placeholder="자료 이름이나 저장소 검색" value={query} onChange={e => setQuery(e.target.value)} />
+        <ListTable><thead><tr><th data-card="main">연결한 자료</th><th>게시한 저장소</th><th className="fit" data-label="">관리</th></tr></thead><tbody>
+          {sources.map(s => <tr key={s.key}>
+            <td className="observed"><a href={`#/source/${encodeURIComponent(s.key)}`}>{sourceTitle(s.title)}</a>
+              <details><summary className="hint">{s.key} · 확인 내역</summary>
+                <StateChip value={s.state} /><ObservedList observed={s.observed} location={s.location} />
+              </details>
+            </td>
+            <td><Destinations source={s} /></td>
+            <td><a href={`#/remove/${encodeURIComponent(s.key)}`} aria-label={`${sourceTitle(s.title)} 삭제`}>삭제</a></td>
+          </tr>)}
+        </tbody></ListTable>
+        {!sources.length && <p className="empty">{load.data.length ? '검색 결과가 없습니다.' : <a href="#/connect">자료 연결하기</a>}</p>}
+      </div>
     </>
   );
 }
 
+interface Unit { id: string; title: string }
+
+function MaterialText({ sourceKey, unit }: { sourceKey: string; unit: string }) {
+  const load = useLoad(() => api<{ text: string }>(`/api/sources/${encodeURIComponent(sourceKey)}/${unit}`));
+  if (load.state === 'loading') return <Loading />;
+  if (load.state === 'error') return <ErrorBox err={load.err} />;
+  return <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{load.data.text}</div>;
+}
+
 export function PageSource({ sourceKey }: { sourceKey: string }) {
-  const load = useLoad(() => api<Source & { text: string }>('/api/sources/' + encodeURIComponent(sourceKey)));
+  const [open, setOpen] = useState('');
+  const load = useLoad(() => api<Source & { text: string; units?: Unit[] }>('/api/sources/' + encodeURIComponent(sourceKey)));
   if (load.state === 'loading') return <Loading />;
   if (load.state === 'error') return <ErrorBox err={load.err} />;
   const source = load.data;
   return (
     <>
-      <p className="sub"><a href="#/sources">← 소스</a></p><h1>{source.title}</h1>
+      <p className="sub"><a href="#/sources">← 자료 관리</a></p><h1>{source.title}</h1>
       <div className="chips" style={{ marginBottom: 14 }}><StateChip value={source.state} /><MarkChip imported={source.imported} /></div>
+      <p>게시한 저장소</p><Destinations source={source} />
+      {!!source.units?.length && <div className="panel"><h2>자료 내용</h2>{source.units.map(unit =>
+        <details key={unit.id} open={open === unit.id} onToggle={ev => {
+          if (ev.currentTarget.open) setOpen(unit.id);
+          else setOpen(current => current === unit.id ? '' : current);
+        }}>
+          <summary>{unit.title}</summary>
+          {open === unit.id && <MaterialText sourceKey={source.key} unit={unit.id} />}
+        </details>
+      )}</div>}
+      <p><a href={`#/remove/${encodeURIComponent(source.key)}`}>이 자료 삭제</a></p>
       <div className="panel"><Markdown text={source.text.split('\n').slice(1).join('\n')} /></div>
       <Legend kind="source" />
     </>

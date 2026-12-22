@@ -6,7 +6,9 @@ only parses the plain Markdown records so they can be browsed and searched.
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -259,15 +261,49 @@ class Store:
         collection, path = self._resolve("topic", key)
         return parse_topic(key, collection, self._read(path))
 
+    def question_history(self) -> list[dict]:
+        """Read the same validated summaries and content fingerprints the two host skills use."""
+        if not (self.root / "questions").is_dir():
+            return []
+        helper = Path(__file__).resolve().parents[3] / "dougle-ask/assets/materials.pl"
+        try:
+            result = subprocess.run(["/usr/bin/perl", str(helper), "list", str(self.root)],
+                                    check=True, capture_output=True, timeout=10)
+            return json.loads(result.stdout)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise StoreError("history_unavailable") from exc
+
+    def _published(self, bindings: list[dict]) -> dict[str, list[str]]:
+        destinations: dict[str, dict[str, str]] = {}
+        for binding in bindings:
+            repo = binding["repository"].removeprefix("github.com/").removesuffix(".git")
+            if not binding["published"] or not re.fullmatch(r"[\w-]+/[\w-][\w.-]*", repo, re.ASCII):
+                continue
+            path = self.root / "sharing" / binding["id"] / "published-sources.json"
+            try:
+                receipt = json.loads(self._read(path))
+            except (ValueError, OSError, StoreError):
+                continue
+            if not isinstance(receipt, dict) or receipt.get("commit") != binding["published"]:
+                continue
+            if receipt.get("repository") != repo or not isinstance(receipt.get("sources"), list):
+                continue
+            for key in receipt["sources"]:
+                if isinstance(key, str):
+                    destinations.setdefault(key, {})[repo.lower()] = repo
+        return {key: sorted(repos.values(), key=str.lower) for key, repos in destinations.items()}
+
     def sources(self) -> list[dict]:
         result = []
         bindings = self.bindings()
+        published = self._published(bindings)
         for key, collection, path in self._notes("source"):
             try:
                 summary = _source_summary(key, self._read(path))
             except StoreError:
                 continue
             summary["collection"] = collection
+            summary["published"] = published.get(key, [])
             # The fetched package an imported source came with, so cleanup can pick it together with that package.
             origin = summary.pop("origin")
             summary["package"] = next((b["id"] for b in bindings if origin and _from_package(origin, b)), "")
@@ -279,8 +315,29 @@ class Store:
         text = self._read(path)
         summary = _source_summary(key, text)
         summary.pop("origin")
-        summary.update(collection=collection, text=text)
+        summary.update(collection=collection, text=text, published=self._published(self.bindings()).get(key, []))
         return summary
+
+    def material_units(self, key: str) -> list[dict]:
+        self._read(self._resolve("source", key)[1])
+        folder = self.root / "materials" / key
+        if folder.is_symlink() or not folder.is_dir() or not self._inside(folder):
+            return []
+        units = []
+        for path in sorted(folder.glob("U*.md")):
+            if not re.fullmatch(r"U[0-9]{6,12}", path.stem) or path.is_symlink() or not path.is_file():
+                continue
+            with path.open(encoding="utf-8", errors="replace") as stream:
+                title = stream.readline(300).lstrip("# ").strip()
+            units.append({"id": path.stem, "title": title or path.stem})
+        return units
+
+    def material_text(self, key: str, unit: str) -> str:
+        self._read(self._resolve("source", key)[1])
+        folder = self.root / "materials" / key
+        if folder.is_symlink() or not re.fullmatch(r"U[0-9]{6,12}", unit):
+            raise StoreError("not_found")
+        return self._read(folder / f"{unit}.md")
 
     def index_text(self) -> str:
         path = self.root / "index.md"
@@ -444,6 +501,12 @@ class Store:
             if any(_from_package(origin or "", b) for b in picked_packages):
                 removed.setdefault(summary["collection"], set()).add(summary["key"].rpartition("~")[2])
                 imported_sources += 1
+        keys = {f"{collection}~{stem}" if collection else stem
+                for collection, ids in removed.items() for stem in ids}
+        try:
+            affected = sum(1 for row in self.question_history() if keys.intersection(row["sources"]))
+        except StoreError:
+            affected = None
         result_topics = []
         totals = {"claims": 0, "claims_only": 0, "claims_shared": 0, "topics_emptied": 0}
         for topic in self.topics():
@@ -478,6 +541,8 @@ class Store:
             "packages": [{"id": b["id"], "repository": b["repository"], "project": b["project"],
                           "package": b["package"]} for b in picked_packages],
             "imported_sources": imported_sources,
+            "material_units": sum(len(self.material_units(key)) for key in keys),
+            "affected_questions": affected,
             "topics": len(result_topics),
             **totals,
             "topic_list": result_topics[:100],

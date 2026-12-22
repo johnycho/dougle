@@ -5,6 +5,7 @@ use warnings;
 use JSON::PP;
 use Digest::SHA qw(sha256_hex);
 use File::Find;
+use FindBin;
 use Cwd qw(abs_path);
 my $json = JSON::PP->new->canonical->utf8;
 sub fail { die "publication_check: $_[0]\n" }
@@ -30,8 +31,8 @@ sub contains_all {
     my %found = map { encoded($_) => 1 } @$actual;
     return !grep { !$found{encoded($_)} } @$required;
 }
-@ARGV == 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE; first import BASE must be empty snapshot');
-my ($bp, $lp, $rp, $fp, $stage) = @ARGV;
+@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--questions REF ...]');
+my ($bp, $lp, $rp, $fp, $stage, @selection) = @ARGV;
 my @raw = map { read_bytes($_) } ($bp, $lp, $rp, $fp);
 my @snap = map { eval { $json->decode($_) } // fail('invalid_json') } @raw;
 my @maps;
@@ -77,6 +78,36 @@ for my $s (@snap) {
 }
 my ($b, $l, $r, $f) = @maps;
 my ($rb, $rl, $rr, $rf) = @removals;
+# A question export can retain remote material but can never change unrelated records.
+if (@selection) {
+    fail('question_selection_required') unless shift(@selection) eq '--questions' && @selection;
+    my $helper = "$FindBin::Bin/../../dougle-ask/assets/materials.pl";
+    open my $pipe, '-|', $^X, $helper, 'select', @selection or fail('question_unavailable');
+    my $rows = eval { $json->decode(do { local $/; <$pipe> }) };
+    close $pipe or fail('question_unavailable');
+    fail('question_unavailable') unless array($rows) && @$rows;
+    my (%allowed, %source);
+    for my $q (@$rows) {
+        $allowed{$_} = 1 for ($q->{id}, @{$q->{claims}});
+        $source{$_} = 1 for @{$q->{sources}};
+    }
+    for my $id (keys %$l) {
+        fail('question_claim_scope') unless $allowed{$id};
+        my $claim = $l->{$id};
+        fail('question_source_scope') if grep { !$source{$_->{source}} } @{$claim->{evidence}};
+        fail('question_dependency_scope') if grep { !$allowed{$_} } @{$claim->{dependencies}};
+    }
+    for my $id (keys %$r, keys %$f) {
+        next if $allowed{$id} && $l->{$id};
+        fail('question_remote_scope') unless encoded($r->{$id}) eq encoded($f->{$id});
+    }
+    fail('question_removal') unless encoded($rr) eq encoded($rf);
+    for my $path (keys %{$snap[3]{files}}, keys %{$snap[2]{files}}) {
+        next unless $path =~ m{\Asources/(.+)\.md\z};
+        next if $source{$1};
+        fail('question_source_file_scope') unless ($snap[2]{files}{$path}//'') eq ($snap[3]{files}{$path}//'');
+    }
+}
 for my $c (values %$f) {
     fail('removed_source_present') if grep { $rf->{source}{$_->{source}} } @{$c->{evidence}};
 }

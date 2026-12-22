@@ -34,8 +34,9 @@ export async function refreshActive() {
   } catch (_) { activeListeners.forEach(fn => fn(null)); }
 }
 
-export async function startRun(kind: string, input: string, session?: string | null): Promise<Run> {
-  const body: { kind: string; input: string; session?: string } = { kind, input };
+export async function startRun(kind: string, input: string, session?: string | null, refs?: string[]): Promise<Run> {
+  const body: { kind: string; input: string; session?: string; history_refs?: string[] } = { kind, input };
+  if (refs) body.history_refs = refs;
   if (session) body.session = session;
   const run = await api<Run>('/api/runs', { body });
   refreshActive();

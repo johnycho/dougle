@@ -1,6 +1,6 @@
 ---
 name: dougle-remove
-description: Delete connected sources or a previously fetched team knowledge package from the common Dougle store on the user's explicit request, with a backup. A source removal keeps claims that other evidence supports; a package removal deletes the topics that came with the package as a whole. Business originals are never touched; never writes to a remote repository, but leaves a local removal note so the next publish offers previously shared items for deletion. Use for cleaning up Dougle records, not for changing source systems.
+description: Delete connected sources or a previously fetched team knowledge package from the common Dougle store on the user's explicit request, with a backup. A source removal keeps claims that other evidence supports; a package removal deletes the topics that came with the package as a whole. Business originals are never touched; never writes to a remote repository, but leaves a local removal note so a separate package comparison can offer previously shared items for deletion. Use for cleaning up Dougle records, not for changing source systems.
 ---
 
 # Dougle remove
@@ -30,6 +30,8 @@ Requests such as "지워 줘", "더 이상 쓰지 않음" or "정리해 줘" for
 
 ## Plan before writing
 
+[연결 자료의 로컬 삭제](../dougle-ask/references/materials.md#로컬-삭제)에 따라 상세 단위와 관련 질문 요약을 미리보기·백업·정리·복구 범위에 포함합니다. CLI에서는 대상과 영향을 보여 주고 확인을 받은 뒤 진행합니다.
+
 Before any edit, read the affected records completely and build a plan:
 
 1. For each selected source, list the topics and claims that cite it (evidence lines, source links, topic source lists and the source record's related topics). Split them into claims supported only by the selected targets and claims that also cite another source, a local observation or a reported user statement.
@@ -45,7 +47,7 @@ Claims, evidence and corrections the user added to a topic imported from the pac
 
 ## Leave removal notes for the next publish
 
-Removing knowledge locally does not change any team repository. So that the next publish removes previously shared items from the package, write the removal notes before deleting any claim body: append one entry per previously published claim or source to `sharing/<binding-id>/removals.md` in the format the [sharing protocol](references/sharing.md) defines (ID as published, kind, last published commit, action, short neutral reason, time, operation record, state `pending`). Use portable IDs and a neutral reason only, such as `source deleted by the publisher`; never personal paths or note contents. The notes live outside topic notes, so they survive the deletion. Deleting a package writes no notes for that package's own binding, which is moved into the backup; its imported claims that the user had published to another of their own bindings get notes for that other binding. Deleting an imported source while its package stays writes notes for that package's binding. Notes delete nothing remotely by themselves: the next publish lists them in its comparison, and only the items the user keeps selected and confirms leave the package.
+Removing knowledge locally does not change any team repository. So that a separate remote cleanup can offer previously shared items for deletion, write the removal notes before deleting any claim body: append one entry per previously published claim or source to `sharing/<binding-id>/removals.md` in the format the [sharing protocol](references/sharing.md) defines (ID as published, kind, last published commit, action, short neutral reason, time, operation record, state `pending`). Use portable IDs and a neutral reason only, such as `source deleted by the publisher`; never personal paths or note contents. The notes live outside topic notes, so they survive the deletion. Deleting a package writes no notes for that package's own binding, which is moved into the backup; its imported claims that the user had published to another of their own bindings get notes for that other binding. Deleting an imported source while its package stays writes notes for that package's binding. Notes delete nothing remotely by themselves: an explicitly requested remote cleanup lists them in its comparison, and only the items the user keeps selected and confirms leave the package.
 
 ## Apply with backups and an interruption record
 
@@ -62,7 +64,7 @@ Never resurrect removed entries through index rebuilding. Deleting Dougle record
 
 ## Report
 
-Report briefly, for each target: topics and claims removed (for a package, how many of them were the user's own additions or corrections), kept because other evidence supports them, and marked `needs_recheck`; links and index entries updated; where the backup is; and anything left pending with the next step. For a package, say that the connection is ended, that the team repository was not changed and teammates still have the package, and that fetching it again later starts as a first fetch and brings the deleted knowledge back. For a source, say that it can be connected again later with dougle-connect, which reuses the same identity. When removal notes were written, say for each binding: "다음에 <package>를 공유하면 원격과 비교한 목록에 지운 항목 N개가 나옵니다. 선택해 반영하면 팀 저장소에서도 지워집니다" (N = previously shared claims and sources), and that nothing was removed from the repository yet.
+Report briefly, for each target: topics and claims removed (for a package, how many of them were the user's own additions or corrections), kept because other evidence supports them, and marked `needs_recheck`; links and index entries updated; where the backup is; and anything left pending with the next step. For a package, say that the connection is ended, that the team repository was not changed and teammates still have the package, and that fetching it again later starts as a first fetch and brings the deleted knowledge back. For a source, say that it can be connected again later with dougle-connect, which reuses the same identity. When removal notes were written, say for each binding: "<package> 전체 비교를 요청하시면 원격과 비교한 목록에 지운 항목 N개가 나옵니다. 선택해 반영하면 팀 저장소에서도 지워집니다" (N = previously shared claims and sources), and that nothing was removed from the repository yet.
 
 ## Load task details before acting
 

@@ -5,6 +5,8 @@ description: Fetch a shared Dougle knowledge package from a repository and seman
 
 # Dougle fetch
 
+공유된 질문과 답변은 근거가 연결된 일반 토픽으로 가져옵니다. 로컬 개인 질문 이력에 추가하거나 직접 게시한 자료로 표시하지 않습니다.
+
 작업 시작 시 [동반 스킬 점검과 외부 도구 연결](../dougle-ask/references/companions.md)을 따릅니다. 문체 스킬 실패와 무관하게 진행하고, 외부 도구는 필요한 시점에만 설치·연결 동의를 받습니다.
 
 Always use respectful Korean 존댓말 in explanations, confirmations, follow-ups and errors. Do not mirror casual user wording; review every authored sentence before sending. Preserve clearly marked original quotes and code.

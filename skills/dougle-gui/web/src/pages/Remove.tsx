@@ -14,13 +14,13 @@ const REMOVE_NOTES = [
   '소스를 삭제하면 그 소스만 근거로 하는 지식을 삭제하고, 다른 근거가 있는 지식은 남깁니다.',
   '지식 패키지를 삭제하면 그 패키지에서 가져온 토픽을 내가 덧붙인 주장·정정까지 모두 삭제하고, 패키지 연결을 해제합니다.',
   '삭제하기 전에 백업을 남기므로 필요하면 복원할 수 있습니다.',
-  '팀 저장소는 바뀌지 않습니다. 삭제한 소스는 다음 공유하기에서 원격 삭제 후보로 표시되고, 선택해 반영하면 팀 저장소에서도 삭제됩니다.',
+  '팀 저장소는 바뀌지 않습니다. 팀 저장소에서도 지우려면 패키지 전체 비교에서 따로 선택해 주세요.',
   '원본 자료(코드, 문서, DB)는 변경하지 않습니다.',
 ];
 interface Source { key: string; title: string; state: string; imported?: boolean; package?: string }
 interface Preview {
   sources: Source[]; packages: (Binding & { package?: string })[]; topics: number; claims_only: number; claims_shared: number;
-  topics_emptied: number; imported_sources: number;
+  topics_emptied: number; imported_sources: number; material_units?: number; affected_questions?: number | null;
   topic_list: { key: string; title: string; imported?: boolean; claims_only: number; claims_shared: number }[];
 }
 type Job = { root: string; seq: number; onDone: (run: Run) => void };
@@ -33,9 +33,9 @@ function AllBox({ group, on, total, onChange }: { group: string; on: number; tot
 }
 
 // The lists and the selection; drawn anew (selection cleared) whenever the page reloads after a cleanup.
-export function RemoveForm({ sources, bindings, job, onStart }: { sources: Source[]; bindings: Binding[]; job: ReactNode; onStart: (run: Run) => void }) {
+export function RemoveForm({ initial, sources, bindings, job, onStart }: { initial?: string; sources: Source[]; bindings: Binding[]; job: ReactNode; onStart: (run: Run) => void }) {
   const [pkgs, setPkgs] = useState<Set<string>>(new Set());
-  const [srcs, setSrcs] = useState<Set<string>>(new Set());
+  const [srcs, setSrcs] = useState<Set<string>>(() => new Set(sources.filter(s => s.key === initial).map(s => s.key)));
   const [confirm, setConfirm] = useState<null | 'busy' | { err: Err } | { preview: Preview; sources: string[]; packages: string[]; seq: number }>(null);
   const [goErrors, setGoErrors] = useState<Err[]>([]);
   const [going, setGoing] = useState(false);
@@ -134,10 +134,13 @@ export function RemoveForm({ sources, bindings, job, onStart }: { sources: Sourc
 function ConfirmBody({ preview }: { preview: Preview }) {
   const rows: [string, string][] = [
     ['영향 받는 토픽', `${preview.topics}개`],
-    ['삭제할 claim (고른 대상만 근거로 하거나, 고른 패키지에서 가져온 토픽에 있음)', `${preview.claims_only}개`],
-    ['남길 claim (고른 패키지에 속하지 않은 토픽에서 다른 소스도 근거로 함)', `${preview.claims_shared}개`],
-    ['모든 claim이 고른 대상만 근거로 하는 토픽 (토픽 전체가 삭제될 수 있음)', `${preview.topics_emptied}개`],
+    ['삭제할 지식', `${preview.claims_only}개`],
+    ['다른 근거가 있어 남길 지식', `${preview.claims_shared}개`],
+    ['내용이 모두 지워질 수 있는 토픽', `${preview.topics_emptied}개`],
   ];
+  if (preview.material_units) rows.push(['백업 후 삭제할 자료 단위', String(preview.material_units) + '개']);
+  if (preview.affected_questions === null) rows.push(['질문 이력에 미치는 영향', '확인하지 못했습니다.']);
+  else if (preview.affected_questions) rows.push(['근거를 다시 확인할 질문', String(preview.affected_questions) + '개']);
   if (preview.packages.length) rows.push(['함께 정리할 가져온 소스 기록', `${preview.imported_sources}개`]);
   return (
     <>
@@ -155,7 +158,7 @@ function ConfirmBody({ preview }: { preview: Preview }) {
   );
 }
 
-export function PageRemove() {
+export function PageRemove({ initial }: { initial?: string } = {}) {
   const [reload, setReload] = useState(0);
   const [job, setJob] = useState<Job | null>(null);
   const out = useRef<HTMLDivElement>(null);
@@ -185,9 +188,9 @@ export function PageRemove() {
   );
   return (
     <>
-      <h1>정리하기</h1><p className="sub">더 이상 쓰지 않는 소스나 가져온 팀 지식 패키지를 삭제합니다. 삭제는 dougle-remove 스킬이 실행하고, GUI 는 고른 대상을 스킬에 전달합니다.</p>
+      <h1>정리하기</h1><p className="sub">내 PC에서 지울 자료를 확인해 주세요.</p>
       <div className="notice ok"><ul style={{ margin: 0, paddingLeft: 18 }}>{REMOVE_NOTES.map(text => <li key={text}>{text}</li>)}</ul></div>
-      <RemoveForm key={reload} sources={sources} bindings={bindings} job={jobNode}
+      <RemoveForm key={reload} initial={reload ? undefined : initial} sources={sources} bindings={bindings} job={jobNode}
         onStart={run => setJob({ root: rootOf(run), seq: Date.now(), onDone: removalDone(rootOf(run)) })} />
     </>
   );

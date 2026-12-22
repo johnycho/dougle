@@ -9,7 +9,7 @@ export function PageConnect() {
   useFocusView();
   return (
     <>
-      <h1>연결하기</h1><p className="sub">원본 자료를 읽어 업무 지식으로 정리합니다. 원본은 읽기만 하고 바꾸지 않습니다.</p>
+      <h1>연결하기</h1><p className="sub"><a href="#/sources">연결한 자료 보기</a></p>
       <FlowGuide active="connect" />
       <div className="notice ok">연결한 지식은 내 PC에만 저장됩니다. 팀과 나누려면 <a href="#/publish">공유하기</a>를 실행해 주세요.</div>
       <form className="panel" id="connect" onSubmit={ev => { ev.preventDefault(); out.start(() => startRun('connect', (target.current?.value || '').trim())); }}>

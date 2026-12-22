@@ -103,7 +103,7 @@ function FixReview({ p, hold, approved, busy, onApprove, onUndo, onAgain, onExcl
 
 export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confirm: Confirm; fix?: FixHooks }) {
   const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => ({
-    add: new Set(plan.add.filter(i => !i.hold).map(i => i.id)), remove: new Set(plan.remove.filter(i => !i.hold).map(i => i.id)),
+    add: new Set(plan.add.filter(i => !i.hold).map(i => i.id)), remove: new Set<string>(),
   }));
   // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
   const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
