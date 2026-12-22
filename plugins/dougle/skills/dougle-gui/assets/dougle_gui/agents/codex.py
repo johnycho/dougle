@@ -66,6 +66,17 @@ class CodexAdapter:
                 "env": {**question_env, "DOUGLE_GUI_QUESTION_ONLY": "1"},
             }
             mcp_config = {f"mcp_servers.dougle_gui.{key}": value for key, value in connection.items()}
+        reader = None
+        if question_server and kind == "ask" and phase == "run":
+            # thread/resume restores the original dynamicTools. An MCP server in this turn's
+            # config works for old conversations and follows changes to the user's catalog.
+            reader = slack.Reader()
+            reader_env = {k: question_server["env"][k] for k in ("PYTHONPATH", "DOUGLE_GUI_RUN", "DOUGLE_GUI_SECRET")}
+            reader_env["DOUGLE_GUI_READER_URL"] = question_server["env"]["DOUGLE_GUI_APPROVAL_URL"].rsplit("/", 1)[0] + "/slack"
+            connection = {"command": sys.executable, "args": ["-m", "dougle_gui.approval_mcp"],
+                          "env": reader_env, "default_tools_approval_mode": "approve",
+                          "tool_timeout_sec": settings["approval_timeout"] + 30}
+            mcp_config.update({f"mcp_servers.{slack.READER}.{key}": value for key, value in connection.items()})
         write_dir = settings.get("write_dir")
         roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and phase not in ("fix", "compose") else []
         policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
@@ -73,7 +84,7 @@ class CodexAdapter:
         return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
                                     "store": str(Path(write_dir).resolve()) if write_dir else None,
                                     "tools": tools, "publish": kind == "publish", "confirm": phase == "confirm",
-                                    "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
+                                    "reader": reader, "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
                                                                           "path": str(skill_path)} if kind and phase != "compose" else None,
                                     "qna": settings.get("qna"), "model": settings.get("model"),
                                     "approvalPolicy": policy, "sandbox": {
@@ -102,6 +113,8 @@ class CodexAdapter:
         thread = turn = None
         pages = set()
         has_question_tool = False
+        reader = interaction.get("reader")
+        exposed = set()
         request(1, "initialize", {"clientInfo": {"name": "dougle_gui", "version": "1"},
                                   "capabilities": {"experimentalApi": True}})
         for line in process.stdout:
@@ -132,13 +145,8 @@ class CodexAdapter:
                 result = event.get("result") or {}
                 if request_id == 1:
                     send({"method": "initialized"})
-                    if interaction.get("check_slack") and not interaction.get("retry_without_apps"):
-                        try:
-                            links = slack.threads(interaction.get("question", ""))
-                            interaction["prompt"] += slack.context(process, interaction["cwd"], links, interaction["mcp"])
-                        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
-                            yield AgentEvent("result", {"is_error": True, "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
-                            return
+                    if interaction.get("check_slack") and not interaction.get("reader"):
+                        list(slack.inventory(process, {}, interaction["mcp"]))
                     if interaction["publish"] or interaction.get("check_slack"):
                         request(5, "config/read", {"includeLayers": False, "cwd": interaction["cwd"]})
                         continue
@@ -147,7 +155,7 @@ class CodexAdapter:
                         # Disable unrelated servers for this start/resume only. Verify the effective tools below.
                         configured = (result.get("config") or {}).get("mcp_servers") or {}
                         for server in configured:
-                            if server != "dougle_gui" and (interaction["publish"] or "slack" in server.lower()):
+                            if server != "dougle_gui" and not (reader and server == slack.READER) and (interaction["publish"] or "slack" in server.lower()):
                                 interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
                         if interaction["publish"]:
                             interaction["mcp"]["features.apps"] = False
@@ -194,6 +202,11 @@ class CodexAdapter:
                     servers = result.get("data") or []
                     has_question_tool |= any(server.get("name") == "dougle_gui"
                                              and set(server.get("tools") or {}) == {"ask_user"} for server in servers)
+                    if reader:
+                        for server in servers:
+                            if server.get("name") == slack.READER:
+                                exposed.update(server.get("tools") or {})
+                        servers = [server for server in servers if server.get("name") != slack.READER]
                     if interaction.get("check_slack") or interaction.get("publish"):
                         if interaction.get("publish") and any(
                             server.get("name") != "dougle_gui" and server.get("tools") for server in servers
@@ -212,7 +225,7 @@ class CodexAdapter:
                             interaction["mcp"]["features.apps"] = False
                             yield AgentEvent("retry_without_apps", {})
                             return
-                        if (not isinstance(result.get("data"), list)
+                        if (not isinstance(result.get("data"), list) or reader and exposed - reader.entries.keys()
                                 or any("slack" in srv.get("name", "").lower() and srv.get("tools")
                                        or any("slack" in key.lower() for key in srv.get("tools") or {}) for srv in servers)
                                 or cursor in pages):
@@ -222,6 +235,9 @@ class CodexAdapter:
                             pages.add(cursor)
                             request(4, "mcpServerStatus/list", {"threadId": thread, "cursor": cursor})
                             continue
+                    if reader and exposed != reader.entries.keys():
+                        yield AgentEvent("result", {"is_error": True, "result": slack.SETUP})
+                        return
                     if not interaction.get("qna") and policy != "never" and not has_question_tool:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
                         return
@@ -236,7 +252,7 @@ class CodexAdapter:
             elif method == "item/completed" and params.get("turnId") == turn:
                 item = params.get("item") or {}
                 if item.get("type") == "agentMessage":
-                    yield AgentEvent("text", {"text": item.get("text", "")})
+                    yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:
                 item = params.get("item") or {}
                 if item.get("type") == "commandExecution":
@@ -246,6 +262,13 @@ class CodexAdapter:
             elif method == "turn/completed":
                 completed = params.get("turn") or {}
                 if turn and completed.get("id") == turn:
+                    if reader and (interaction.get("qna") or interaction.get("ask_target")):
+                        required = slack.threads(interaction["question"])
+                        if required and not required.keys() <= reader.completed:
+                            yield AgentEvent("result", {"is_error": True, "session_id": thread,
+                                "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
+                            return
+                        interaction["thread_read"] = bool(required)
                     if interaction["confirm"] and not interaction.get("published"):
                         yield AgentEvent("result", {"is_error": True, "session_id": thread,
                             "result": "승인한 브랜치와 커밋의 게시 결과를 확인하지 못했습니다. 다시 시도하기 전에 원격 상태를 확인해 주세요."})

@@ -100,7 +100,7 @@ def out(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 out({{"type": "system", "subtype": "init", "session_id": "11111111-2222-3333-4444-555555555555"}})
 failure = os.environ.get("FAKE_QNA_FAILURE")
-if failure and ("--resume" in args) == (os.environ.get("FAKE_QNA_PHASE") == "compose"):
+if failure:
     if failure == "write":
         out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "attempt",
              "name": "mcp__claude_ai_Slack__slack_send_message", "input": {{}}}}]}}}})
@@ -143,6 +143,8 @@ if "--no-session-persistence" in args and "격리 DM" in prompt:
     tool = "mcp__claude_ai_Slack__slack_send_message"
     hook = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
     given = {{"channel_id": "UME00001", "message": "격리 DM\\n\\n**✦ dougle**", "unfurl_app_links": False}}
+    if os.getenv("FAKE_CLAUDE_QNA"):
+        given["message"] = prompt.split("--- 메시지 시작 ---\\n")[1].split("\\n--- 메시지 끝 ---")[0]
     attempt = lambda payload: subprocess.run(shlex.split(hook["command"]), text=True, capture_output=True,
         input=json.dumps({{"tool_name": tool, "tool_input": payload, "tool_use_id": "toolu_approved"}}), check=True).stdout
     assert json.loads(attempt(dict(given, channel_id="UOTHER01")))["hookSpecificOutput"]["permissionDecision"] == "deny"
@@ -165,8 +167,19 @@ elif "--no-session-persistence" in args:
     out({{"type": "result", "subtype": "success", "result":
          '{{"t1": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}'}})
     sys.exit(0)
-if ("Codex 답변" in prompt or "QNA_TEST" in prompt) and "이 대화에 다른 질문과 답변" in prompt:
-    out({{"type": "result", "subtype": "success", "result": "격리 DM\\n\\n**✦ dougle**"}})
+if "아래 Slack 문의 글에" in prompt and "무인 자동 Q&A" in args[args.index("--append-system-prompt") + 1]:
+    mode = os.getenv("FAKE_READ")
+    if mode != "missing":
+        out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "read",
+             "name": "mcp__claude_ai_Slack__slack_read_thread", "input": {{"channel_id": "C1234567",
+             "thread_ts": "1700000000.000002" if mode == "wrong" else "1700000000.000001"}}}}]}}}})
+        out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "read",
+             "is_error": mode == "error", "content": mode or "합성 원문과 댓글"}}]}}}})
+if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
+    packet = os.getenv("FAKE_QNA_BODY", json.dumps({{"conclusion": "격리 DM입니다."}}))
+    out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": packet}}]}}}})
+    print(packet, file=sys.stderr, flush=True)
+    out({{"type": "result", "subtype": "success", "result": packet}})
     sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
      "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.0123, "num_turns": 3,

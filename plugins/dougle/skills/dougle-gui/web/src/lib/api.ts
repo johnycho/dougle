@@ -109,6 +109,8 @@ export const ERRORS: Record<string, string> = {
   already_sent: '이미 이 대상에 보냈습니다. 재전송하려면 "그래도 재전송"을 선택해 주세요.',
   delivery_uncertain: 'Slack 에 게시됐는지 확인하지 못했습니다. 중복 게시를 막기 위해 자동으로 재전송하지 않습니다. Slack 에서 확인한 뒤 필요하면 "재전송"으로 보내 주세요.',
   delivery_record_unavailable: '중복 전송 방지 기록을 저장할 수 없어 Slack 전송을 시작하지 못했습니다.',
+  reply_rules_unavailable: '답변 작성 규칙을 읽지 못했습니다. Dougle 스킬 파일을 확인해 주세요.',
+  invalid_slack_reply: '존댓말과 서명을 확인하고 질문 링크, 출처, 내부 자료를 제외해 주세요.',
   slack_signature_required: '답변 마지막 줄에 ✦ dougle 서명이 한 번 있어야 전송할 수 있습니다.',
   empty_message: '보낼 내용이 비어 있습니다.',
   invalid_text: '보낼 내용에 쓸 수 없는 문자가 있습니다.',

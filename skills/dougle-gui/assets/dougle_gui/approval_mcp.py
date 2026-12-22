@@ -129,10 +129,25 @@ def ask_gui_question(question: str, choices: list[str]) -> dict:
         return {"answered": False, "reason": "unreachable"}
 
 
+def reader_request(method, params):
+    payload = {"run": os.environ["DOUGLE_GUI_RUN"], "secret": os.environ["DOUGLE_GUI_SECRET"],
+               "method": method, "params": params}
+    request = urllib.request.Request(os.environ["DOUGLE_GUI_READER_URL"], data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request) as response:
+            return json.load(response)
+    except (OSError, ValueError):
+        if method == "tools/list":
+            return {"tools": []}
+        return {"isError": True, "content": [{"type": "text", "text": "Slack 조회 연결을 확인해 주세요."}]}
+
+
 def handle(message: dict, decide=ask_gui, answer=ask_gui_question) -> dict | None:
     """Return the JSON-RPC response for one message (None for notifications)."""
     method = message.get("method")
     msg_id = message.get("id")
+    reader = bool(os.environ.get("DOUGLE_GUI_READER_URL"))
     question_only = os.environ.get("DOUGLE_GUI_QUESTION_ONLY") == "1"
     if msg_id is None:
         return None
@@ -141,10 +156,12 @@ def handle(message: dict, decide=ask_gui, answer=ask_gui_question) -> dict | Non
         result = {
             "protocolVersion": params.get("protocolVersion") or DEFAULT_PROTOCOL,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": SERVER_NAME, "version": __version__},
+            "serverInfo": {"name": "dougle_slack" if reader else SERVER_NAME, "version": __version__},
         }
     elif method == "ping":
         result = {}
+    elif reader and method in ("tools/list", "tools/call"):
+        result = reader_request(method, message.get("params") or {})
     elif method == "tools/list":
         result = {"tools": [ASK_TOOL_SPEC] if question_only else [TOOL_SPEC, ASK_TOOL_SPEC]}
     elif method == "tools/call":

@@ -11,7 +11,7 @@ const market = await json('.claude-plugin/marketplace.json')
 check(market.plugins.length === 1 && market.plugins[0].source === './plugins/dougle', 'marketplace source')
 for (const host of ['claude','codex']) {
   const p = await json(`plugins/dougle/.${host}-plugin/plugin.json`)
-  check(p.name === 'dougle' && p.version === '0.8.111', `${host} manifest`)
+  check(p.name === 'dougle' && p.version === '0.8.112', `${host} manifest`)
 }
 // Local development leftovers (installed packages, Python caches, virtual environments) are ignored by git and are
 // never part of a skill, in skills/ or in the plugin copy.
@@ -29,7 +29,7 @@ async function files(dir) {
 for (const name of ['dougle-connect','dougle-ask','dougle-review-code','dougle-review-plan','dougle-review-ticket','dougle-publish','dougle-fetch','dougle-remove','dougle-schedule','dougle-bot','dougle-gui','i-have-adhd','plain-language','dougle-humanize-korean']) {
  const dir=resolve(root,'skills',name)
  const all=await files(dir)
- check(all.length===(name==='dougle-gui'?123:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?3:name==='dougle-humanize-korean'?18:name==='dougle-ask'?19:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
+ check(all.length===(name==='dougle-gui'?124:name==='dougle-bot'?8:name==='dougle-schedule'?5:['i-have-adhd','plain-language'].includes(name)?3:name==='dougle-humanize-korean'?18:name==='dougle-ask'?20:['dougle-review-code','dougle-review-plan','dougle-review-ticket'].includes(name)?1:name==='dougle-publish'?15:['dougle-fetch','dougle-remove'].includes(name)?9:7),'only declared skill resources')
  for(const p of all) {
   const isViewAsset = name==='dougle-ask' && ['companions.pl','companions.tsv.gz','session.mjs','scene.mjs','view.mjs','client.mjs','view.css'].some(file=>p===resolve(dir,'assets',file))
   const isEditorAsset = name==='dougle-humanize-korean' && /^(scripts\/(checks|console|restore_modality|verify|verify_gates)\.py|references\/(metrics(_v2)?\.py|baseline(_v2)?\.json))$/.test(p.slice(dir.length+1))
@@ -71,7 +71,11 @@ for (const resource of ['store.md','retrieval.md','records.md','freshness.md','o
  for (const name of ['connect','publish','fetch','remove']) check(canonical===await readFile(resolve(root,`skills/dougle-${name}/references`,resource),'utf8'),'shared detail identical')
 }
 const ask=await readFile(resolve(root,'skills/dougle-ask/SKILL.md'),'utf8')
-check(ask.includes('✦ dougle') && ask.includes('Never provide an unsigned Slack draft') &&
+const org=await readFile(resolve(root,'skills/dougle-ask/references/organization.md'),'utf8')
+const replyFormat=await readFile(resolve(root,'skills/dougle-ask/references/questioner-reply.md'),'utf8')
+check(org.includes('../../dougle-ask/references/questioner-reply.md') && org.includes('## Slack reply signature') &&
+      org.includes('## User-facing language and tone') && replyFormat.includes('**✦ dougle**'), 'shared questioner reply format')
+check(ask.includes('references/questioner-reply.md') && ask.includes('references/organization.md#slack-reply-signature') && ask.includes('Never provide an unsigned Slack draft') &&
       ask.includes('bot body contains no personal-account signature'), 'personal Slack signature required, bot exempt')
 const visual=await readFile(resolve(root,'skills/dougle-ask/references/visualization.md'),'utf8')
 for (const instructions of [ask, visual]) {

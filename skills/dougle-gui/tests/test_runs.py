@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from dougle_gui import reply
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
     GUI_COMPANION_NOTE,
@@ -12,7 +13,6 @@ from dougle_gui.runs import (
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
-    QUESTIONER_REPLY_NOTE,
     SLACK_READ_TOOL,
     SLACK_WRITE_NOTE,
     SLACK_WRITE_TOOLS,
@@ -94,7 +94,7 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
     assert argv[argv.index("--append-system-prompt") + 1] == (
-        GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + QUESTIONER_REPLY_NOTE + GUI_VIEW_NOTE)
+        GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + reply.instructions() + GUI_VIEW_NOTE)
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 
@@ -530,9 +530,10 @@ def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_c
     assert compose.kind == "ask" and compose.phase == "compose" and compose.parent == ask.id
     assert argv[argv.index("--resume") + 1] == ask.session
     prompt = argv[argv.index("-p") + 1]
-    assert "dougle:plain-language" in prompt and "*✦ dougle*" in prompt and "직접 보내지 말고" in prompt
+    rules = argv[argv.index("--append-system-prompt") + 1]
+    assert reply.instructions() in rules and "직접 전송하지 마세요" in rules
     # The message never starts with (or carries) the link to the question.
-    assert "링크는 메시지에 넣지 마세요" in prompt and "첫 줄에 그 링크를 넣어" not in prompt
+    assert "질문 링크" in rules and "첫 줄에 그 링크를 넣어" not in prompt
     blocked = argv[argv.index("--disallowedTools") + 1].split(",")
     assert set(SLACK_WRITE_TOOLS) <= set(blocked)
     # A finished message is reused, and a message step cannot itself be written again.
@@ -588,7 +589,7 @@ def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
-    assert "**✦ dougle**" in calls()[-1][calls()[-1].index("-p") + 1]
+    assert reply.instructions() in calls()[-1][calls()[-1].index("--append-system-prompt") + 1]
     # Other kinds never get the Slack write tools.
     wait(runner.start("connect", "/work/rts"))
     argv = calls()[-1]
@@ -733,3 +734,31 @@ def test_claude_thread_read_is_scoped_to_question(fake_claude, tmp_path):
         assert ("deny" in result.stdout) == (channel == "COTHER01")
     wait(runner.compose_slack(first.id))
     assert SLACK_READ_TOOL in calls()[-1][calls()[-1].index("--disallowedTools") + 1]
+
+
+def test_direct_claude_slack_message_hook(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    wait(runner.start("ask", "회송 조건"))
+    argv = calls()[-1]
+    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
+    for tool in SLACK_WRITE_TOOLS[:3]:
+        for body, valid in [("확인했습니다.", True), ("확인했다.", False), ("출처 목록", False)]:
+            event = {"tool_name": tool, "tool_input": {"channel_id": "C1234567", "message": body + "\n\n**✦ dougle**"}}
+            output = subprocess.run(shlex.split(hook["hooks"][0]["command"]), input=json.dumps(event),
+                                    text=True, capture_output=True, check=True)
+            assert (json.loads(output.stdout) == {}) == valid
+
+
+def test_absent_shared_rules_stop_drafting(fake_claude, tmp_path, monkeypatch):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    org = (reply.REFERENCES / "organization.md").read_text()
+    monkeypatch.setattr(reply, "REFERENCES", tmp_path)
+    (tmp_path / "organization.md").write_text(org)
+    for content in (None, "", "# Questioner reply format\n"):
+        if content is not None:
+            (tmp_path / "questioner-reply.md").write_text(content)
+        with pytest.raises(RunError, match="reply_rules_unavailable"):
+            runner.start("ask", "질문자용으로 정리해 주세요.")
+        assert not calls()

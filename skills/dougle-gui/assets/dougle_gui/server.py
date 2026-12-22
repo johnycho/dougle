@@ -149,6 +149,7 @@ class App:
             raise DestinationError("send_target_required")
         for i, target in enumerate(targets):
             target["key"] = f"t{i + 1}"
+        raw = data.get("mode") == "raw"
         if "image" in data:
             if not self.token or not self.file_token or len(targets) != 1:
                 raise RunError("image_unavailable", 409)
@@ -161,9 +162,10 @@ class App:
                 png = slack_image.reviewed_png(data["image"])
             except ValueError as exc:
                 raise RunError("invalid_image") from exc
-            return self.runner.send_summary_image(run, target, self.file_token, png, data.get("resend") is True).summary()
+            return self.runner.send_summary_image(run, target, self.file_token, png, data.get("resend") is True,
+                                                  raw=raw).summary()
         resend = data.get("resend") is True
-        return self.runner.send_slack(run_id, targets, resend=resend).summary()
+        return self.runner.send_slack(run_id, targets, resend=resend, raw=raw).summary()
 
     def sender_status(self, agent: str) -> str:
         # The sidebar and settings dialog can refresh simultaneously in multiple tabs.
@@ -349,7 +351,7 @@ def make_handler(app: App):
             if path == "/api/slack/connect":
                 return self._json(200, account.slack_state if app.runner.agent_selection()[0] == "claude" else {"connect": None})
             if path == "/api/gui/instance":
-                return self._json(200, {"instance": app.gui.instance})
+                return self._json(200, {"instance": app.gui.instance, "qna_single_ask": True})
             if path == "/api/plugin":
                 return self._json(200, app.gui.status(fresh=(query.get("fresh") or [""])[0] == "1"))
             if path == "/api/overview":
@@ -469,6 +471,17 @@ def make_handler(app: App):
             # Tailscale Serve connects from 127.0.0.1 too, so the internal calls are told apart by the name they use.
             if url.path.startswith("/api/internal/") and self.headers.get("Host") != f"127.0.0.1:{app.port}":
                 return self._error(HTTPStatus.NOT_FOUND, "not_found")
+            if url.path == "/api/internal/slack":
+                try:
+                    data = self._body()
+                    run = app.runner.runs.get(str(data.get("run", "")))
+                    if (not run or not run.reader or run.cancel_requested or run.status != "running"
+                            or not hmac.compare_digest(run.secret.encode(), str(data.get("secret", "")).encode())
+                            or not isinstance(data.get("params"), dict)):
+                        return self._error(403, "invalid_slack_request")
+                    return self._json(200, run.reader.request(data.get("method"), data["params"]))
+                except RunError as exc:
+                    return self._error(exc.status, exc.code)
             if url.path == "/api/internal/approvals":
                 # Called by the approval MCP server, which proves itself with the per-run secret.
                 try:
@@ -520,7 +533,11 @@ def make_handler(app: App):
                     source = data.get("source")
                     if source is not None and not isinstance(source, str):
                         raise RunError("invalid_source")
-                    run = app.runner.start(str(data.get("kind", "")), str(data.get("input", "")), session, source)
+                    text = str(data.get("input", ""))
+                    if data.get("kind") == "ask" and codex_slack.qna_origin(text):
+                        run = qna.start_gui(app.runner, app.destinations, text)
+                    else:
+                        run = app.runner.start(str(data.get("kind", "")), text, session, source)
                     return self._json(201, run.summary())
                 if url.path == "/api/removal":
                     # The GUI only names the picked records; dougle-remove makes every change to the store.

@@ -8,7 +8,9 @@ import re
 import shutil
 from pathlib import Path
 
+from ..slack_signature import matches_read
 from .base import AgentEvent, AgentRun
+from .slack import valid_read
 
 
 class ClaudeLimit:
@@ -56,6 +58,35 @@ class ClaudeLimit:
                 r"(?:You've hit your (?:session |weekly )?limit|Claude AI usage limit reached|"
                 r"Claude usage limit reached)(?:[.!]|[ ·—-]+resets? [^\n]+)?",
                 text.strip(), re.I))
+
+
+class ThreadRead:
+    """Match an actual Claude MCP result to the requested read in this turn."""
+
+    def __init__(self, tool, links):
+        self.tool = tool
+        self.threads = [[channel, ts, url] for (channel, ts), url in links.items()]
+        self.pending = set()
+        self.ok = False
+        self.incomplete = False
+
+    def observe(self, event):
+        if event.kind not in ("assistant", "user") or event.data.get("parent_tool_use_id"):
+            return
+        for part in (event.data.get("message") or {}).get("content") or []:
+            if not isinstance(part, dict):
+                continue
+            if event.kind == "assistant" and part.get("type") == "tool_use" and part.get("name") == self.tool:
+                call = {"tool_name": self.tool, "tool_input": part.get("input")}
+                if isinstance(part.get("id"), str) and part["id"] and matches_read(call, self.tool, self.threads):
+                    self.pending.add(part["id"])
+            elif (event.kind == "user" and part.get("type") == "tool_result"
+                  and isinstance(part.get("tool_use_id"), str) and part["tool_use_id"] in self.pending):
+                self.pending.remove(part["tool_use_id"])
+                channel, ts, _ = self.threads[0]
+                if part.get("is_error", False) is not False or not valid_read(part.get("content"), channel, ts):
+                    self.incomplete = True
+                self.ok = not self.incomplete
 
 
 class ClaudeAdapter:

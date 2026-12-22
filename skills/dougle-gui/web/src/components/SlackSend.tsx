@@ -67,7 +67,7 @@ const TARGET_HINT = '보낼 곳을 고르거나 스레드 링크를 넣어 주�
 const COMPOSING = 'Dougle이 질문자용 답변으로 정리하는 중입니다…';
 // What each choice of "보낼 내용" sends: a one-line summary and its rules.
 const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
-  compose: { summary: '질문한 사람이 읽기 쉽게 Dougle이 같은 대화에서 다시 정리합니다. 채널 문의 DM 답변과 같은 방식입니다.',
+  compose: { summary: '선택한 답변을 같은 대화에서 질문자용으로 다시 정리합니다. 채널 문의 DM과 같은 답변 형식을 사용합니다.',
     points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
   raw: { summary: '질문하기 답변을 그대로 보냅니다.',
     points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '출처 목록은 기본으로 빼고 보냅니다. "출처 목록 포함"을 켜면 넣습니다.'] },
@@ -174,7 +174,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
     redraw();
     try {
       const sending = await api<Run>(`/api/runs/${runId}/slack-send`, { body: {
-        destinations: targets.map(d => d.id), text: previewBody,
+        destinations: targets.map(d => d.id), text: previewBody, mode: m.mode,
         ...(image ? { image, approved_channel: imageChannel, approved_image: true } : {}),
         thread_link: link || undefined, thread_text: reply,
         resend: showDup && m.resend } });

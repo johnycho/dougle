@@ -34,6 +34,8 @@
 
 ## 가독성 기본값
 
+질문자용 문안, Slack 답변 정리, 자동 Q&A는 [공통 답변 형식](../../skills/dougle-ask/references/questioner-reply.md)을 따릅니다. GUI가 한 번 생성한 내용을 검증하고 표시합니다. 검증 실패 시 원본을 화면과 작업 기록에 남기지 않고 전송을 중단합니다. 일반 조사와 ‘답변 그대로’는 기존 방식을 유지합니다.
+
 함께 설치되는 `i-have-adhd`를 Claude는 Skill 도구로, Codex는 등록된 스킬의 실제 `SKILL.md`를 읽어 적용합니다. 미설치·호출 실패를 성공으로 표시하지 않습니다. [활성화 절차와 검증 범위](skill-activation.md)
 
 ## Slack 봇 답변
