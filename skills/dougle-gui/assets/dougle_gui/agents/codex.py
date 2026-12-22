@@ -8,20 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import github
+from . import github, slack
 from .base import AgentEvent, AgentRun
-
-
-def _slack_write_available(servers: list) -> bool:
-    # Slack may be its own MCP server or part of a shared app server. Allow only recognizable reads.
-    for server in servers:
-        for tool in server.get("tools") or {}:
-            name = tool.lower()
-            if "slack" in server.get("name", "").lower() or "slack" in name:
-                action = name.rsplit("slack_", 1)[-1]
-                if not action.startswith(("read_", "get_", "list_", "search_", "fetch_", "find_")):
-                    return True
-    return False
 
 
 class CodexAdapter:
@@ -144,7 +132,19 @@ class CodexAdapter:
                 result = event.get("result") or {}
                 if request_id == 1:
                     send({"method": "initialized"})
-                    if interaction["publish"]:
+                    if interaction.get("check_slack"):
+                        try:
+                            links = slack.threads(interaction.get("question", ""))
+                            if links and not interaction.get("qna") and not approve(
+                                "Slack 원문과 답글 조회", {"링크": list(links.values())}
+                            ):
+                                yield AgentEvent("result", {"is_error": True, "result": "Slack 스레드 조회를 취소했습니다."})
+                                return
+                            interaction["prompt"] += slack.context(process, interaction["cwd"], links, interaction["mcp"])
+                        except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
+                            yield AgentEvent("result", {"is_error": True, "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
+                            return
+                    if interaction["publish"] or interaction.get("check_slack"):
                         request(5, "config/read", {"includeLayers": False, "cwd": interaction["cwd"]})
                         continue
                 if request_id in (1, 5):
@@ -152,9 +152,12 @@ class CodexAdapter:
                         # Disable unrelated servers for this start/resume only. Verify the effective tools below.
                         configured = (result.get("config") or {}).get("mcp_servers") or {}
                         for server in configured:
-                            if server != "dougle_gui":
+                            if server != "dougle_gui" and (interaction["publish"] or "slack" in server.lower()):
                                 interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
-                        interaction["mcp"]["features.apps"] = False
+                        if interaction["publish"]:
+                            interaction["mcp"]["features.apps"] = False
+                        else:
+                            interaction["mcp"]["apps.slack.enabled"] = False
                     config = {"cwd": interaction["cwd"], "approvalPolicy": policy,
                               "approvalsReviewer": "user", "sandbox": "workspace-write",
                               "config": {**interaction["mcp"], "sandbox_workspace_write": {
@@ -203,9 +206,11 @@ class CodexAdapter:
                                 "공유 세션에서 외부 MCP 도구를 끄지 못했습니다. 외부 MCP를 끈 CODEX_HOME으로 다시 시작해 주세요."})
                             return
                         cursor = result.get("nextCursor")
-                        if (not isinstance(result.get("data"), list) or _slack_write_available(servers)
+                        if (not isinstance(result.get("data"), list)
+                                or any("slack" in srv.get("name", "").lower() and srv.get("tools")
+                                       or any("slack" in key.lower() for key in srv.get("tools") or {}) for srv in servers)
                                 or cursor in pages):
-                            yield AgentEvent("result", {"is_error": True, "result": "Codex의 MCP 설정에서 Slack 쓰기 도구를 비활성화하고 읽기 도구만 허용해 주세요."})
+                            yield AgentEvent("result", {"is_error": True, "result": "Codex 질문 세션에서 Slack 도구를 격리하지 못했습니다. MCP 설정을 확인해 주세요."})
                             return
                         if cursor:
                             pages.add(cursor)

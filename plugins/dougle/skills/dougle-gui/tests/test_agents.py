@@ -8,6 +8,7 @@ import threading
 import pytest
 
 from dougle_gui import account, personal_slack
+from dougle_gui.agents import slack
 from dougle_gui.runs import RunError, Runner
 from dougle_gui.runstore import RunStore
 from dougle_gui.server import App, serve
@@ -45,10 +46,71 @@ assert init["method"] == "initialize"
 respond(init, userAgent="fake-codex")
 assert receive()["method"] == "initialized"
 setup = receive()
-publishing = setup["method"] == "config/read"
-if publishing:
-    respond(setup, config={"mcp_servers": {"external": {"command": "unrelated"}}})
+meta = {"connector_id": "connector_example"}
+if setup["method"] == "mcpServerStatus/list":
+    assert setup["params"] == {}
+    respond(setup, data=[{"name": "codex_apps", "tools": {"slack.slack_send_message": {"_meta": meta},
+                                                        "sites.get_site": {"_meta": {"connector_id": "other"}}}}])
     setup = receive()
+if setup["params"].get("ephemeral"):
+    from pathlib import Path
+    assert setup["method"] == "thread/start" and setup["params"]["sandbox"] == "read-only"
+    assert setup["params"]["approvalPolicy"] == "never"
+    respond(setup, thread={"id": "isolated"}, approvalsReviewer="user", approvalPolicy="never",
+            sandbox={"type": "readOnly", "networkAccess": False})
+    status = receive()
+    assert status["method"] == "mcpServerStatus/list" and status["params"] == {"threadId": "isolated"}
+    respond(status, data=[], nextCursor="second")
+    status = receive()
+    assert status["params"]["cursor"] == "second"
+    server = os.getenv("FAKE_MCP", "codex_apps")
+    prefix = "slack." if server == "codex_apps" else ""
+    tools = {}
+    for name, fields in [("slack_read_thread", ["channel_id", "message_ts"]),
+                         ("slack_send_message", ["channel_id", "markdown_text", "thread_ts"])]:
+        tools[prefix + name] = {"_meta": meta, "name": name, "inputSchema": {"type": "object",
+            "properties": {key: {"type": "string"} for key in fields}, "required": fields[:2]}}
+    respond(status, data=[{"name": server, "runtimeStatus": "connected", "tools": tools, "environmentId": "local"}])
+    call = receive()
+    assert call["method"] == "mcpServer/tool/call"
+    params = call["params"]
+    assert params["server"] == server and params["threadId"] == "isolated" and params["environmentId"] == "local"
+    args = params["arguments"]
+    if params["tool"] == prefix + "slack_send_message":
+        home = Path.home()
+        manual = (home / "gui/manual-slack-command").exists()
+        log = home / "gui/manual.log" if manual else home / "deliveries"
+        data = {"target": args["channel_id"], "text": args["markdown_text"]}
+        if manual:
+            data["thread_ts"] = args.get("thread_ts")
+        assert set(args) <= {"channel_id", "thread_ts", "markdown_text"}
+        with log.open("a") as file:
+            print(json.dumps(data), file=file)
+        channel = {"UME00001": "DTEST001", "UOTHER01": "DTEST002"}.get(data["target"], data["target"])
+        link = ("https://example.slack.com/archives/" + channel + "/p1796370824816579" if manual else
+                "https://marketkurly.slack.com/archives/DTEST001/p1700000001000002")
+        receipt = {"permalink": os.getenv("FAKE_MANUAL_LINK" if manual else "FAKE_LINK", link)}
+        if server == "slack":
+            receipt = {"slack_data": {"ok": True, **receipt}, "owner_name": "excluded", "permalink": link}
+        respond(call, content=[], structuredContent=receipt)
+        sys.stdin.read()
+        sys.exit()
+    assert params["tool"] == prefix + "slack_read_thread"
+    assert args == {"channel_id": "C1234567", "message_ts": "1700000000.000001"}
+    respond(call, content=[{"type": "text", "text": "합성 원문과 답글 https://test.slack.com/archives/COTHER01/p1700000000000001"}])
+    setup = receive()
+if setup["method"] == "config/read":
+    respond(setup, config={"mcp_servers": {"external": {"command": "unrelated"}, "slack": {}}})
+    setup = receive()
+    assert setup["params"]["config"]["mcp_servers.slack.enabled"] is False
+    if "features.apps" not in setup["params"]["config"]:
+        assert setup["params"]["config"]["apps.slack.enabled"] is False
+        assert "mcp_servers.external.enabled" not in setup["params"]["config"]
+        assert "apps.other.enabled" not in setup["params"]["config"]
+        if os.environ.get("FAKE_MCP", "codex_apps") == "codex_apps":
+            assert setup["params"]["config"]["apps.connector_example.enabled"] is False
+publishing = "features.apps" in setup["params"]["config"]
+if publishing:
     assert setup["params"]["config"]["mcp_servers.external.enabled"] is False
     assert setup["params"]["config"]["features.apps"] is False
     if setup["method"] == "thread/start":
@@ -79,6 +141,8 @@ assert turn["method"] == "turn/start"
 assert turn["params"]["sandboxPolicy"]["networkAccess"] is False
 respond(turn, turn={"id": "turn"})
 prompt = turn["params"]["input"][0]["text"]
+if "READ_TEST" in prompt and "이 대화에 다른 질문과 답변" not in prompt:
+    assert prompt.count("합성 원문과 답글") == 1
 if "QNA_TEST" in prompt:
     assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "필요한 정보를 답변에 명시" in prompt
     assert "mcp_servers.dougle_gui.env" not in config["config"]
@@ -240,7 +304,7 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
     assert status == 200 and config["agent"] == "codex" and config["agent_status"] == codex
     assert "claude" not in config
     who = request(app, "GET", "/api/whoami")[1]
-    assert who["slack"] == "setup" and "claude" not in who
+    assert who["slack"] == "mcp" and "claude" not in who
 
     settings = "/api/agent-settings"
     assert request(app, "GET", settings)[1]["agent_status"] == codex
@@ -324,20 +388,7 @@ def install_manual(app):
     home = app.home
     home.mkdir(exist_ok=True)
     log = home / "manual.log"
-    command = home / "fake manual"
-    command.write_text(f"""#!{sys.executable}
-import json, os, sys
-assert len(sys.argv) == 1
-data = json.load(sys.stdin)
-assert set(data) == {{"target", "thread_ts", "text"}}
-with open({str(log)!r}, 'a') as out:
-    print(json.dumps(data), file=out)
-channel = {{"UME00001": "DTEST001", "UOTHER01": "DTEST002"}}.get(data["target"], data["target"])
-link = "https://example.slack.com/archives/" + channel + "/p1796370824816579"
-print(json.dumps({{"link": os.getenv("FAKE_MANUAL_LINK", link)}}))
-""")
-    command.chmod(0o700)
-    (home / "manual-slack-command").write_text(str(command) + "\n")
+    (home / "manual-slack-command").write_text("/unused")
     return log
 
 
@@ -357,7 +408,6 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     assert composing.result == "격리 DM\n\n**✦ dougle**"
     dm = add_destinations(app)["내 DM"]
     payload = {"destinations": [dm], "text": composing.result}
-    assert request(app, "POST", adapter_root + "/slack-send", body=payload)[:2] == (409, {"error": "slack_sender_setup"})
     assert not ask.summary()["sends"]
     log = install_manual(app)
     link = "https://example.slack.com/archives/DTEST001/p1796370824816579"
@@ -428,27 +478,16 @@ DM_LINK = "https://marketkurly.slack.com/archives/DTEST001/p1700000001000002"
 def qna_app(codex_app, tmp_path, monkeypatch):
     app, calls = codex_app
     add_destinations(app)
-    command = tmp_path / "fake dm"
     log = tmp_path / "deliveries"
-    command.write_text(f"""#!{sys.executable}
-import json, sys, os
-assert len(sys.argv) == 1
-with open({str(log)!r}, 'a') as out:
-    print(json.dumps(json.load(sys.stdin)), file=out)
-print(json.dumps({{"link": os.getenv("FAKE_LINK", {DM_LINK!r})}}))
-""")
-    command.chmod(0o700)
-    monkeypatch.setenv("DOUGLE_SELF_DM_COMMAND", str(command))
+    monkeypatch.setenv("DOUGLE_SELF_DM_COMMAND", "/unused")
     return app, calls, log
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_qna_one_post(qna_app, agent, monkeypatch):
     app, calls, log = qna_app
-    if agent == "claude":
-        (log.parent / "gui" / "self-dm-command").write_text(str(log.parent / "fake dm") + "\n")
-        monkeypatch.delenv("DOUGLE_SELF_DM_COMMAND")
-    manual = install_manual(app)
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    manual = app.home / "manual.log"
     body = dict(QNA, agent=agent)
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
@@ -462,7 +501,8 @@ def test_qna_one_post(qna_app, agent, monkeypatch):
         assert run.unattended and not run.questions and not run.approvals
         assert not any(event["kind"] == "approval_auto" for event in run.events)
     if agent == "claude":
-        ask_args, compose_args = calls()
+        ask_args, compose_args, send_args = calls()
+        assert "--no-session-persistence" in send_args
         for args in (ask_args, compose_args):
             assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in args[args.index("--append-system-prompt") + 1]
             assert "ask_user" not in args[args.index("--allowedTools") + 1]
@@ -537,7 +577,8 @@ def test_qna_missing_codex_after_limit_preserves_claim(qna_app, monkeypatch):
     assert len(calls()) == 1 and app.runner.qna_thread is None and not log.exists()
 
 
-def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app):
+def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     import sqlite3
     from contextlib import closing
 
@@ -549,7 +590,7 @@ def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app):
         with db:
             db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(legacy), body["request_id"]))
     assert request(app, "POST", "/api/qna", body=body)[:2] == (200, original)
-    assert len(calls()) == 2 and len(log.read_text().splitlines()) == 1
+    assert len(calls()) == 3 and len(log.read_text().splitlines()) == 1
 
 
 def test_qna_uncertain_delivery_after_fallback_never_retries(qna_app, monkeypatch):
@@ -631,7 +672,7 @@ def test_qna_rejects_untrusted_settings_and_payload(qna_app, monkeypatch):
     app.destinations.change("add", {"type": "user", "name": "두 번째", "target": "UOTHER", "self": True})
     assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     monkeypatch.setenv("DOUGLE_SELF_DM_COMMAND", "relative --flag")
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 503
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     assert not app.runner.runs and not log.exists()
 
 
@@ -748,7 +789,7 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     wait(child, lambda: child.closed)
     assert json.loads(child.result) == {"t1": None}
     saved = request(app, "POST", settings, body={"agent": "codex", "model": ""})[1]
-    assert saved["slack"] == ("setup" if broken else "configured")
+    assert saved["slack"] == "mcp"
     assert request(app, "POST", connect, body={})[0] == 409
     assert connects == [(app.runner.claude_bin, True)]
     monkeypatch.delenv("DOUGLE_MANUAL_SLACK_COMMAND", raising=False)
@@ -756,14 +797,16 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     assert not self_log.exists() and not manual.exists()
 
 
-def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch):
+@pytest.mark.parametrize("server", ["slack", "codex_apps"])
+def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch, server):
+    monkeypatch.setenv("FAKE_MCP", server)
     agent = "codex"
     app, calls, self_log = qna_app
     app.runner.set_agent_preferences(agent, "selected")
     ask = start(app, "합성 질문")
     wait(ask, lambda: ask.closed)
     log = install_manual(app)
-    assert app.sender_status("codex") == "configured"
+    assert app.sender_status("codex") == "mcp"
     app.destinations.change("add", {"type": "user", "name": "동료", "target": "UOTHER01"})
     destination = app.destinations.list()["destinations"]
     text = "검토한 메시지\n\n**✦ dougle**"
@@ -821,7 +864,8 @@ def test_manual_receipt_write_failure_blocks_retry_after_restart(qna_app, monkey
     assert record["kind"] == "slack_send_uncertain" and record["error"] == "delivery_result_unavailable"
     assert record["permalink"] == json.loads(run.result)["t1"]
     assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
-    app.runner = Runner(workdir=app.runner.workdir, store=store, agent_name="codex")
+    app.runner = Runner(workdir=app.runner.workdir, store=store, agent_name="codex",
+                        codex_bin=app.runner.adapters["codex"].binary)
     error = "delivery_uncertain" if failed_write == "parent" else "already_sent"
     assert request(app, "POST", url, body=data)[:2] == (409, {"error": error})
     assert len(log.read_text().splitlines()) == 1 and not self_log.exists()
@@ -854,7 +898,7 @@ def test_manual_duplicate_receipt_and_cancellation(qna_app, monkeypatch, cancel)
     install_manual(app)
     attempts = []
 
-    def deliver(run, target, *, self_only):
+    def deliver(run, target, *, self_only, cwd):
         assert not self_only
         attempts.append(target["key"])
         if cancel:
@@ -873,28 +917,18 @@ def test_manual_duplicate_receipt_and_cancellation(qna_app, monkeypatch, cancel)
     assert ask.summary()["sends"][1]["error"] == ("cancelled" if cancel else "no_confirmed_receipt")
 
 
-def test_codex_without_browser_never_uses_self_command(qna_app):
+def test_codex_missing_mcp_never_falls_back(qna_app, monkeypatch):
     app, _, log = qna_app
     ask = start(app, "합성 질문")
     wait(ask, lambda: ask.closed)
-    url = f"/api/runs/{ask.id}/slack-send"
-    me, other = app.destinations.list()["destinations"][:2]
-    data = {"destinations": [me["id"]], "text": "검토한 본문\n**✦ dougle**"}
-    assert app.sender_status("codex") == "setup"
-    for extra in ({}, {"destinations": [other["id"]]}, {"destinations": [me["id"], other["id"]]},
-                  {"resend": True}, {"thread_link": "https://example.slack.com/archives/DABCDEF1/p1796370824000000"}):
-        assert request(app, "POST", url, body=data | extra)[:2] == (409, {"error": "slack_sender_setup"})
-    assert not log.exists() and not ask.summary()["sends"]
-
-
-def test_manual_invalid_command_never_falls_back(qna_app, monkeypatch):
-    app, _, log = qna_app
-    ask = start(app, "합성 질문")
-    wait(ask, lambda: ask.closed)
-    monkeypatch.setenv("DOUGLE_MANUAL_SLACK_COMMAND", "not-absolute")
+    monkeypatch.setenv("FAKE_MCP", "untrusted_slack")
+    manual = install_manual(app)
     data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
-    assert request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[0] == 503
-    assert not log.exists()
+    child = request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[1]
+    run = app.runner.runs[child["id"]]
+    wait(run, lambda: run.closed)
+    assert run.status == "failed" and ask.summary()["sends"][0]["error"] == "slack_sender_setup"
+    assert not log.exists() and not manual.exists()
     assert not personal_slack.receipt("https://example.slack.com/archives/CABCDEF/p1796370824816579?thread_ts=1.2",
                                       {"channel": "CABCDEF", "thread_ts": "1796370800.000001", "text": "본문"}, False)
 
@@ -938,19 +972,14 @@ def test_codex_delivery_keeps_selection_until_complete(qna_app, monkeypatch):
     wait(ask, lambda: ask.closed)
     entered, release = threading.Event(), threading.Event()
     log = install_manual(app)
-    deliver, command = personal_slack.deliver, personal_slack.command
+    deliver = personal_slack.deliver
 
-    def slow_send(run, target, *, self_only):
+    def slow_send(run, target, *, self_only, cwd):
         assert not self_only
         entered.set()
         assert release.wait(5)
-        return deliver(run, target)
+        return deliver(run, target, cwd=cwd)
 
-    def resolve(home):
-        assert app.runner.lock.locked()
-        return command(home)
-
-    monkeypatch.setattr(personal_slack, "command", resolve)
     monkeypatch.setattr(personal_slack, "deliver", slow_send)
     data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
     sent = request(app, "POST", f"/api/runs/{ask.id}/slack-send", body=data)[1]
@@ -1000,3 +1029,104 @@ def test_claude_options_preserve_saved_preferences(codex_app, saved, label):
         assert path.read_text() == raw
     else:
         assert runner.set_agent_preferences("claude", saved)["models"]["claude"] == saved
+
+ROOT = "https://test.slack.com/archives/C1234567/p1700000000000001"
+REPLY = "https://test.slack.com/archives/C1234567/p1700000000000002?thread_ts=1700000000.000001&cid=C1234567"
+
+
+@pytest.mark.parametrize("server", ["codex_apps", "slack", "untrusted_slack"])
+def test_thread_read_only_once(codex_app, monkeypatch, server):
+    app, calls = codex_app
+    monkeypatch.setenv("FAKE_MCP", server)
+    run = start(app, f"READ_TEST {REPLY} {ROOT}")
+    wait(run, lambda: bool(run.approvals))
+    approval, = run.approvals.values()
+    assert approval["single_use"] and json.loads(approval["detail"]) == {"링크": [ROOT]}
+    app.runner.decide(run.id, approval["id"], "allow")
+    wait(run, lambda: run.closed)
+    assert len(run.approvals) == 1 and not calls()
+    if server == "untrusted_slack":
+        assert run.status == "failed" and "Slack 커넥터" in run.result
+    else:
+        assert run.status == "done" and "합성 원문" not in run.result
+
+
+def test_thread_read_denied(codex_app):
+    app, _ = codex_app
+    run = start(app, ROOT)
+    wait(run, lambda: bool(run.approvals))
+    app.runner.decide(run.id, next(iter(run.approvals)), "deny")
+    wait(run, lambda: run.closed)
+    assert run.status == "failed" and "취소" in run.result and not run.session
+
+
+def test_qna_thread_without_card(qna_app):
+    app, _, log = qna_app
+    body = QNA | {"input": "QNA_TEST READ_TEST " + ROOT}
+    assert request(app, "POST", "/api/qna", body=body)[0] == 200
+    assert all(not r.approvals for r in app.runner.runs.values())
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_slack_schemas_and_missing_fields():
+    schema = {"properties": {"url": {"type": "string"}}, "required": ["url"]}
+    assert slack.arguments(schema, "C1234567", "1700000000.000001", url=ROOT) == {"url": ROOT}
+    send = {"properties": {"channel_id": {}, "message": {}, "unfurl_links": {}, "reply_broadcast": {}}}
+    assert slack.arguments(send, "U1234567", None, text="본문") == {
+        "channel_id": "U1234567", "message": "본문", "unfurl_links": False, "reply_broadcast": False}
+    with pytest.raises(slack.Unavailable):
+        slack.arguments(send, "C1234567", "1700000000.000001", text="본문")
+    with pytest.raises(slack.Unavailable):
+        slack.arguments(send | {"required": ["token"]}, "U1234567", None, text="본문")
+    with pytest.raises(slack.Unavailable):
+        slack.threads(REPLY + "&thread_ts=1800000000.000001")
+    assert not slack.threads("https://example.com/?next=" + ROOT)
+
+
+def test_slack_read_paging_is_bound_to_approved_thread(monkeypatch):
+    calls = []
+    schema = {"properties": {"channel": {}, "thread_ts": {}, "cursor": {}}}
+    monkeypatch.setattr(slack, "connect", lambda *args: ({"tool": slack.READ}, schema))
+
+    def invoke(process, call, args):
+        calls.append(args.copy())
+        if len(calls) == 1:
+            return {"messages": ["원문"], "response_metadata": {"next_cursor": "next"}}
+        return {"messages": ["답글"]}
+
+    monkeypatch.setattr(slack, "invoke", invoke)
+    context = slack.context(None, "", slack.threads(REPLY), {})
+    assert "원문" in context and "답글" in context
+    assert calls == [{"channel": "C1234567", "thread_ts": "1700000000.000001"}, calls[0] | {"cursor": "next"}]
+
+
+@pytest.mark.parametrize("invalid", [None, {"ok": False}, {"ok": 1}, {"error": "denied"},
+                                     {"channel_id": "COTHER01"}, {"message_ts": "1700000000.000002"},
+                                     {"has_more": True}, {"response_metadata": {"next_cursor": "next"}}])
+def test_slack_nested_pages(monkeypatch, invalid):
+    target = {"channel_id": "C1234567", "message_ts": "1700000000.000001"}
+    schema = {"required": list(target), "properties": {
+        "channel_id": {}, "message_ts": {}, "cursor": {}, "include_structured_content": {"type": "boolean"}}}
+    monkeypatch.setattr(slack, "connect", lambda *args: ({"tool": "slack." + slack.READ}, schema))
+    calls = []
+
+    def rpc(process, number, method, params):
+        calls.append(params["arguments"].copy())
+        first = len(calls) == 1
+        data = {**target, "schema_version": 1, "ok": True, "messages": ["원문" if first else "답글"],
+                "has_more": first, "response_metadata": {"next_cursor": "next" if first else ""}}
+        if not first and invalid:
+            data.update(invalid)
+        return {"structuredContent": {"slack_data": data, "owner_id": "UOWNER01", "owner_name": "excluded"}}
+
+    monkeypatch.setattr(slack, "rpc", rpc)
+    if invalid:
+        with pytest.raises(slack.Unavailable):
+            slack.context(None, "", slack.threads(REPLY), {})
+    else:
+        context = slack.context(None, "", slack.threads(REPLY), {})
+        pages = json.loads(context.splitlines()[-1])
+        assert [page["content"]["messages"] for page in pages] == [["원문"], ["답글"]]
+        assert "owner" not in context and "excluded" not in context and "UOWNER01" not in context
+    expected = target | {"include_structured_content": True}
+    assert calls == [expected, expected | {"cursor": "next"}]

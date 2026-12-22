@@ -5,6 +5,7 @@ export interface SendRecord {
   destination?: Partial<Destination>;
   at?: number;
   delivery_id?: string;
+  error?: string;
   permalink?: string;
   resend?: boolean;
   sources?: boolean;

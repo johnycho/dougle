@@ -110,7 +110,7 @@ describe('agent status', () => {
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
     const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { claude: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], codex: [{ id: 'gpt-test', label: 'gpt-test' }] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
-    const saved = { ...initial, agent: 'codex', slack: 'configured', models: { codex: 'gpt-test' },
+    const saved = { ...initial, agent: 'codex', slack: 'mcp', models: { codex: 'gpt-test' },
       agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test', model_label: 'gpt-test' } };
     const config = { ...BASE['/api/config'], agent: initial.agent, agent_status: initial.agent_status };
     const stale = later<typeof config>();
@@ -155,13 +155,13 @@ describe('agent status', () => {
     expect(row.getAttribute('title')).toBe('/custom/codex');
     expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
     expect(disclosure.querySelector('.agent-model-row')?.textContent).toBe('Model' + row.querySelector('.agent-model')?.textContent);
-    expect(slack.textContent).toBe('Slack전송 설정됨');
+    expect(slack.textContent).toBe('SlackMCP 사용 시 확인');
     expect(container.querySelector('#slack-connect')).toBeNull();
     expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');
 
     stale.resolve(config);
     await flush();
-    expect(slack.textContent).toBe('Slack전송 설정됨');
+    expect(slack.textContent).toBe('SlackMCP 사용 시 확인');
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     fireEvent.change(agent, { target: { value: 'claude' } });
@@ -183,8 +183,8 @@ describe('agent status', () => {
     expect(document.activeElement).toBe(summary);
   });
 
-  it('shows browser delivery setup on Codex without launching a Claude connector or a plugin update', async () => {
-    const calls = stubFetch({ ...BASE, '/api/whoami': { ...WHO, slack: 'setup' },
+  it('shows Slack MCP setup on Codex without launching a Claude connector or a plugin update', async () => {
+    const calls = stubFetch({ ...BASE, '/api/whoami': { ...WHO, slack: 'mcp' },
       '/api/config': { ...BASE['/api/config'], agent: 'codex', approvals: true,
         agent_status: { path: '/custom/codex', version: '0.179.0', model: 'gpt-6.2-sol' } } });
     const { container } = render(<StatusFoot />);

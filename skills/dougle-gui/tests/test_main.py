@@ -66,7 +66,7 @@ def test_gui_check_discovers_only_available_cli(tmp_path):
         assert f"ok={agent} {path}" in result.stdout
         assert f"ok={other}" not in result.stdout
         if agent == "codex":
-            assert "missing=slack_sender" in result.stdout and not (tmp_path / "calls").exists()
+            assert "on_demand=slack_mcp" in result.stdout and not (tmp_path / "calls").exists()
         else:
             assert "ok=slack_mcp" in result.stdout
             assert (tmp_path / "calls").read_text().strip() == "mcp get claude.ai Slack"
@@ -92,7 +92,7 @@ def test_gui_check_routes_slack_by_agent(tmp_path):
             result = subprocess.run(["bash", str(script), "check", "--agent", agent],
                                     env=env, capture_output=True, text=True, check=True)
             if agent == "codex":
-                assert ("configured=slack_sender" if sender == "sender" else "missing=slack_sender") in result.stdout
+                assert "on_demand=slack_mcp" in result.stdout
                 assert not calls.exists()
             else:
                 assert "ok=slack_mcp" in result.stdout

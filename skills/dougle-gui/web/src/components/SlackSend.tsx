@@ -11,6 +11,9 @@ export const destKind = (d: Partial<Destination>) => d.type === 'channel' ? '채
 export function SendLine({ e }: { e: SendRecord }) {
   const at = e.at ? shortWhen(e.at) : '';
   const d = e.destination || {};
+  if (e.error === 'slack_sender_setup') {
+    return <div className="notice warn">{d.name} 전송을 시작하지 못했습니다. Codex에서 Slack MCP 연결과 권한을 확인해 주세요.</div>;
+  }
   if (e.kind === 'slack_send_uncertain') {
     return <div className="notice warn">{`⚠️ 전송 여부 확인 필요: ${d.name || ''} · ${at}. Slack 에 실제로 게시됐는지 확인해 주세요. 게시되지 않았다면 "재전송"을 선택해 보낼 수 있습니다.`}</div>;
   }
@@ -185,7 +188,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
       }
       records.forEach(e => results.push(e.kind === 'slack_send'
         ? { d: e.destination || {}, ok: true }
-        : { d: e.destination || {}, ok: false, e: new Error('delivery_uncertain') }));
+        : { d: e.destination || {}, ok: false, e: new Error(e.error === 'slack_sender_setup' ? e.error : 'delivery_uncertain') }));
       if (!records.length) results.push({ d: { name: '전송' }, ok: false, e: new Error('send_failed') });
     } catch (e) { results.push({ d: { name: '전송' }, ok: false, e: e as Err }); }
     m.busy = false;

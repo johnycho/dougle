@@ -25,7 +25,7 @@ from http.client import HTTPException
 from pathlib import Path
 
 from . import agent_settings, personal_slack, slack_image, slack_signature
-from .agents import create_adapter
+from .agents import create_adapter, slack
 from .agents.base import AgentEvent
 from .agents.claude import ClaudeLimit
 from .approval_mcp import ASK_TOOL, MAX_CHOICES, PROMPT_TOOL, SERVER_NAME
@@ -929,7 +929,7 @@ class Runner:
                 return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
                                     parent=parent, source=source, plan=True)
         return self._launch(kind, title or text, phase, prompt, session=session, blocked=blocked, ask=ask,
-                            parent=parent, source=source)
+                            parent=parent, source=source, question_text=text)
 
     def plan_path(self, run_id: str) -> Path | None:
         if self.plan_dir is None or not re.fullmatch(r"[0-9a-f]{12}", run_id):
@@ -1019,7 +1019,7 @@ class Runner:
         return run
 
     def send_slack(self, run_id: str, targets: list[dict], *, resend: bool = False,
-                   self_dm_command: str | None = None, manual_home: Path | None = None) -> Run:
+                   self_only: bool = False) -> Run:
         """Send reviewed text through the connector or a reserved local self-DM flow."""
         parent = self.runs.get(run_id)
         if parent is None:
@@ -1029,24 +1029,32 @@ class Runner:
         texts = [target["text"] for target in targets]
         if not texts or not all(map(slack_signature.signed, texts)):
             raise RunError("slack_signature_required")
-        if self_dm_command is not None:
+        if self_only:
             if (self.qna_thread is not threading.current_thread() or resend or len(targets) != 1
                     or targets[0]["destination"].get("self") is not True
                     or targets[0]["destination"]["type"] != "user" or targets[0]["thread_ts"] is not None
                     or targets[0]["channel"] != targets[0]["destination"]["target"]):
                 raise RunError("invalid_self_dm")
-            return self._send_self_dm(parent, targets[0], self_dm_command)
+            if self.qna_agent == "codex":
+                return self._send_self_dm(parent, targets[0], self._codex_binary())
         blocks = [f"### 대상 {t['key']}\nchannel_id: {t['channel']}\nthread_ts: {t['thread_ts'] or '없음'}\n"
                   f"--- 메시지 시작 ---\n{t['text']}\n--- 메시지 끝 ---" for t in targets]
         prompt = SLACK_SEND_TEXT.format(tool=SLACK_SEND_TOOL) + "\n\n" + "\n\n".join(blocks)
         others = tuple(tool for tool in SLACK_WRITE_TOOLS if tool != SLACK_SEND_TOOL)
         return self._launch("ask", "Slack 전송", "send", prompt, session=None, blocked=others,
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
-                            targets=targets, resend=resend, manual_home=manual_home)
+                            targets=targets, resend=resend, source=parent.source if self_only else None)
+
+    def _codex_binary(self):
+        binary = self.adapters["codex"].executable()
+        if not binary:
+            raise RunError("codex_not_found", 503)
+        self.workdirs["codex"].mkdir(parents=True, exist_ok=True)
+        return binary
 
     def _send_personal(self, parent, targets, resend, command):
         """Called under the execution lock. Reserve every target before launching the adapter."""
-        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
+        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command, "app-server", "--listen", "stdio://"],
                   created=time.time(), parent=parent.id, root=parent.root, engine=self.agent.name,
                   model=self.models.get(self.agent.name))
         self._reserve_delivery(parent, run.id, targets, resend)
@@ -1061,8 +1069,13 @@ class Runner:
         storage_error = None
         for target in targets:
             link = None
+            error = "no_confirmed_receipt"
             if not run.cancel_requested and storage_error is None:
-                link = personal_slack.deliver(run, target, self_only=self_only)
+                try:
+                    link = personal_slack.deliver(run, target, self_only=self_only, cwd=self.workdirs["codex"])
+                except slack.Unavailable:
+                    error = "slack_sender_setup"
+                    run.emit({"kind": "stderr", "text": slack.SETUP})
             if link in links.values():
                 link = None
             links[target["key"]] = link
@@ -1075,7 +1088,7 @@ class Runner:
                     record.update(kind="slack_send", channel=target["channel"], parts=1, permalink=link, duplicate=False)
                     record.pop("error")
                 else:
-                    record["error"] = "cancelled" if run.cancel_requested else "no_confirmed_receipt"
+                    record["error"] = "cancelled" if run.cancel_requested else error
                 try:
                     self.store.save(parent, required=True)
                 except OSError as exc:
@@ -1113,6 +1126,8 @@ class Runner:
             self.slot.notify_all()
         if self_only and storage_error:
             raise storage_error
+        if self_only and error == "slack_sender_setup":
+            raise RunError(error, 503)
 
     def send_summary_image(self, parent: Run, target: dict, token: str, png: bytes, resend: bool) -> Run:
         if not slack_signature.signed(target["text"]):
@@ -1147,7 +1162,7 @@ class Runner:
         return run
 
     def _send_self_dm(self, parent: Run, target: dict, command: str) -> Run:
-        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command],
+        run = Run(id=uuid.uuid4().hex[:12], kind="ask", title="Slack 전송", phase="send", argv=[command, "app-server", "--listen", "stdio://"],
                   created=time.time(), parent=parent.id, root=parent.root, engine=self.qna_agent,
                   model=self.models.get(self.qna_agent), source=parent.source)
         with self.lock:
@@ -1195,7 +1210,7 @@ class Runner:
                 actual_channel = link.split("/")[4] if link else ""
                 right_channel = actual_channel == channel or (channel[:1] in "UW" and actual_channel.startswith("D"))
                 # A connector can echo the input in its result. A quoted message link alone is not a receipt.
-                if right_channel and link not in target["text"]:
+                if right_channel and link not in target["text"] and (not run.unattended or personal_slack.receipt(link, target, True)):
                     links[target["key"]] = link
                     record.update(kind="slack_send", channel=channel, parts=1, permalink=link, duplicate=False)
                     record.pop("error")
@@ -1340,7 +1355,7 @@ class Runner:
                 source: str | None = None, plan: bool = False, allow: tuple[str, ...] = (),
                 base: tuple[str, ...] | None = None, fix: bool = False, hooks: dict | None = None,
                 targets: list[dict] | None = None, resend: bool = False,
-                manual_home: Path | None = None) -> Run:
+                question_text: str = "") -> Run:
         with self.lock:
             if self.updating or self.active() is not None or self.qna_thread not in (None, threading.current_thread()):
                 raise RunError("another_run_active", 409)
@@ -1359,13 +1374,9 @@ class Runner:
             model = parent.model if parent and session else self.models.get(agent.name)
             # Resolve the transport under the same lock as agent changes and delivery reservations.
             if targets and agent.name != "claude":
-                if agent.name != "codex" or automated or not manual_home or not personal_slack.configured(manual_home):
+                if agent.name != "codex" or automated:
                     raise RunError("slack_sender_setup", 409)
-                try:
-                    command = personal_slack.command(manual_home)
-                except personal_slack.ConfigError:
-                    raise RunError("slack_sender_setup", 503) from None
-                return self._send_personal(parent, targets, resend, command)
+                return self._send_personal(parent, targets, resend, self._codex_binary())
             if kind == "ask" and phase == "run":
                 if automated:
                     prompt += "\n\n조사와 답변 작성만 해 주세요. Slack 전송이나 쓰기는 금지합니다."
@@ -1406,6 +1417,9 @@ class Runner:
                                     secret=secret, allow=allow, base=base, hooks=hooks, delivery=targets is not None,
                                     model=model, kind=kind, phase=phase,
                                     visual=kind == "ask" and phase == "run" and not automated and not source)
+            if agent.name == "codex" and kind == "ask" and phase == "run":
+                command.interaction["question"] = question_text
+                command.interaction["prompt"] += "\nSlack은 GUI가 지정된 링크만 확인합니다. 다른 경로나 브라우저·셸을 통해 조회하거나 보내지 마세요."
             if agent.name == "codex" and kind == "publish":
                 if phase == "confirm":
                     repo = comparison["repository"].removeprefix("https://").removeprefix("github.com/")

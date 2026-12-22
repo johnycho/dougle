@@ -151,11 +151,15 @@ if "--no-session-persistence" in args and "격리 DM" in prompt:
     assert json.loads(attempt(dict(given, thread_ts="1796370824.816579")))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert json.loads(attempt(dict(given, message="바뀐 본문\\n\\n**✦ dougle**")))["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert json.loads(attempt(given)) == {{}}
+    if os.getenv("FAKE_CLAUDE_QNA"):
+        with open(os.path.join(os.environ["HOME"], "deliveries"), "a") as delivery:
+            print(json.dumps({{"target": given["channel_id"], "text": given["message"]}}), file=delivery)
     assert json.loads(attempt(given))["hookSpecificOutput"]["permissionDecision"] == "deny"
     out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "toolu_approved",
         "name": tool, "input": given}}]}}}})
     out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "toolu_approved",
-        "content": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}]}}}})
+        "content": ("https://marketkurly.slack.com/archives/DTEST001/p1700000001000002" if os.getenv("FAKE_CLAUDE_QNA")
+                    else "https://example.slack.com/archives/DTEST001/p1796370824816579")}}]}}}})
 elif "--no-session-persistence" in args:
     # A plausible final answer without a successful connector receipt cannot confirm delivery.
     out({{"type": "result", "subtype": "success", "result":

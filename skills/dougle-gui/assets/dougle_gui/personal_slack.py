@@ -1,50 +1,15 @@
-"""Personal Slack transport. Only the GUI selects the executable and validates its receipt."""
+"""Validated personal Slack receipts and direct Codex MCP delivery."""
 
 import json
 import os
 import re
 import signal
-import stat
 import subprocess
-from pathlib import Path
+import threading
 from urllib.parse import parse_qs
 
+from .agents import slack
 from .slack_signature import signed
-
-
-class ConfigError(Exception):
-    pass
-
-
-def command(home: Path, *, self_only=False) -> str:
-    key = "self_dm" if self_only else "manual_slack"
-    value = os.environ.get(f"DOUGLE_{key.upper()}_COMMAND")
-    if value is None:
-        config = home / (key.replace("_", "-") + "-command")
-        try:
-            info = config.lstat()
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise ConfigError(f"unsafe_{key}_config")
-            value = config.read_text(encoding="utf-8").removesuffix("\n")
-        except (OSError, UnicodeError):
-            raise ConfigError(f"{key}_not_configured") from None
-    path = Path(value)
-    if (not path.is_absolute() or len(value.splitlines()) != 1 or value != value.strip()
-            or "\0" in value or not path.is_file() or not os.access(path, os.X_OK)):
-        raise ConfigError(f"invalid_{key}_command")
-    try:
-        info = path.stat()
-    except OSError:
-        raise ConfigError(f"invalid_{key}_command") from None
-    if info.st_uid not in (0, os.getuid()) or info.st_mode & 0o022:
-        raise ConfigError(f"unsafe_{key}_command")
-    return value
-
-
-def configured(home: Path, *, self_only=False) -> bool:
-    key = "self_dm" if self_only else "manual_slack"
-    return (f"DOUGLE_{key.upper()}_COMMAND" in os.environ
-            or os.path.lexists(home / (key.replace("_", "-") + "-command")))
 
 
 def receipt(link, target, self_only):
@@ -70,30 +35,51 @@ def receipt(link, target, self_only):
     return link
 
 
-def deliver(run, target, *, self_only=False):
+def deliver(run, target, *, self_only=False, cwd=None):
     if run.cancel_requested or not signed(target["text"]) or target["channel"] != target["destination"]["target"]:
         return None
-    payload = {"text": target["text"], "target": target["channel"]}
-    if self_only:
-        if target["destination"].get("self") is not True or target["thread_ts"] or target["destination"]["type"] != "user":
-            return None
-    else:
-        payload["thread_ts"] = target["thread_ts"]
+    if self_only and (not target["destination"].get("self") or target["thread_ts"] or target["destination"]["type"] != "user"):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORCA_")
+           and k not in ("DOUGLE_MANUAL_SLACK_COMMAND", "DOUGLE_SELF_DM_COMMAND")}
+    attempted = False
     try:
-        with subprocess.Popen(run.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              start_new_session=True) as process:
+        with subprocess.Popen(run.argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, stderr=subprocess.DEVNULL, start_new_session=True) as process:
             run.process = process
+
+            def stop():
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+            timer = threading.Timer(60, stop)
+            timer.start()
             try:
+                slack.rpc(process, 1, "initialize", {"clientInfo": {"name": "dougle_gui", "version": "1"},
+                                                    "capabilities": {"experimentalApi": True}})
+                process.stdin.write(json.dumps({"method": "initialized"}) + "\n")
+                call, schema = slack.connect(process, str(cwd), slack.SEND)
+                args = slack.arguments(schema, target["channel"], target["thread_ts"], text=target["text"])
                 if run.cancel_requested:
-                    process.kill()
                     return None
-                output, _ = process.communicate(json.dumps(payload, ensure_ascii=False).encode(), timeout=60)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                return None
-            result = json.loads(output) if process.returncode == 0 else None
-            if isinstance(result, dict) and not run.cancel_requested:
-                return receipt(result.get("link"), target, self_only)
-    except (OSError, ValueError, RecursionError):
-        pass
+                attempted = True
+                data = slack.invoke(process, call, args)
+                if isinstance(data, dict):
+                    link = data.get("permalink") or data.get("link") or data.get("message_link") or data.get("url")
+                elif isinstance(data, str):
+                    matches = list(slack.LINK.finditer(data))
+                    link = matches[0].group() if len(matches) == 1 else None
+                else:
+                    return None
+                if not run.cancel_requested:
+                    return receipt(link, target, self_only)
+            finally:
+                timer.cancel()
+                stop()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        if not attempted and not run.cancel_requested:
+            raise slack.Unavailable from None
     return None

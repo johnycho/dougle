@@ -24,7 +24,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, account, agent_settings, personal_slack, qna, slack_image
+from . import __version__, account, agent_settings, qna, slack_image
 from .account import AccountError
 from .destinations import DestinationError, Destinations
 from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
@@ -158,18 +158,10 @@ class App:
                 raise RunError("invalid_image") from exc
             return self.runner.send_summary_image(run, target, self.file_token, png, data.get("resend") is True).summary()
         resend = data.get("resend") is True
-        return self.runner.send_slack(run_id, targets, resend=resend, manual_home=self.home).summary()
+        return self.runner.send_slack(run_id, targets, resend=resend).summary()
 
     def sender_status(self, agent: str) -> str | None:
-        if agent == "claude":
-            return None
-        if not self.home:
-            return "setup"
-        try:
-            personal_slack.command(self.home)
-        except personal_slack.ConfigError:
-            return "setup"
-        return "configured"
+        return None if agent == "claude" else "mcp"
 
     def whoami(self) -> dict:
         name = self.runner.agent_selection()[0]
@@ -447,12 +439,15 @@ def make_handler(app: App):
                 return
 
         def do_POST(self):
+            url = urlparse(self.path)
+            if url.path == "/api/qna":
+                # A rejected automation request can still have an unread JSON body.
+                self.close_connection = True
             if not self._host_ok():
                 return self._error(HTTPStatus.FORBIDDEN, "invalid_host")
             origin = self.headers.get("Origin")
             if origin and origin.lower() not in app.origins():
                 return self._error(HTTPStatus.FORBIDDEN, "invalid_origin")
-            url = urlparse(self.path)
             # Tailscale Serve connects from 127.0.0.1 too, so the internal calls are told apart by the name they use.
             if url.path.startswith("/api/internal/") and self.headers.get("Host") != f"127.0.0.1:{app.port}":
                 return self._error(HTTPStatus.NOT_FOUND, "not_found")

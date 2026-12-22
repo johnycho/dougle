@@ -58,7 +58,7 @@ function report(st: PluginState, completed = false) {
 }
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-const SLACK_STATE: Record<string, [string, string]> = { setup: ['warn', '전송 설정 필요'], configured: ['ok', '전송 설정됨'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
+const SLACK_STATE: Record<string, [string, string]> = { mcp: ['off', 'MCP 사용 시 확인'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
 const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', 'Agent'];
 const LOGIN_WAIT_MS = 11 * 60 * 1000;
 
@@ -481,8 +481,7 @@ export function StatusFoot() {
         {who.slack && who.slack !== 'unknown' && slackState ? (
           <div className="foot-card">
             <div className="kv" title="개인 계정으로 Slack 답변을 보내는 데 사용합니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
-            {agent === 'codex' && who.slack === 'configured' ? <div className="kv-sub">전송할 때 브라우저 로그인을 확인합니다.</div>
-              : agent === 'codex'
+            {agent === 'codex'
               ? <div className="kv-sub"><a href="#/slack">개인 전송 설정 안내</a></div>
               : <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
               title={'터미널 창에서 claude 를 실행합니다.\n그 창에서 /mcp → Slack 을 선택해 연결합니다.\n다른 Slack 계정으로 바꿀 때도 재연결을 누른 뒤 브라우저에서 다시 로그인합니다.'}>{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>}

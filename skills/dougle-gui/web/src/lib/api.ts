@@ -87,7 +87,7 @@ export const ERRORS: Record<string, string> = {
   confluence_not_found: 'Confluence에서 매거진 페이지를 찾지 못했습니다. 설정의 부모 페이지 ID를 확인해 주세요.',
   confluence_unreachable: 'Confluence에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 시도해 주세요.',
   confluence_failed: 'Confluence 응답을 처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
-  slack_sender_setup: 'Slack 전송 대상 화면의 개인 전송 설정을 확인해 주세요. GUI 설정 폴더의 manual-slack-command 또는 DOUGLE_MANUAL_SLACK_COMMAND에 실행 가능한 프로그램의 절대 경로를 지정해 주세요.',
+  slack_sender_setup: 'Codex에서 Slack 커넥터 또는 slack MCP를 연결하고 slack_send_message 권한을 확인해 주세요.',
   invalid_self_dm: '등록된 내 DM 한 곳만 선택해 주세요.',
   unique_self_dm_required: '내 DM을 한 곳만 등록해 주세요.',
   unsafe_self_dm_config: '내 DM 설정 파일의 소유자와 쓰기 권한을 확인해 주세요.',

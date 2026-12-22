@@ -107,24 +107,7 @@ agent_bin() {
 
 slack_state() {
   if [[ "$agent_name" == codex ]]; then
-    if [[ -n "$python" ]] && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$assets" "$python" - "$@" <<'PYTHON'
-import sys
-from pathlib import Path
-from dougle_gui import personal_slack
-
-home = Path.home() / ".dougle-gui"
-for i, arg in enumerate(sys.argv[1:], 1):
-    if arg == "--home" and i+1 < len(sys.argv):
-        home = Path(sys.argv[i+1])
-    elif arg.startswith("--home="):
-        home = Path(arg.split("=", 1)[1])
-try:
-    personal_slack.command(home)
-except personal_slack.ConfigError:
-    raise SystemExit(1)
-PYTHON
-    then echo "configured=slack_sender"
-    else echo "missing=slack_sender DOUGLE_MANUAL_SLACK_COMMAND"; fi
+    echo "on_demand=slack_mcp codex_apps/slack"
     return 0
   fi
   local claude out
