@@ -166,3 +166,64 @@ def test_private_manifest_never_reaches_preview(tmp_path):
     })
     with pytest.raises(RemoteError, match="unsafe_manifest"):
         remote.packages("github.com/org/kb")
+
+
+def test_team_alerts_use_the_bound_folder_and_only_show_counts_on_request(server, tmp_path, monkeypatch):
+    from .helpers import request
+
+    app, runs = server
+    repo = "repos/example/knowledge"
+    latest, old = "e" * 40, "abc1234def"
+    check = f"{repo}/commits?sha=main&path=knowledge/receiving&per_page=1"
+    compare = f"{repo}/compare/{old}...{latest}?per_page=1"
+    body = f"{repo}/contents/knowledge/receiving/publication.md?ref="
+
+    def publication(claims, removed=()):
+        snap = {"format": "dougle-publication/v1", "project": "receiving",
+                "claims": [{"id": key, "status": status, "private": "DO NOT SHOW"} for key, status in claims.items()],
+                "removed": [{"id": key, "kind": "claim"} for key in removed]}
+        return manifest_entry("# Dougle publication\n\n```json\n" + json.dumps(snap) + "\n```\n")
+
+    remote, log = make_gh(tmp_path, {
+        check: commit(latest, "DO NOT SHOW"), compare: {"status": "ahead"},
+        body + old: publication(dict(A="verified", B="verified", C="verified", omitted="verified")),
+        body + latest: publication(dict(A="verified", B="unresolved", D="verified"), ["C", "previous"]),
+    })
+    (tmp_path / "gh").symlink_to(remote.gh_bin)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    status, alerts, _ = request(app, "GET", "/api/team-updates")
+    assert status == 200 and len(alerts) == 1
+    assert "DO NOT SHOW" not in str(alerts)
+    assert alerts[0]["project"] == "receiving" and alerts[0]["latest"] == latest
+    assert len(log.read_text().splitlines()) == 2 and "contents" not in log.read_text()
+    url = "/api/team-updates/" + alerts[0]["ref"] + "/"
+    assert request(app, "GET", url + "a" * 40)[0] == 409
+    assert request(app, "GET", url + latest)[:2] == (200, dict(added=1, changed=1, removed=1, conflicts=1))
+    assert all("api --hostname github.com --method GET " in line for line in log.read_text().splitlines())
+    assert not runs()
+
+
+@pytest.mark.parametrize("status", ["behind", "identical", None, "unknown"])
+def test_team_alerts_ignore_no_change_and_unknown_status(tmp_path, monkeypatch, status):
+    from dougle_gui.remote import team_updates
+
+    binding = tmp_path / "sharing/team"
+    binding.mkdir(parents=True)
+    record = ("Repository: github.com/demo/team\nBranch: team/qa\nPackage path: knowledge/shop/\n"
+              "Project-ID: shop\nLast fully merged commit: abc1234\n")
+    path = binding / "binding.md"
+    latest = "d" * 40
+    remote, log = make_gh(tmp_path, {
+        "repos/demo/team/commits?sha=team%2Fqa&path=knowledge/shop&per_page=1": commit(latest),
+        f"repos/demo/team/compare/abc1234...{latest}?per_page=1": {"status": status},
+    })
+    (tmp_path / "gh").symlink_to(remote.gh_bin)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    for invalid in (record.replace("github.com", "other.example"), record.replace("team/qa", "../qa"),
+                    record.replace("knowledge/shop", "knowledge/other"), record + "Pending operation: publish\n"):
+        path.write_text(invalid)
+        assert team_updates(tmp_path) == [] and not log.exists()
+    path.write_text(record)
+    assert team_updates(tmp_path) == [] and len(log.read_text().splitlines()) == 2
+    path.write_text(record.replace("abc1234", latest))
+    assert team_updates(tmp_path) == [] and len(log.read_text().splitlines()) == 3

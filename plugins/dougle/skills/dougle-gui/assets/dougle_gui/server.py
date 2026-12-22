@@ -31,7 +31,7 @@ from .agents import slack as codex_slack
 from .destinations import DestinationError, Destinations
 from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
 from .plugin import Plugin, PluginError
-from .remote import Remote, RemoteError
+from .remote import Remote, RemoteError, team_updates
 from .runs import DEFAULT_ALLOWED_TOOLS, RunError, Runner, build_removal, run_snippet, search_runs
 from .selfupdate import GuiUpdateError, GuiUpdates
 from .store import Store, StoreError
@@ -381,6 +381,10 @@ def make_handler(app: App):
                 if not sources and not packages:
                     raise RunError("empty_selection")
                 return self._json(200, store.removal_preview(sources, packages))
+            if path == "/api/team-updates":
+                return self._json(200, team_updates(store.root))
+            if match := re.fullmatch(r"/api/team-updates/([a-f0-9]{64})/([a-f0-9]{40})", path):
+                return self._json(200, team_updates(store.root, *match.groups()))
             if path == "/api/remote/packages":
                 return self._json(200, app.remote.packages((query.get("repo") or [""])[0][:300], app.store.bindings()))
             if path == "/api/slack/destinations":

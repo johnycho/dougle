@@ -887,3 +887,8 @@ table.pkg-info details ul { margin-top: 4px; }
   .term { width: 100%; }
   .term-grip { cursor: ns-resize; }
 }
+
+.team-update .row { flex-wrap: wrap; }
+.team-update .team-title { flex: 1 1 235px; min-width: 0; overflow-wrap: anywhere; }
+.team-update .team-counts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.team-more { margin-bottom: var(--gap); }

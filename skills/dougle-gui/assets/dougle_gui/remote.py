@@ -113,6 +113,24 @@ def summarize_manifest(text: str) -> dict:
     }
 
 
+def team_updates(root: Path, *revision: str):
+    """The same bounded, read-only metadata probe as the interactive skills."""
+    helper = Path(__file__).resolve().parents[3] / "dougle-ask/assets/team-updates.pl"
+    try:
+        check = subprocess.run(
+            ["/usr/bin/perl", str(helper), *revision], env={**os.environ, "DOUGLE_TEAM_STORE": str(root)},
+            capture_output=True, check=True, timeout=16 if revision else 7,
+        )
+        result = json.loads(check.stdout)
+        if isinstance(result, dict if revision else list):
+            return result
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    if revision:
+        raise RemoteError("team_counts_unavailable", 409)
+    return []
+
+
 class Remote:
     def __init__(self, gh_bin: str = "gh"):
         self.gh_bin = gh_bin

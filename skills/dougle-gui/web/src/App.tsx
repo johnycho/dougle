@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
+import { TeamUpdates } from './components/TeamUpdates';
 import { PendingCards } from './components/PendingCards';
 import { StatusFoot } from './components/StatusFoot';
 import { ActiveRunLink } from './components/ActiveRunLink';
@@ -170,7 +171,7 @@ export function App() {
           <div className="side-foot"><ActiveRunLink /><StatusFoot /></div>
         </nav>
         <div className="scrim" id="scrim" hidden={!menu} onClick={close}></div>
-        <main id="view" tabIndex={-1}><Page key={visit} hash={hash} /></main>
+        <main id="view" tabIndex={-1}><TeamUpdates /><Page key={visit} hash={hash} /></main>
         <PendingCards />
       </div>
     </>

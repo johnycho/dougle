@@ -11,6 +11,8 @@ Use the already-running AI and its available read/search/file tools. No separate
 
 For host skill loading, tool mapping, installation and approval boundaries, use the shared [host integration contract](references/host-integration.md). This maps the workflow onto capabilities the current host actually provides; it does not relax any research or security rule below.
 
+개인 CLI의 첫 사용에서는 [팀 지식 업데이트 알림](references/companions.md#팀-지식-업데이트-알림)도 적용합니다. 알림 때문에 답변을 보류하거나 자동으로 가져오지 않습니다.
+
 ## Required answer style
 
 Follow [User-facing language and tone](references/organization.md#user-facing-language-and-tone) on every turn.

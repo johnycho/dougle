@@ -37,6 +37,7 @@ export const ERRORS: Record<string, string> = {
   repository_not_accessible: '저장소를 찾을 수 없거나 접근 권한이 없습니다. 주소와 gh 로그인 계정(gh auth status)을 확인해 주세요.',
   gh_not_found: 'GitHub CLI(gh)를 찾지 못했습니다. gh 를 설치하고 로그인해 주세요.',
   gh_not_logged_in: 'gh 로그인이 필요합니다. 터미널에서 gh auth login 을 실행해 주세요.',
+  team_counts_unavailable: '변경 건수를 확인할 수 없습니다. 가져오기에서 최신 패키지를 확인해 주세요.',
   gh_timeout: 'GitHub 응답이 늦어 확인하지 못했습니다. 잠시 후 재시도해 주세요.',
   gh_failed: 'GitHub 저장소를 읽지 못했습니다.',
   input_too_long: '입력이 너무 깁니다.',
