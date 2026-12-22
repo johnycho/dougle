@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 
 FIELDS = ("id", "kind", "title", "phase", "root", "parent", "source", "status", "session", "result", "cost", "turns",
-          "denials", "events", "created", "finished", "last_activity", "quotes_answer", "structured_reply", "engine", "model")
+          "denials", "events", "created", "finished", "last_activity", "quotes_answer", "structured_reply", "coverage_checked", "engine", "model")
 RUN_ID = re.compile(r"[0-9a-f]{12}")
 
 

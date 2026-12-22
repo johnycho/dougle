@@ -40,6 +40,8 @@ def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run
                 raise RunError("qna_timeout", 504)
             if run.cancel_requested or run.slack_write_attempted or run.summary()["sends"]:
                 raise RunError(f"qna_{run.phase}_failed", 502)
+            if run.status == "failed" and run.reply_error in reply.NOTICES:
+                raise RunError(run.reply_error, 422)
             if run.status == "done" and run.result.strip():
                 runner.store.save(run, required=True)
                 return run
@@ -66,6 +68,8 @@ def start_gui(runner: Runner, destinations, text: str) -> Run:
                 started.set_exception(exc)
             else:
                 ask = started.result()
+                if ask.reply_error in reply.NOTICES:
+                    return  # The result already states why no send was attempted.
                 ask.emit({"kind": "stderr", "text": "내 DM 전송을 확인하지 못했습니다. 재전송 전에 Slack을 확인해 주세요."})
                 runner.store.save(ask)
 
@@ -138,7 +142,7 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                 text = ask.result
                 if not slack_signature.signed(text):
                     raise RunError("slack_signature_required")
-                if not ask.structured_reply or not reply.safe(text):
+                if not ask.structured_reply or not ask.coverage_checked or not reply.safe(text):
                     raise RunError("invalid_qna_body")
                 target = {"key": "t1", "destination": destination, "channel": destination["target"],
                           "thread_ts": None, "text": text}

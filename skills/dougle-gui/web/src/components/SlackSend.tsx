@@ -42,6 +42,8 @@ export function SlackBar({ runId, sends, answerText, onRefresh, snapshot }: { sn
   );
 }
 
+class ReplyNotice extends Error {}
+
 // The message is written for the person who asked, the way the channel relay's DM is: Dougle rewrites the answer in
 // the same conversation (plain-language rules, no internal sources, the signature last). Unlike the relay DM it never
 // starts with the link to the question: a first line that is only that link is taken out (withoutQuestionLink).
@@ -52,6 +54,7 @@ export async function composeSlack(runId: string): Promise<string> {
     await sleep(1500);
     run = await api<Run>(`/api/runs/${run.id}`);
   }
+  if (run.status === 'failed' && run.reply_notice) throw new ReplyNotice(run.reply_notice);
   if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
   return withoutQuestionLink(run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim());
 }
@@ -284,11 +287,12 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
         <button type="button" className="mini" onClick={() => { m.text = withSignature(m.text); m.ack = false; redraw(); }}>서명 복원</button>
       </div> : null}
       {emptyReply ? <p role="alert">원문 링크와 서명 사이에 답글을 입력해 주세요.</p> : null}
-      <p className="hint" data-count="">
+      <div className="hint" data-count="">
         {m.count === 'count' ? `${n.toLocaleString('ko-KR')}자${n > 5000 ? ' · Slack 메시지 하나는 5,000자까지라 보내지 못할 수 있습니다. 줄여 주세요.' : ''}`
           : m.count === 'running' ? null
+          : m.count.error instanceof ReplyNotice ? <span className="notice bad" role="alert">{m.count.error.message}</span>
           : <><ErrorBox err={m.count.error} /><p className="hint">"답변 그대로"를 골라 보낼 수 있습니다.</p></>}
-      </p>
+      </div>
       {!!snapshot && state.image_upload && <>
         <label><input type="checkbox" checked={!!image} disabled={m.busy || (!image && !imageChannel)}
           onChange={e => {

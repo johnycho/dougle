@@ -845,7 +845,8 @@ def test_qna_no_delivery(qna_app, monkeypatch, unsafe):
         monkeypatch.setenv("FAKE_SLACK_WRITE", "1")
     monkeypatch.setenv("FAKE_QNA_BODY", "서명 없음")
     response = request(app, "POST", "/api/qna", body=QNA)
-    assert response[1]["error"] == "qna_run_failed"
+    expected = (502, {"error": "qna_run_failed"}) if unsafe == "write" else (422, {"error": "qna_reply_invalid_general"})
+    assert response[:2] == expected
     assert not log.exists()
 
 
@@ -1490,7 +1491,8 @@ def test_qna_codex_requires_read(qna_app, monkeypatch):
 def test_qna_invalid_body_never_sent(qna_app, monkeypatch, body):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": body}))
-    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (502, {"error": "qna_run_failed"})
+    code = "qna_reply_invalid_general" if len(body) == 5000 else "qna_reply_unsafe_general"
+    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (422, {"error": code})
     assert not log.exists()
 
 
@@ -1508,7 +1510,7 @@ def test_qna_binds_input_to_request(qna_app):
 def test_qna_preserves_exact_markdown(qna_app, monkeypatch):
     app, _, log = qna_app
     text = "안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조건과 제한**\n- **123**은 2개까지 가능합니다.\n\n**✦ dougle**"
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "신청 가능합니다.",
+    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "신청 가능합니다.", "required_facts": ["**123**은 2개까지 가능합니다."],
                         "findings": {"title": "조건과 제한", "items": ["**123**은 2개까지 가능합니다."]}}))
     status, response, _ = request(app, "POST", "/api/qna", body=QNA)
     assert status == 200
@@ -1581,6 +1583,7 @@ def test_qna_keeps_section_headings_and_numbered_steps(qna_app, monkeypatch):
     app, _, log = qna_app
     text = reply.instructions().split("### 긴 답변 예시")[1].split("### 짧은 답변 예시")[0].strip()
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({
+        "required_facts": ["A센터에서는 조회만 가능합니다.", "B센터에서는 변경도 가능합니다.", "관리자 계정은 별도 신청이 필요 없습니다."],
         "note": {"title": "참고 사항", "body": "관리자 계정은 별도 신청이 필요 없습니다."},
         "steps": {"title": "해결 방법", "items": ["A센터 변경 권한을 신청해 주세요.", "승인 후 다시 로그인해 주세요."]},
         "conclusion": "변경 권한은 센터마다 다릅니다.",
@@ -1598,7 +1601,7 @@ def test_gui_reply_paths_identical_and_private(qna_app, agent, monkeypatch, repl
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     condition = "서울센터에 등록된 계정의 변경 권한 신청이 승인되면"
     action = "회사 이메일로 받은 안내에 따라 다시 로그인해 주세요."
-    packet = {"conclusion": "격리 DM입니다.", "sections": [
+    packet = {"conclusion": "격리 DM입니다.", "required_facts": ["금요일까지입니다.", f"{condition} {action}"], "sections": [
         {"type": "paragraph", "title": "신청 기한", "body": "금요일까지입니다."},
         {"type": "bullets", "title": "신청 대상", "items": ["서울센터 직원"]},
         {"type": "numbered", "title": "신청 절차", "items": [f"{condition} {action}", "신청을 눌러 주세요."]},
@@ -1667,7 +1670,7 @@ def test_unsafe_packet_private_and_never_sent(qna_app, monkeypatch, agent):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "secret_marker 확인했다."}))
-    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[0] == 502
+    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[:2] == (422, {"error": "qna_reply_unsafe_general"})
     run, = app.runner.runs.values()
     assert not log.exists() and run.status == "failed"
     assert "secret_marker" not in json.dumps(run.events)
@@ -1764,3 +1767,138 @@ def test_empty_sections_are_optional_and_legacy_sections_still_match():
 def test_invalid_sections_do_not_render(fields):
     with pytest.raises(ValueError):
         reply.render(json.dumps({"conclusion": "신청 가능합니다.", **fields}))
+
+
+LOGIN_FACTS = [
+    "로그인은 발급 후 12시간 유효합니다.",
+    "센터를 변경하면 다시 발급됩니다.",
+    "기존 화면에는 만료 안내가 표시되지 않습니다.",
+    "개편 화면에는 만료 안내가 표시됩니다.",
+]
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_coverage_restores_public_facts_in_one_turn_for_each_path(qna_app, monkeypatch, agent, reply_prompts):
+    app, _, log = qna_app
+    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    body = {"required_facts": LOGIN_FACTS, "conclusion": "격리 DM입니다.",
+            "sections": [{"type": "paragraph", "title": "적용 기준", "body": LOGIN_FACTS[0]}]}
+    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(body))
+    initial = start(app, "로그인 조건을 확인해 주세요.")
+    wait(initial, lambda: initial.closed)
+    initial.result += ("\n확인한 코드에서 PDA 로그인은 발급 시점부터 12시간 동안 유효합니다. [1]\n"
+                       + "\n".join(LOGIN_FACTS[1:]) + "\n확인 범위는 2026년 12월 19일 기준입니다.\n**출처**\n1. internal.py")
+    manual = app.runner.compose_slack(initial.id)
+    wait(manual, lambda: manual.closed)
+    direct = start(app, "로그인 조건을 질문자용으로 정리해 주세요.")
+    wait(direct, lambda: direct.closed)
+    assert not log.exists()
+    status, response, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
+    assert status == 200 and manual.coverage_checked and direct.coverage_checked
+    text = json.loads(log.read_text())["text"]
+    assert text == manual.result == direct.result == response["text"]
+    assert all(text.count(fact) == 1 for fact in LOGIN_FACTS)
+    assert text.endswith("**✦ dougle**") and "internal.py" not in text and "2026년" not in text
+    assert sum("[DOUGLE_GUI_REPLY_V1]" in prompt for prompt in reply_prompts) == 3
+    for prompt in reply_prompts[:4]:
+        assert "화면과 버전별" in prompt
+    for run in (direct, manual, app.runner.runs[response["ask_run"]]):
+        assert "required_facts" not in (app.runner.store.root / f"{run.id}.json").read_text()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_coverage_conflict_never_sent(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"required_facts": LOGIN_FACTS,
+                        "conclusion": "개편 화면에는 만료 안내가 표시되지 않습니다."}))
+    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[:2] == (422, {"error": "qna_reply_conflict_screen"})
+    run, = app.runner.runs.values()
+    assert not log.exists() and run.status == "failed" and run.result == reply.NOTICES["qna_reply_conflict_screen"]
+    assert not run.coverage_checked
+
+
+@pytest.mark.parametrize("unsafe", ["담당자: 홍길동입니다.", "문의는 user@example.org로 해 주세요.",
+                                    "내부 근거는 secret_marker입니다.", "계정 sample.person01을 사용합니다.",
+                                    "010-0000-1234로 전화해 주세요.", "조회는 src/main.py에서 합니다.",
+                                    "https://example.com에서 확인합니다.", "회신 대상은 <@U1234567>입니다."])
+def test_never_restore_private_material(unsafe):
+    with pytest.raises(ValueError):
+        reply.render(json.dumps({"conclusion": "신청 가능합니다.", "required_facts": [unsafe]}), checked=True)
+
+
+def test_coverage_guards_against_omitted_and_reversed_facts():
+    raw = json.dumps({"conclusion": LOGIN_FACTS[0], "required_facts": LOGIN_FACTS[:1]})
+    source = "확인한 코드에서 PDA 로그인은 발급 시점부터 12시간 동안 유효합니다.\n확인 범위는 2026년 12월 19일 기준입니다."
+    assert reply.render(raw, source=source, checked=True).count("12시간") == 1
+    for other in (LOGIN_FACTS[1], LOGIN_FACTS[3], "로그인은 발급 후 24시간 유효합니다.", "로그인은 발급 후 12시간 유효하지 않습니다."):
+        with pytest.raises(reply.Incomplete):
+            reply.render(raw, source=source + "\n" + other, checked=True)
+    for wrong in ("로그인 후 12시간 유효합니다.", "로그인은 발급 전까지 12시간 유효합니다."):
+        assert not reply._matches(source.splitlines()[0], wrong)
+    assert not reply._matches(LOGIN_FACTS[3], LOGIN_FACTS[3].replace("개편", "기존"))
+    with pytest.raises(reply.Incomplete):
+        reply.render(json.dumps({"conclusion": LOGIN_FACTS[0]}), checked=True)
+    with pytest.raises(reply.Incomplete):
+        reply.render(json.dumps({"conclusion": LOGIN_FACTS[0].replace("12", "24"), "required_facts": LOGIN_FACTS}), checked=True)
+    assert reply.render('{"conclusion":"가능합니다."}', checked=True).endswith("가능합니다.\n\n**✦ dougle**")
+
+
+def test_coverage_keeps_different_roles_and_durations():
+    facts = ["같은 메뉴에서 조회 권한은 신청할 수 있습니다.", "같은 메뉴에서 수정 권한은 신청할 수 없습니다.",
+             "임시 계정은 30분 유효합니다.", "정식 계정은 2시간 유효합니다."]
+    text = reply.render(json.dumps({"conclusion": facts[0], "required_facts": facts}), checked=True)
+    assert all(text.count(fact) == 1 for fact in facts)
+
+
+@pytest.mark.parametrize(("sentence", "topic"), [
+    ("발급 시점부터 12시간 동안 유지됩니다.", "duration"), ("대기 시간은 30분입니다.", "duration"),
+    ("유효 시간이 다릅니다.", "duration"), ("15일부터 변경됩니다.", "timing"),
+    ("오전 9시 30분에 시작합니다.", "timing"), ("마감 시점이 변경됩니다.", "timing"),
+    ("2026년 12월 19일부터 적용합니다.", "timing"), ("최대 5개입니다.", "quantity"),
+    ("화면에 표시합니다.", "screen"), ("조회 권한이 필요합니다.", "permission"),
+    ("예외 조건이 있습니다.", "condition"), ("다시 확인해 주세요.", "general"),
+])
+def test_reply_topics_are_closed_and_distinguish_durations_from_clock_times(sentence, topic):
+    assert reply._topic(sentence) == topic
+    error = reply.Incomplete("conflict", topic)
+    assert str(error) == error.code == f"qna_reply_conflict_{topic}"
+    assert sentence not in reply.NOTICES[error.code]
+
+
+def test_reply_diagnostics_expose_only_the_known_codes():
+    assert set(reply.NOTICES) == {
+        f"qna_reply_{issue}_{topic}" for issue in ("missing", "conflict", "unverified", "unsafe", "invalid")
+        for topic in ("duration", "quantity", "screen", "timing", "permission", "condition", "general")}
+    assert str(reply.Incomplete("secret", "secret")) == "qna_reply_invalid_general"
+    with pytest.raises(reply.Incomplete) as exc:
+        reply.render('{"conclusion":"가능합니다."}', checked=True, source="관리 화면에서는 신청이 불가능합니다.")
+    assert exc.value.code == "qna_reply_missing_screen"
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize(("packet", "code"), [
+    ({"conclusion": "발급 후 24시간 유효합니다.", "required_facts": ["발급 후 12시간 유효합니다."]},
+     "qna_reply_conflict_duration"),
+    ({"conclusion": "오후 3시부터 접수합니다."}, "qna_reply_missing_timing"),
+    ({"unavailable": True}, "qna_reply_unverified_general"),
+    ({"conclusion": "가능합니다.", "required_facts": ["secret_marker@example.com에 권한을 요청해 주세요."]},
+     "qna_reply_unsafe_permission"),
+    ({"conclusion": [], "secret_marker": "qna_reply_conflict_duration"}, "qna_reply_invalid_general"),
+])
+def test_qna_diagnostic_api_and_gui_result(qna_app, monkeypatch, agent, packet, code):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
+    status, body, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
+    assert (status, body) == (422, {"error": code})
+    run, = app.runner.runs.values()
+    assert run.status == "failed" and not log.exists()
+    summary = request(app, "GET", f"/api/runs/{run.id}")[1]
+    assert summary["result"] == summary["reply_notice"] == reply.NOTICES[code]
+    assert "보내지 않았습니다" in summary["result"]
+    stream = request(app, "GET", f"/api/runs/{run.id}/events")[1].decode()
+    history = (app.runner.store.root / f"{run.id}.json").read_text()
+    for private in ("secret_marker", "required_facts", "24시간", "12시간", "오후 3시"):
+        assert private not in stream and private not in history and private not in str(body)

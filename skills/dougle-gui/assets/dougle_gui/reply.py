@@ -50,7 +50,10 @@ FAILED = "질문자용 답변을 작성하지 못했습니다. Slack에 보내�
 INSTRUCTION = """
 [DOUGLE_GUI_REPLY_V1]
 이번 실행에서 최종 문안만 GUI가 완성합니다. 모델의 최종 출력은 아래 구조의 JSON 객체 하나입니다.
-{"conclusion":"결론","sections":[{"title":"대상별 조건","type":"bullets","items":["조건"]},{"title":"처리 순서","type":"numbered","items":["단계"]},{"title":"예외","type":"paragraph","body":"예외 사항"}]}
+{"required_facts":["질문자에게 공개할 핵심 문장입니다."],"conclusion":"결론","sections":[{"title":"대상별 조건","type":"bullets","items":["조건"]},{"title":"처리 순서","type":"numbered","items":["단계"]},{"title":"예외","type":"paragraph","body":"예외 사항"}]}
+조사 결과와 문안 대조 지침에 따라 요약 전에 required_facts에 핵심 문장을 먼저 적으세요. 원문, 내부 근거, 이름, 계정, 식별자는 넣지 마세요.
+각 항목은 그대로 전송 가능한 독립된 존댓말 문장입니다. 각 문장을 conclusion 또는 섹션 본문에 그대로 한 번씩 포함하세요.
+기존 조사 답변을 정리할 때는 핵심 의미와 수치·단위를 유지하고 내부 조사 설명은 빼세요. 필수 사실이 없는 단순 단답만 required_facts를 생략할 수 있습니다.
 conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. sections는 필요한 섹션을 표시할 순서대로 담는 배열입니다.
 예시의 개수·순서·제목에 맞출 필요는 없습니다. 같은 type을 여러 번 사용할 수 있습니다.
 각 섹션에 title과 type을 지정하세요. bullets와 numbered에는 비어 있지 않은 문자열 배열 items를, paragraph에는 문자열 body를 쓰세요.
@@ -111,10 +114,14 @@ def _object(pairs):
 
 
 def _line(value, *, title=False):
-    if not isinstance(value, str) or not value.isprintable():
+    if not isinstance(value, str):
+        raise ValueError
+    if INTERNAL_MATERIAL.search(value) or "✦" in value:
+        raise Incomplete("unsafe", _topic(value))
+    if not value.isprintable():
         raise ValueError
     value = value.strip()
-    if (not value or INTERNAL_MATERIAL.search(value) or "✦" in value
+    if (not value
             or re.search(r"^(?:안녕하세요|안녕하십니까|[#>•]|[-+*]\s|\d+[.)]\s)|[{}]|\[\d+(?:[,– -]\d+)*\]|\]\(", value)
             or re.match(r"^(?:근거|참고\s*자료|조사\s*결과의?\s*출처|references?)\s*[:：]?$", value, re.I)
             or (title and ("*" in value or value.startswith("[") or value.endswith("]")))):
@@ -181,16 +188,196 @@ def _sections(data: dict) -> list:
     return sections
 
 
-def render(raw: str) -> str:
+TOPICS = {
+    "duration": "유효 기간이나 소요 시간", "quantity": "수량이나 한도", "screen": "화면별 동작",
+    "timing": "적용 시점", "permission": "접근 권한", "condition": "적용 조건이나 예외", "general": "답변",
+}
+ISSUES = {
+    "missing": "정보가 답변에서 빠졌습니다.",
+    "conflict": "정보가 서로 일치하지 않습니다.",
+    "unverified": "정보를 조사 결과에서 확인하지 못했습니다.",
+    "unsafe": "정보에 공유할 수 없는 내용이 있습니다.",
+    "invalid": "정보의 형식이 올바르지 않습니다.",
+}
+NOTICES = {
+    f"qna_reply_{issue}_{topic}": f"{label} {reason} Slack에 보내지 않았습니다."
+    for issue, reason in ISSUES.items() for topic, label in TOPICS.items()
+}
+
+
+class Incomplete(ValueError):
+    """Only allow predefined categories across the run, history and HTTP boundaries."""
+
+    def __init__(self, issue: str, topic: str = "general"):
+        self.issue = issue if issue in ISSUES else "invalid"
+        self.topic = topic if topic in TOPICS else "general"
+        self.code = f"qna_reply_{self.issue}_{self.topic}"
+        super().__init__(self.code)
+
+
+def _topic(text: str) -> str:
+    # A calendar or clock reading is not elapsed time. Explicit durations take precedence over
+    # nearby words describing their starting point, such as "발급 후 12시간".
+    if re.search(r"\d+(?:\.\d+)?\s*(?:시간|개월|주간|일간|분간|초간)|(?:유효|소요|지속|유지|경과|대기)\s*(?:기간|시간)", text):
+        return "duration"
+    if re.search(r"\d{1,2}:\d{2}|\d+\s*시(?!간)|\d+\s*월\s*\d+\s*일|\d{4}년|\d+일(?:부터|까지|에)|\d{4}[-./]\d{1,2}[-./]\d{1,2}|오전|오후", text):
+        return "timing"
+    if re.search(r"\d+\s*(?:분|초|일|주|년)|기간|동안", text):
+        return "duration"
+    if MEASURE.search(text) or re.search(r"수량|개수|인원|한도|횟수|금액|재고", text):
+        return "quantity"
+    if re.search(r"화면|메뉴|버튼|팝업|배너|표시|노출", text):
+        return "screen"
+    if re.search(r"시점|시각|일시|날짜|기한|마감|부터|까지|이전|이후|직후|직전|시간|일정", text):
+        return "timing"
+    if re.search(r"권한|계정|접근|인가|관리자", text):
+        return "permission"
+    if CRITERION.search(text) or re.search(r"대상|제한|불가|기준|필수", text):
+        return "condition"
+    return "general"
+
+
+MEASURE = re.compile(r"(?<![\d.])\d+(?:[.,]\d+)*(?:\s*(?:시간|분|초|일|개월|주|년|시|건|개|명|회|장|상자|kg|box|plt|%|원)|:\d{2})", re.I)
+CRITERION = re.compile(r"화면|예외|제외|단,|경우|적용|변경\s*시|(?:하|되|다|라|으)면|부터|까지|한도|시점|조건")
+METADATA = re.compile(r"(?:조사|조회|확인|검증)\s*(?:범위|기준|시각|시점|일시|일자)|기준일|출처|근거|커밋|리비전|소스\s*경로")
+PRIVATE = re.compile(
+    r"@|<[^>]+>|\b[A-Z]+-\d+\b|\b(?-i:[A-Z][A-Z0-9]{7,})\b|\d{2,3}[- ]?\d{3,4}[- ]?\d{4}|"
+    r"\b[A-Za-z][\w-]*[._][A-Za-z][\w.-]*|[가-힣]{2,4}\s*님|(?:계정|담당자|이름|연락처|사번|아이디|비밀번호|토큰값)\s*[:：]|"
+    r"내부\s*(?:용|문서|근거|자료)|(?:담당자|이름|성명|사번|연락처|전화번호)(?:는|은|가|이)?\s+[가-힣]{2,4}(?:입니다|씨|님)|비공개|개인정보|기밀|[A-Za-z]+/[\w./-]+|\b(?:SQL|SELECT|FROM|WHERE|secret|password)\b", re.I)
+NEGATIVE = re.compile(r"않|없|아닙|아니|불가|금지|제외|미지원|안\s*(?:되|됩|합|보|나타|뜨)|못")
+ENDING = re.compile(
+    r"(?:에서는|으로는|에서|부터|까지|에는|으로|이라면|하면|되면|되는|됩니다|됩니다만|되지|합니다|하지|하세요|입니다|"
+    r"이지만|이라도|에게|은|는|을|를|이|가|에|의|도|만|과|와)$")
+FILLER = {"확인", "확인한", "코드", "조사", "시점", "기준", "경우", "동안", "이후", "합니다", "수", "있습니다",
+          "없습니다", "않습니다", "아닙니다", "않아요", "됩니다", "해당", "관련", "대한", "대해", "가능", "불가능"}
+
+
+def _key(text):
+    return re.sub(r"[\s*]", "", text).rstrip(".。")
+
+
+def _statements(text):
+    # Compare whole assertions, never a bag of matching words. Ignore list markup and citations.
+    for line in text.splitlines():
+        if re.fullmatch(r"[#*\s]*(?:출처|참고 자료|Sources?)[*\s:]*", line, re.I):
+            break
+        line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s+", "", line)
+        line = re.sub(r"\[\d+(?:[,– -]\d+)*\]", "", line).strip()
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if sentence:
+                yield sentence
+
+
+def _important(text):
+    return MEASURE.search(text) or CRITERION.search(text)
+
+
+def _measures(text):
+    return [_key(m.group()).lower().replace(",", "") for m in MEASURE.finditer(text)]
+
+
+def _terms(text):
+    words = re.findall(r"[가-힣]+|[A-Za-z0-9]+", MEASURE.sub(" ", text))
+    return [term for word in words if (term := ENDING.sub("", word)) and term not in FILLER
+            and (len(term) > 1 or term.isascii())]
+
+
+def _basis(text):
+    # Keep the event that starts a time window, not just the duration.
+    match = re.search(r"([가-힣A-Za-z]{2,}?)\s*(?:시점|시간)?\s*(?:부터|이후|후|직후|기준으로)(?=\s|$)", text)
+    return match[1] if match else ""
+
+
+def _matches(original, candidate):
+    """Compare one assertion at a time, keeping subject/action order, amounts and polarity together."""
+    if _key(original) == _key(candidate):
+        return True
+    amounts = _measures(original)
+    terms = _terms(original)
+    if not amounts and not terms:
+        return False
+    basis = _basis(original)
+    if amounts and basis and (basis not in _key(candidate) or re.search(r"이전|직전|전까지", candidate)):
+        return False
+    # A longer investigation may include introductory/context words absent in the public sentence.
+    # Preserve both the condition and the outcome; shared boilerplate alone isn't enough.
+    target = _key(candidate)
+    for index, term in enumerate(terms):
+        if term in {"화면", "권한", "계정"} and index and terms[index - 1] not in target:
+            return False
+    matched = []
+    position = 0
+    for term in terms:
+        at = target.find(term, position)
+        if at >= 0:
+            matched.append(term)
+            position = at + len(term)
+    if terms and (len(matched) < min(2, len(terms)) or len(matched) * 3 < len(terms) * 2
+                  or terms[-1] not in matched):
+        return False
+    if bool(NEGATIVE.search(original)) != bool(NEGATIVE.search(candidate)):
+        return False
+    return not amounts or amounts == _measures(candidate)
+
+
+def _conflict(fact, other):
+    # Opposite outcomes on different screens or for different roles can both be correct.
+    if _key(fact) == _key(other):
+        return False
+    anchors = _terms(fact)
+    if not anchors or anchors != _terms(other):
+        return False
+    return (bool(NEGATIVE.search(fact)) != bool(NEGATIVE.search(other))
+            or bool(_measures(fact) and _measures(other) and _measures(fact) != _measures(other)))
+
+
+def _cover(parts, assertions, facts, source):
+    if not isinstance(facts, list) or sum(len(f) for f in facts if isinstance(f, str)) > 5000:
+        raise Incomplete("invalid")
+    present = [s for value in assertions for s in _statements(value)]
+    missing = []
+    for fact in facts:
+        fact = _line(fact)
+        if PRIVATE.search(fact):
+            raise Incomplete("unsafe", _topic(fact))
+        if not re.search(r"(?:니다|세요|요)[.。]?$", fact) or len(list(_statements(fact))) != 1:
+            raise Incomplete("invalid", _topic(fact))
+        if any(_conflict(fact, other) for other in present):
+            raise Incomplete("conflict", _topic(fact))
+        if not any(_key(fact) == _key(other) for other in present):
+            if source and not any(_matches(sentence, fact) for sentence in _statements(source)):
+                issue = "conflict" if any(_conflict(fact, s) for s in _statements(source)) else "unverified"
+                raise Incomplete(issue, _topic(fact))
+            missing.append(_wrap(fact, "- "))
+            present.append(fact)
+    # Only the model's explicitly public sentences can be restored, never raw investigation text.
+    for sentence in _statements(source):
+        if (not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
+                or not re.search(r"(?:니다|세요|요)[.。]?$", sentence)):
+            continue
+        if not any(_matches(sentence, other) for other in present):
+            issue = "conflict" if any(_conflict(sentence, other) for other in present) else "missing"
+            raise Incomplete(issue, _topic(sentence))
+    if missing:
+        parts.append("**추가 확인 사항**\n" + "\n".join(missing))
+
+
+def render(raw: str, *, source: str = "", checked: bool = False) -> str:
     """Return a signed Markdown reply or reject the entire draft without echoing its contents."""
     if not isinstance(raw, str):
         raise ValueError
     data = json.loads(raw, object_pairs_hook=_object)
     if not isinstance(data, dict):
         raise ValueError
+    if data.keys() == {"unavailable"} and data["unavailable"] is True:
+        raise Incomplete("unverified")
     _, greeting = _reply_format()
-    parts = [greeting + "\n" + _wrap(_line(data.get("conclusion")))]
-    for section in _sections(data):
+    facts = data.pop("required_facts", [])
+    conclusion = _line(data.get("conclusion"))
+    sections = _sections(data)
+    assertions = [conclusion]
+    parts = [greeting + "\n" + _wrap(conclusion)]
+    for section in sections:
         if not isinstance(section, dict) or section.get("type") not in ("bullets", "numbered", "paragraph"):
             raise ValueError
         style = section["type"]
@@ -200,7 +387,8 @@ def render(raw: str) -> str:
         title = _line(section["title"], title=True)
         heading = f"**{title}**\n"
         if style == "paragraph":
-            parts.append(heading + _wrap(_line(section["body"])))
+            assertions.append(_line(section["body"]))
+            parts.append(heading + _wrap(assertions[-1]))
             continue
         items = section["items"]
         if not isinstance(items, list) or not items or ("둘 중 하나" in title and len(items) != 2):
@@ -208,11 +396,17 @@ def render(raw: str) -> str:
         lines = []
         for index, item in enumerate(items, 1):
             marker = "-" if style == "bullets" else f"{index}."
-            lines.append(_wrap(_line(item), marker + " "))
+            assertions.append(_line(item))
+            lines.append(_wrap(assertions[-1], marker + " "))
         parts.append(heading + "\n".join(lines))
+    if sum(map(len, parts)) > 5000:
+        raise ValueError
+    if checked and facts == [] and (sections or _important(conclusion) or len(list(_statements(conclusion))) > 1):
+        raise Incomplete("missing", _topic(" ".join(assertions)))
+    _cover(parts, assertions, facts, source)
     text = "\n\n".join([*parts, slack_signature.SIGNATURE])
     if not safe(text):
-        raise ValueError
+        raise Incomplete("invalid" if len(text) > 5000 else "unsafe", _topic(" ".join(assertions)))
     return text
 
 

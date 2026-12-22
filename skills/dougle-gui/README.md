@@ -436,6 +436,7 @@ GUI의 Slack 대상에 본인 Slack 멤버 ID를 **내 DM**으로 한 곳만 저
 - 두 줄 발송 요청에서는 사용자 질문과 추가 권한 요청을 허용하지 않습니다. GUI에서 다른 작업 중이면 직접 입력은 거절하고 API 요청은 최대 600초 기다립니다. API 클라이언트 제한 시간은 3,600초로 설정하세요.
 - 질문 모델은 직접 쓰지 않습니다. GUI가 본문 길이, 링크·SQL·경로·출처 목록 등 내부 자료와 마지막 줄의 `**✦ dougle**` 서명을 검사합니다. 별도 AI 호출로 다시 쓰지 않고 GUI가 완성한 최종 문안을 그대로 해당 에이전트의 Slack MCP로 보냅니다. 성공 확인에는 `https://marketkurly.slack.com/archives/DTEST001/p1700000001000002` 형식의 DM 링크가 필요합니다.
 - 성공하면 HTTP 200과 함께 `status`가 `sent`인 JSON에 최종 에이전트 `agent`, `link`, `text`, `ask_run`, `compose_run`, `send_run`을 반환합니다. 호환용 `compose_run`은 `ask_run`과 같습니다. 실패하면 HTTP 오류와 `error` 코드를 반환합니다. 연결이 끊겼거나 결과가 불확실하면 재전송하지 마세요.
+- 문안 검증에 실패하면 발송하지 않고 HTTP 422와 `{"error":"qna_reply_conflict_duration"}`처럼 고정 코드만 반환합니다. `qna_reply_{issue}_{topic}`에서 사유는 `missing`(누락), `conflict`(상충), `unverified`(미확인), `unsafe`(공유 불가), `invalid`(형식 오류)입니다. 주제는 `duration`(시간 길이), `quantity`(수량), `screen`(화면), `timing`(시점), `permission`(권한), `condition`(조건), `general`(기타)입니다. 오류에는 원문이나 조사 내용을 담지 않습니다.
 - 실행 이력과 별도로 GUI 설정 폴더의 `qna/requests.sqlite3`에 요청 ID와 요청 해시, 성공 응답(본문 포함)을 보관합니다. 같은 ID로 완료한 요청은 저장된 결과만 반환하며 내용이 다르거나 결과가 불확실하면 차단합니다. 기록을 삭제하면 중복 전송 방지가 해제됩니다.
 
 ### 조사 화면과 Slack 이미지

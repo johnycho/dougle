@@ -217,3 +217,15 @@ it('keeps section spacing and wrapped list items in both the preview and the out
   await act(async () => { fireEvent.click(send()); });
   expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
 });
+
+it('shows the fixed Korean reply notice without displaying the raw failed result', async () => {
+  const notice = '유효 기간이나 소요 시간 정보가 서로 일치하지 않습니다. Slack에 보내지 않았습니다.';
+  stubFetch({
+    '/api/slack/destinations': { destinations: [] },
+    [`/api/runs/${RUN}/slack-compose`]: { status: 'failed', result: 'private-packet', reply_notice: notice },
+  });
+  await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
+  expect(screen.getByRole('alert').textContent).toBe(notice);
+  expect(document.body.textContent).not.toContain('private-packet');
+  expect(send().disabled).toBe(true);
+});

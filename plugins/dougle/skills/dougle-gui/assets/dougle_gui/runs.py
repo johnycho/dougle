@@ -375,6 +375,8 @@ class Run:
     # A Slack message step written from the answer quoted in its request (not from "the last answer" of the session).
     quotes_answer: bool = False
     structured_reply: bool = False
+    coverage_checked: bool = False
+    reply_error: str = ""
     unattended: bool = False  # Runtime only. A user-supplied source label cannot opt into this mode.
     usage_limited: bool = False
     slack_write_attempted: bool = False
@@ -419,6 +421,7 @@ class Run:
             "model": self.model,
             "session": self.session,
             "result": self.result,
+            **({"reply_notice": reply.NOTICES[self.reply_error]} if self.reply_error in reply.NOTICES else {}),
             "cost": self.cost,
             "turns": self.turns,
             "denials": self.denials,
@@ -1011,11 +1014,12 @@ class Runner:
             raise RunError("run_not_found", 404)
         if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("compose_not_available", 409)
-        if parent.structured_reply and reply.safe(parent.result):
+        if parent.structured_reply and parent.coverage_checked and reply.safe(parent.result):
             return parent
         # A message written before the answer was quoted in the request may hold a later answer, so it is not reused.
         earlier = [run for run in self.runs.values() if run.parent == parent.id and run.phase == "compose"
-                   and run.status in ("running", "done") and run.quotes_answer and run.structured_reply]
+                   and (run.status == "running" or (run.status == "done" and run.coverage_checked))
+                   and run.quotes_answer and run.structured_reply]
         if earlier:
             return max(earlier, key=lambda run: run.created)
         # The session holds every question of the conversation, so the answer to write is quoted, not "the last one".
@@ -1115,7 +1119,7 @@ class Runner:
 
     def _send_ask_result(self, run, target):
         text = (run.result or "").strip()
-        if run.denials or not reply.safe(text):
+        if run.denials or (run.structured_reply and not run.coverage_checked) or not reply.safe(text):
             return "필요한 권한과 서명, 본문 길이를 확인해 주세요. Slack에 보내지 않았습니다."
         try:
             if target["destination"].get("self") and self.self_dm() != target["destination"]:
@@ -1753,9 +1757,17 @@ class Runner:
                             event["text"] = slack.SETUP if str(event["text"]).endswith(slack.SETUP) else reply.FAILED
                         else:
                             try:
-                                event["text"] = reply.render(event["text"])
-                            except (ValueError, RecursionError):
-                                event.update(ok=False, text=reply.INVALID)
+                                source = ""
+                                if parent and (run.phase == "compose" or (ask_target and ask_target["previous"])
+                                               or (not run.unattended and not slack.LINK.search(run.title)
+                                                   and reply.requested(run.title, parent.structured_reply))):
+                                    source = parent.result
+                                event["text"] = reply.render(event["text"], source=source, checked=True)
+                                run.coverage_checked = True
+                            except (ValueError, RecursionError) as exc:
+                                failure = exc if isinstance(exc, reply.Incomplete) else reply.Incomplete("invalid")
+                                run.reply_error = failure.code
+                                event.update(ok=False, text=reply.NOTICES[failure.code])
                 elif event["kind"] in ("text", "result") and records_sends and not run.unattended and not run.source:
                     text, snapshot = split_view(event["text"])
                     if snapshot and snapshot != run.view:
