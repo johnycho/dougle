@@ -87,29 +87,36 @@ function listBoundary(line: string) {
     || /^(\*{1,2}|__|`).+\1$/.test(text);
 }
 
-function messageLines(text: string) {
+// Slack can flatten an entire numbered list when one item contains a hard break.
+// Join an item's explanation before rendering either clipboard format or the preview.
+function messageLines(text: string, widths?: Map<number, number>) {
   const lines = text.split('\n');
-  let previous: { index: number; depth: number; ordered: boolean } | undefined;
+  const result: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const item = listItem(lines[i]);
-    if (!item) {
-      if (listBoundary(lines[i])) previous = undefined;
-      const fence = lines[i].match(fenceStart)?.[1];
-      if (fence) while (++i < lines.length && !closesFence(lines[i], fence)) { /* keep code verbatim */ }
+    const fence = lines[i].match(fenceStart)?.[1];
+    if (fence) {
+      result.push(lines[i]);
+      while (++i < lines.length) {
+        result.push(lines[i]);
+        if (closesFence(lines[i], fence)) break;
+      }
       continue;
     }
+    const item = listItem(lines[i]);
+    if (!item) { result.push(lines[i]); continue; }
     const { depth, number } = item;
-    const ordered = number !== undefined;
-    if (previous?.depth === depth && previous.ordered === ordered) {
-      for (let j = previous.index + 1; j < i; j++) {
-        if (spaces(lines[j].match(/^[ \t]*/)![0]).length < depth + 2) {
-          lines[j] = ' '.repeat(depth + 2) + lines[j].trimStart();
-        }
-      }
+    if (widths && number) widths.set(depth, Math.max(widths.get(depth) ?? 0, number.length));
+    let end = i + 1;
+    while (end < lines.length && !listItem(lines[end]) && !listBoundary(lines[end])) end++;
+    const next = end < lines.length ? listItem(lines[end]) : null;
+    const siblings = next?.depth === depth && Boolean(next.number) === Boolean(number);
+    let line = lines[i];
+    while (i + 1 < end && (siblings || spaces(lines[i + 1].match(/^[ \t]*/)![0]).length >= depth + 2)) {
+      line = line.trimEnd() + ' ' + lines[++i].trimStart();
     }
-    previous = { index: i, depth, ordered };
+    result.push(line);
   }
-  return lines;
+  return result;
 }
 
 // Markdown readers need real list markers and unescaped line breaks at list boundaries.
@@ -166,7 +173,6 @@ export function slackPasteText(text: string): string {
   return filled.map((line, i) => {
     const next = filled[i + 1];
     if (items.has(i + 1)) {
-      if (items.has(i) && !listItem(next)) return line.trimEnd() + '  ';
       // A list starting above one cannot interrupt a Markdown paragraph.
       if (!items.has(i) && line.trim() && !code[i] && !quote(i) && /^\s*(?!1\.)\d+\./.test(next)) return line + '\n';
       return line;
@@ -181,7 +187,7 @@ export function slackPasteText(text: string): string {
 }
 
 // Preview and rich-text copy share the same nested lists and explicit numbering.
-function clipboardList(lines: string[], start: number) {
+function clipboardList(lines: string[], start: number, widths?: Map<number, number>) {
   const levels: { depth: number; tag: string; next: number }[] = [];
   let html = '';
   const close = () => { html += '</li></' + levels.pop()!.tag + '>'; };
@@ -192,7 +198,8 @@ function clipboardList(lines: string[], start: number) {
     if (!match) {
       if (depth < levels[0].depth + 2 || listBoundary(lines[i])) break;
       while (depth < levels[levels.length - 1].depth + 2) close();
-      html += '<br>' + inline(lines[i].trimStart());
+      // A parent explanation following a nested list stays after that list.
+      html += ' ' + inline(lines[i].trim());
       continue;
     }
     const tag = match.number ? 'ol' : 'ul';
@@ -206,7 +213,9 @@ function clipboardList(lines: string[], start: number) {
     } else {
       if (current?.depth === depth) close();
       const first = number === 1 ? '' : ' start="' + number + '"';
-      html += '<' + tag + first + '><li>';
+      const digits = widths?.get(depth) ?? 0;
+      const padding = digits > 2 ? ` style="padding-inline-start:calc(${digits}ch + 0.85em)"` : '';
+      html += '<' + tag + first + padding + '><li>';
       levels.push({ depth, tag, next: number + 1 });
     }
     html += itemHtml(match.body);
@@ -216,8 +225,11 @@ function clipboardList(lines: string[], start: number) {
 }
 
 // Nonbreaking spaces preserve blank lines on mobile.
-export function slackPasteHtml(text: string): string {
-  const lines = messageLines(text);
+export const slackPasteHtml = (text: string) => messageHtml(text);
+export const slackPreviewHtml = (text: string) => messageHtml(text, new Map());
+
+function messageHtml(text: string, widths?: Map<number, number>): string {
+  const lines = messageLines(text, widths);
   const parts: { html: string; block?: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -231,7 +243,7 @@ export function slackPasteHtml(text: string): string {
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m && m[1]) { parts.push({ html: `<strong>${inline(m[1].replace(/^\*\*|\*\*$/g, ''))}</strong>` }); continue; }
     if (listItem(line)) {
-      const list = clipboardList(lines, i);
+      const list = clipboardList(lines, i, widths);
       parts.push({ html: list.html, block: true });
       i = list.next - 1;
       continue;

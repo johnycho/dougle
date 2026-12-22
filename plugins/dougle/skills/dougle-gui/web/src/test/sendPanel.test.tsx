@@ -192,11 +192,11 @@ describe('Slack send panel copy', () => {
     const text = '*처리 순서*\n1. 작업을 멈춰 주세요.\n2. 담당자에게 요청해 주세요.\n이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n*✦ dougle*';
     await panel({ default: null, destinations: [] }, text);
     fireEvent.click(q('[data-view=preview]'));
-    const second = '담당자에게 요청해 주세요.<br>이미 시작했다면 수량도 알려 주세요.';
+    const second = '담당자에게 요청해 주세요. 이미 시작했다면 수량도 알려 주세요.';
     expect(q('[data-preview] ol > li:nth-child(2)').innerHTML).toBe(second);
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(await read(items[0]['text/html'])).toContain('<li>' + second + '</li><li>다시 만들어 주세요.</li></ol>');
-    expect(await read(items[0]['text/plain'])).toContain('2. 담당자에게 요청해 주세요.  \n   이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n\n**✦ dougle**');
+    expect(await read(items[0]['text/plain'])).toContain('2. 담당자에게 요청해 주세요. 이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n\n**✦ dougle**');
   });
 
   it('puts the Slack text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
@@ -213,6 +213,21 @@ describe('Slack send panel copy', () => {
 });
 
 describe('Slack send panel preview lines', () => {
+  it('shares outside marker space by depth even for skipped numbers and narrow screens', async () => {
+    await panel({ default: null, destinations: [] }, '- 항목\n  - 하위\n3. 시작\n123456789. 끝  \n   설명\n\n**✦ dougle**');
+    fireEvent.click(q('[data-view=preview]'));
+    const lines = q('[data-preview] .slack-lines');
+    const lists = lines.querySelectorAll<HTMLElement>('div > ul, div > ol');
+    expect(lists).toHaveLength(2);
+    for (const list of lists) expect(list.style.paddingInlineStart).toContain('9ch');
+    expect(lines.querySelector('ul ul')?.hasAttribute('style')).toBe(false);
+    expect(lines.querySelector('ol[start="3"] > li[value="123456789"]')?.innerHTML).toBe('끝 설명');
+    const css = (await import('../app.css?raw')).default;
+    expect(css).toMatch(/\.slack-lines ul, \.slack-lines ol\s*\{\s*list-style-position: outside;\s*padding-inline-start:/);
+    expect(css).not.toContain('list-style-position: inside');
+    expect(css).toContain('.slack-lines { overflow-wrap: anywhere;');
+  });
+
   it('shows a blank line as a full empty line, the way Slack shows the message', async () => {
     await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] });
     fireEvent.change(q('textarea[name=text]'), { target: { value: '첫 문단\n\n**소제목**\n- 항목\n\n끝' } });
@@ -227,7 +242,7 @@ it('keeps section spacing and wrapped list items in both the preview and the out
   const text = '안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조치**\n1. 조건이라면\n   확인해 주세요.\n2. 신청해 주세요.\n\n**✦ dougle**';
   const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, text);
   fireEvent.click(q('[data-view=preview]'));
-  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br><ol><li>조건이라면<br>확인해 주세요.</li><li>신청해 주세요.</li></ol>&nbsp;<br>');
+  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br><ol><li>조건이라면 확인해 주세요.</li><li>신청해 주세요.</li></ol>&nbsp;<br>');
   await act(async () => { fireEvent.click(send()); });
   expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
 });

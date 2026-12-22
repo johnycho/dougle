@@ -633,15 +633,19 @@ table.list td.num { margin: 0; font-size: inherit; }
 .slack-head { margin-bottom: 2px; }
 .slack-text p { margin: 0 0 4px; }
 .slack-text h2, .slack-text h3, .slack-text h4 { font-size: 15px; margin: 6px 0 2px; }
-.slack-text ul, .slack-text ol { margin: 2px 0 4px; padding-left: 22px; }
 .slack-text blockquote { margin: 4px 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
 .slack-text code { font-size: 12px; padding: 1px 4px; border-radius: 3px; background: var(--code); }
 .slack-text pre { margin: 4px 0; padding: 8px; border-radius: 4px; background: var(--code); white-space: pre-wrap; }
 /* The preview's lines, one per line as Slack shows them; a blank line is a full empty line. */
 .slack-lines blockquote { margin: 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
 .slack-lines pre, .slack-lines ul, .slack-lines ol { margin: 0; }
-.slack-lines ol { padding-left: 3em; }
-.slack-lines ol[start], .slack-lines ol:has(> li[value]) { list-style-position: inside; padding-left: 0.5em; }
+/* Give bullets and numbers the same gutter, including continuation lines. */
+.slack-lines { overflow-wrap: anywhere; overflow-x: auto; }
+.slack-lines ul, .slack-lines ol {
+  list-style-position: outside;
+  padding-inline-start: calc(2ch + 0.85em);
+  font-variant-numeric: tabular-nums;
+}
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
 .plan h3 { margin: 16px 0 4px; }
@@ -770,6 +774,8 @@ table.pkg-info details ul { margin-top: 4px; }
   .flow .arrow .narrow { display: inline; }
 }
 @media (max-width: 520px) {
+  .slack-avatar { display: none; }
+  .slack-preview { padding: 8px; }
   .search { flex-direction: column; }
   .search button { align-self: flex-start; }
   .result > .row { flex-direction: column; align-items: stretch; }
