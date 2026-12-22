@@ -92,7 +92,7 @@ class _SameSiteRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlparse(newurl).netloc != urllib.parse.urlparse(req.full_url).netloc:
+        if new is not None and urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(req.full_url)[:2]:
             new.remove_header("Authorization")
         return new
 
@@ -317,8 +317,8 @@ def _issue(page: dict, site: str) -> dict:
         "date": match.group(1) if match else None,
         "no": int(match.group(3)) if match and match.group(3) else None,
         "version": version if isinstance(version, int) else 0,
-        "created": str((page.get("history") or {}).get("createdDate") or "")[:40],
-        "updated": str((page.get("version") or {}).get("when") or "")[:40],
+        "created": str(page.get("createdAt") or "")[:40],
+        "updated": str((page.get("version") or {}).get("createdAt") or "")[:40],
         "url": f"{site}/wiki{webui}" if webui.startswith("/") else "",
     }
 
@@ -352,7 +352,9 @@ class Magazine:
 
     def _call(self, config: dict, token: str, path: str, limit: int = MAX_JSON_BYTES) -> bytes:
         auth = base64.b64encode(f"{config['email']}:{token}".encode()).decode()
-        url = path if path.startswith("https://") else config["site"] + path
+        if not path.startswith("/wiki/"):
+            raise MagazineError("confluence_failed", 502)
+        url = config["site"] + path
         return self._get(url, {"Authorization": "Basic " + auth, "Accept": "application/json"}, limit)
 
     def _json(self, config: dict, token: str, path: str) -> dict:
@@ -364,40 +366,65 @@ class Magazine:
             raise MagazineError("confluence_failed", 502)
         return data
 
-    def _fetch_list(self, config: dict, token: str) -> list[dict]:
-        issues, start = [], 0
-        while start < MAX_PAGES:
-            data = self._json(config, token, f"/wiki/rest/api/content/{config['parent']}/child/page"
-                                             f"?limit=100&start={start}&expand=version,history")
-            results = data.get("results") if isinstance(data.get("results"), list) else []
-            issues += [_issue(page, config["site"]) for page in results if isinstance(page, dict) and page.get("id")]
-            if not results or not (data.get("_links") or {}).get("next"):
+    def _results(self, config: dict, token: str, endpoint: str) -> list[dict]:
+        """Keep the opaque cursor query, but only for this site's original collection."""
+        path = endpoint + "?limit=100"
+        seen = set()
+        items = []
+        while len(items) < MAX_PAGES:
+            if path in seen or len(seen) >= MAX_PAGES:
+                raise MagazineError("confluence_failed", 502)
+            seen.add(path)
+            data = self._json(config, token, path)
+            results = data.get("results")
+            if not isinstance(results, list):
+                raise MagazineError("confluence_failed", 502)
+            items.extend(item for item in results if isinstance(item, dict))
+            links = data.get("_links") or {}
+            link = links.get("next") if isinstance(links, dict) else None
+            if not link:
                 break
-            start += len(results)
-        for issue in issues:
+            try:
+                target = urllib.parse.urlsplit(link) if isinstance(link, str) else None
+            except ValueError:
+                raise MagazineError("confluence_failed", 502) from None
+            if (not target or not target.query or target.fragment
+                    or target.path not in ("", endpoint, endpoint.removeprefix("/wiki"))
+                    or (target.scheme or target.netloc) and target[:2] != urllib.parse.urlsplit(config["site"])[:2]):
+                raise MagazineError("confluence_failed", 502)
+            path = endpoint + "?" + target.query
+        return items[:MAX_PAGES]
+
+    def _page(self, config: dict, token: str, page_id: str) -> dict:
+        return self._json(config, token, f"/wiki/api/v2/pages/{page_id}?body-format=storage")
+
+    def _fetch_list(self, config: dict, token: str) -> list[dict]:
+        issues = []
+        for child in self._results(config, token, f"/wiki/api/v2/pages/{config['parent']}/children"):
+            page_id = str(child.get("id") or "")
+            if not re.fullmatch(r"[0-9]{1,20}", page_id):
+                continue
+            # v2 children have no version. Read it and the signature together on each list refresh.
+            page = self._page(config, token, page_id)
+            issue = _issue(child | page, config["site"])
+            if issue["id"] != page_id or issue["version"] < 1:
+                raise MagazineError("confluence_failed", 502)
             if issue["no"] is None:
-                issue["no"] = self._number(config, token, issue)
+                key = (page_id, issue["version"])
+                if key not in self._numbers:
+                    body = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
+                    match = _SIGNATURE.search(html.unescape(re.sub(r"<[^>]+>", "", body[:20000])))
+                    self._numbers[key] = int(match.group(1)) if match else None
+                issue["no"] = self._numbers[key]
+            issues.append(issue)
         # Newest first: the date in the title, then when the page was made.
         return sorted(issues, key=lambda i: (i["date"] or "", i["created"]), reverse=True)
-
-    def _number(self, config: dict, token: str, issue: dict) -> int | None:
-        """The issue number from the page's signature ("✦ dougle 매거진 3호 · 2026-12-13"), read once per version."""
-        key = (issue["id"], issue["version"])
-        if key not in self._numbers:
-            try:
-                page = self._json(config, token, f"/wiki/rest/api/content/{issue['id']}?expand=body.storage")
-                body = str(((page.get("body") or {}).get("storage") or {}).get("value") or "")
-                match = _SIGNATURE.search(html.unescape(re.sub(r"<[^>]+>", "", body[:20000])))
-                self._numbers[key] = int(match.group(1)) if match else None
-            except MagazineError:
-                return None  # not kept: asked again on the next list
-        return self._numbers[key]
 
     def _fetch_next(self, config: dict, token: str) -> dict | None:
         """The parent page's announcement of the next issue; None without one or when it cannot be read (the list
         stays, only the announcement is hidden)."""
         try:
-            page = self._json(config, token, f"/wiki/rest/api/content/{config['parent']}?expand=body.storage")
+            page = self._page(config, token, config["parent"])
         except MagazineError:
             return None
         storage = ((page.get("body") or {}).get("storage") or {}).get("value")
@@ -484,16 +511,16 @@ class Magazine:
         config, token, reason = self._connection()
         if reason:
             raise MagazineError(reason, 503)
-        data = self._json(config, token, f"/wiki/rest/api/content/{found['id']}/child/attachment?limit=100")
-        names = [a for a in data.get("results") or [] if isinstance(a, dict)
-                 and str(a.get("title") or "").lower().endswith(".html")]
+        attachments = self._results(config, token, f"/wiki/api/v2/pages/{found['id']}/attachments")
+        names = [a for a in attachments if str(a.get("title") or "").lower().endswith(".html")]
         if not names:
             raise MagazineError("magazine_html_missing", 404)
         names.sort(key=lambda a: not str(a.get("title")).startswith(found["date"] or "\0"))
-        link = str((names[0].get("_links") or {}).get("download") or "")
-        if not link.startswith("/"):
+        link = str(names[0].get("downloadLink") or "")
+        if not link.startswith("/") or link.startswith("//"):
             raise MagazineError("magazine_html_missing", 404)
-        return self._call(config, token, "/wiki" + link, MAX_ISSUE_BYTES)
+        path = link if link.startswith("/wiki/") else "/wiki" + link
+        return self._call(config, token, path, MAX_ISSUE_BYTES)
 
     def html(self, page_id: str) -> bytes:
         """The issue's attached HTML, downloaded again only when the page has a new version; the last copy when

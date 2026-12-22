@@ -46,7 +46,12 @@ ISSUE = """<!doctype html><html lang="ko"><head><meta charset="utf-8"><style>.di
 
 
 # The parent page's body as the magazine automation writes it (Confluence storage format).
-PARENT_URL = f"{SITE}/wiki/rest/api/content/{PARENT}?expand=body.storage"
+PAGES = f"{SITE}/wiki/api/v2/pages"
+PARENT_URL = f"{PAGES}/{PARENT}?body-format=storage"
+CHILDREN = f"{PAGES}/{PARENT}/children?limit=100"
+ATTACHMENTS = f"{PAGES}/101/attachments?limit=100"
+DOWNLOAD = "/rest/api/content/101/child/attachment/att123/download"
+HTML_URL = f"{SITE}/wiki{DOWNLOAD}"
 PARENT_BODY = (
     "<p>RMS 기능을 실제 화면과 함께 소개하는 매거진입니다.</p>"
     "<h2>발행한 매거진</h2><ac:structured-macro ac:name=\"children\" ac:schema-version=\"2\">"
@@ -60,8 +65,8 @@ NEXT = {"title": "입고 예정은 언제 확정되나요?", "description": "«�
 
 
 def page(pid, title, version, created, webui=None):
-    return {"id": pid, "title": title, "version": {"number": version, "when": created},
-            "history": {"createdDate": created}, "_links": {"webui": webui or f"/spaces/S/pages/{pid}/x"}}
+    return {"id": pid, "title": title, "version": {"number": version, "createdAt": created},
+            "createdAt": created, "_links": {"webui": webui or f"/spaces/S/pages/{pid}/x"}}
 
 
 def body(no, date):
@@ -79,11 +84,18 @@ class FakeConfluence:
         self.set_pages()
 
     def set_pages(self):
-        self.answers[f"{SITE}/wiki/rest/api/content/{PARENT}/child/page?limit=100&start=0&expand=version,history"] = {
-            "results": [page("101", "2026-12-11 재고실사: 장부 수량과 실제 수량", self.versions["101"], "2026-12-11T09:10:00.000Z"),
-                        page("102", "2026-12-12 입고 CAPA 예약: 미리 확보 (3호)", self.versions["102"], "2026-12-12T09:10:00.000Z"),
-                        page("103", "회의록", 1, "2026-12-10T09:10:00.000Z")],
-            "_links": {}}
+        pages = [
+            page("101", "2026-12-11 재고실사: 장부 수량과 실제 수량", self.versions["101"], "2026-12-11T09:10:00.000Z")
+            | body(1, "2026-12-11"),
+            page("102", "2026-12-12 입고 CAPA 예약: 미리 확보 (3호)", self.versions["102"], "2026-12-12T09:10:00.000Z")
+            | body(2, "2026-12-12"),
+            page("103", "회의록", 1, "2026-12-10T09:10:00.000Z") | {"body": {"storage": {"value": "<p>회의</p>"}}},
+        ]
+        self.answers[CHILDREN] = {"results": [
+            {"id": item["id"], "title": item["title"], "status": "current", "spaceId": "7", "childPosition": n}
+            for n, item in enumerate(pages)]}
+        for item in pages:
+            self.answers[f"{PAGES}/{item['id']}?body-format=storage"] = item
 
     def __call__(self, url, headers, limit):
         self.calls.append((url, headers))
@@ -103,13 +115,11 @@ class FakeConfluence:
 @pytest.fixture
 def confluence(tmp_path):
     fake = FakeConfluence()
-    fake.answers[f"{SITE}/wiki/rest/api/content/101?expand=body.storage"] = body(1, "2026-12-11")
-    fake.answers[f"{SITE}/wiki/rest/api/content/103?expand=body.storage"] = {"body": {"storage": {"value": "<p>회의</p>"}}}
-    fake.answers[f"{SITE}/wiki/rest/api/content/101/child/attachment?limit=100"] = {"results": [
-        {"title": "diagram-1.png", "_links": {"download": "/download/attachments/101/diagram-1.png"}},
-        {"title": "2026-12-10_old.html", "_links": {"download": "/download/attachments/101/old.html"}},
-        {"title": "2026-12-11_재고실사.html", "_links": {"download": "/download/attachments/101/new.html"}}]}
-    fake.answers[f"{SITE}/wiki/download/attachments/101/new.html"] = ISSUE.encode()
+    fake.answers[ATTACHMENTS] = {"results": [
+        {"title": "diagram-1.png", "downloadLink": "/download/attachments/101/diagram-1.png"},
+        {"title": "2026-12-10_old.html", "downloadLink": "/download/attachments/101/old.html"},
+        {"title": "2026-12-11_재고실사.html", "downloadLink": DOWNLOAD}]}
+    fake.answers[HTML_URL] = ISSUE.encode()
     fake.answers[f"{SITE}/wiki/download/attachments/101/old.html"] = b"<p>old</p>"
     fake.answers[PARENT_URL] = {"body": {"storage": {"value": PARENT_BODY}}}
     (tmp_path / CONFIG_NAME).write_text(json.dumps({"site": SITE, "parent": PARENT, "email": EMAIL}), encoding="utf-8")
@@ -204,23 +214,60 @@ def test_lists_the_child_pages_newest_first_with_number_date_and_address(tmp_pat
     assert headers["Authorization"] == "Basic " + base64.b64encode(f"{EMAIL}:secret-token".encode()).decode()
     assert "secret-token" not in json.dumps(state)
     # The number of a page whose title has none comes from its signature; 102's title already says it.
-    assert f"{SITE}/wiki/rest/api/content/102?expand=body.storage" not in confluence.urls()
+    assert confluence.urls().count(f"{PAGES}/102?body-format=storage") == 1
+    assert state["issues"][0]["created"] == state["issues"][0]["updated"] == "2026-12-12T09:10:00.000Z"
+
+
+@pytest.mark.parametrize("prefix", ["", "/wiki", SITE + "/wiki"])
+def test_cursor_pagination_preserves_query_and_prefers_dated_attachment(tmp_path, confluence, prefix):
+    for url in (CHILDREN, ATTACHMENTS):
+        first = confluence.answers[url]
+        path = url.removeprefix(SITE + "/wiki") + "&cursor=a%2Fb%3D"
+        first["_links"] = {"next": prefix + path}
+        confluence.answers[SITE + "/wiki" + path] = {"results": [first["results"].pop()]}
+    mag = magazine(tmp_path, confluence)
+    assert len(mag.overview()["issues"]) == 3
+    assert mag.html("101") == ISSUE.encode()
+
+
+@pytest.mark.parametrize("link", ["https://other.invalid/wiki/api/v2/pages/6000/children?cursor=x",
+                                  "//other.invalid/?cursor=x", "?limit=100", "/wiki/api/v2/pages/999/children?cursor=x"])
+def test_invalid_or_cyclic_cursor_never_leaves_the_collection(tmp_path, confluence, link):
+    confluence.answers[CHILDREN]["_links"] = {"next": link}
+    assert magazine(tmp_path, confluence).overview()["error"] == "confluence_failed"
+    assert confluence.urls() == [CHILDREN]
+
+
+@pytest.mark.parametrize("link", ["https://other.invalid/file", "//other.invalid/file"])
+def test_external_download_never_receives_credentials(tmp_path, confluence, link):
+    confluence.answers[ATTACHMENTS]["results"][-1]["downloadLink"] = link
+    with pytest.raises(MagazineError, match="magazine_html_missing"):
+        magazine(tmp_path, confluence).html("101")
+    assert confluence.urls()[-1] == ATTACHMENTS
+
+
+def test_detail_failure_preserves_previous_list(tmp_path, confluence):
+    mag = magazine(tmp_path, confluence)
+    previous = mag.overview()["issues"]
+    confluence.answers[f"{PAGES}/101?body-format=storage"] = MagazineError("confluence_unreachable", 502)
+    state = mag.overview(force=True)
+    assert state["stale"] and state["issues"] == previous and state["error"] == "confluence_unreachable"
 
 
 def test_a_header_without_a_number_lists_the_issue_by_date_and_title(tmp_path, confluence):
     # The magazine header is now "✦ dougle 매거진 · <date>" (no number): the issue is listed as before, "no" is None,
-    # and the page is not asked again while its version stays.
+    # and the signature is read from the same response as the version.
     numberless = {"body": {"storage": {"value": "<ac:structured-macro><p><strong>✦ dougle 매거진</strong> · 2026-12-11</p>"}}}
-    confluence.answers[f"{SITE}/wiki/rest/api/content/101?expand=body.storage"] = numberless
+    confluence.answers[f"{PAGES}/101?body-format=storage"].update(numberless)
     mag = magazine(tmp_path, confluence)
     issues = mag.overview()["issues"]
     assert [(i["id"], i["no"], i["date"], i["title"]) for i in issues] == [
         ("102", 3, "2026-12-12", "입고 CAPA 예약: 미리 확보"),
         ("101", None, "2026-12-11", "재고실사: 장부 수량과 실제 수량"),
         ("103", None, None, "회의록")]
-    asked = confluence.urls().count(f"{SITE}/wiki/rest/api/content/101?expand=body.storage")
+    asked = confluence.urls().count(f"{PAGES}/101?body-format=storage")
     mag.overview(force=True)
-    assert confluence.urls().count(f"{SITE}/wiki/rest/api/content/101?expand=body.storage") == asked == 1
+    assert confluence.urls().count(f"{PAGES}/101?body-format=storage") == asked + 1 == 2
     # The issue still opens and is found by its words.
     assert b"<article>" in mag.html("101")
     assert [i["id"] for i in mag.search("재고실사")["issues"]] == ["101"]
@@ -236,10 +283,10 @@ def test_the_list_is_kept_for_a_minute_and_a_number_while_the_version_stays(tmp_
     assert len(confluence.calls) == first
     clock.now += 2
     mag.overview()
-    # The list and the parent page's announcement again, but not the signature of a page whose version did not change.
-    assert confluence.urls()[first:] == [confluence.urls()[0], PARENT_URL]
+    # Only details expose versions, so refresh them together with the list.
+    assert confluence.urls()[first:] == confluence.urls()[:first]
     mag.overview(force=True)
-    assert len(confluence.calls) == first + 4
+    assert len(confluence.calls) == first * 3
 
 
 def test_when_confluence_fails_the_last_list_is_shown_with_the_error(tmp_path, confluence):
@@ -337,7 +384,7 @@ def test_the_list_route_gives_the_announcement(mag_server):
 # ---- search ---------------------------------------------------------------------------------------------------
 def test_the_search_matches_every_word_in_the_title_or_the_words_of_the_attached_html(tmp_path, confluence):
     mag = magazine(tmp_path, confluence)
-    downloads = lambda: confluence.urls().count(f"{SITE}/wiki/download/attachments/101/new.html")  # noqa: E731
+    downloads = lambda: confluence.urls().count(HTML_URL)  # noqa: E731
     # "관계도" and "rms" are in issue 101's attached HTML (a caption, a diagram's text), not in its title.
     found = mag.search("RMS  관계도")
     assert [i["id"] for i in found["issues"]] == ["101"]
@@ -361,7 +408,7 @@ def test_the_search_matches_every_word_in_the_title_or_the_words_of_the_attached
     assert downloads() == 1 and mag._html == {}
     confluence.versions["101"] = 2
     confluence.set_pages()
-    confluence.answers[f"{SITE}/wiki/download/attachments/101/new.html"] = "<p>새 판: 실사 마감</p>".encode()
+    confluence.answers[HTML_URL] = "<p>새 판: 실사 마감</p>".encode()
     assert [i["id"] for i in mag.search("마감", force=True)["issues"]] == ["101"]
     assert downloads() == 2
     # No words: the whole list.
@@ -372,7 +419,7 @@ def test_an_opened_issue_gives_its_words_without_a_new_download(tmp_path, conflu
     mag = magazine(tmp_path, confluence)
     mag.html("101")
     assert [i["id"] for i in mag.search("재고실사 목록")["issues"]] == ["101"]
-    assert confluence.urls().count(f"{SITE}/wiki/download/attachments/101/new.html") == 1
+    assert confluence.urls().count(HTML_URL) == 1
 
 
 def test_the_list_route_searches_with_q(mag_server):
@@ -395,7 +442,7 @@ def test_an_issue_shows_its_attached_html_with_the_sandbox_policy(mag_server):
     assert policy["sandbox"].split() == ["allow-same-origin", "allow-popups", "allow-popups-to-escape-sandbox"]
     assert (policy["default-src"], policy["img-src"], policy["frame-ancestors"]) == ("'none'", "data:", "'self'")
     # The .html attachment named after the issue's date, not an older one or a picture.
-    assert f"{SITE}/wiki/download/attachments/101/new.html" in confluence.urls()
+    assert HTML_URL in confluence.urls()
     assert f"{SITE}/wiki/download/attachments/101/old.html" not in confluence.urls()
     # The frame sends no header: the token comes in the query.
     assert request(app, "GET", "/api/magazine/101", token=None)[0] == 401
@@ -406,17 +453,16 @@ def test_an_issue_is_downloaded_again_only_for_a_new_version_and_kept_when_confl
     app, confluence, clock = mag_server
     request(app, "GET", "/api/magazine/101")
     request(app, "GET", "/api/magazine/101")
-    downloads = lambda: confluence.urls().count(f"{SITE}/wiki/download/attachments/101/new.html")  # noqa: E731
+    downloads = lambda: confluence.urls().count(HTML_URL)  # noqa: E731
     assert downloads() == 1
     confluence.versions["101"] = 2
     confluence.set_pages()
-    confluence.answers[f"{SITE}/wiki/rest/api/content/101?expand=body.storage"] = body(1, "2026-12-11")
     clock.now += LIST_SECONDS + 1
     assert request(app, "GET", "/api/magazine/101")[0] == 200
     assert downloads() == 2
     confluence.versions["101"] = 3
     confluence.set_pages()
-    confluence.answers[f"{SITE}/wiki/download/attachments/101/new.html"] = MagazineError("confluence_unreachable", 502)
+    confluence.answers[HTML_URL] = MagazineError("confluence_unreachable", 502)
     clock.now += LIST_SECONDS + 1
     assert request(app, "GET", "/api/magazine/101")[:2] == (200, ISSUE.encode())
 
@@ -434,8 +480,8 @@ def test_only_issues_of_the_list_are_served(mag_server, path, answer):
 
 def test_an_issue_without_an_html_attachment(mag_server):
     app, confluence, _ = mag_server
-    confluence.answers[f"{SITE}/wiki/rest/api/content/103/child/attachment?limit=100"] = {"results": [
-        {"title": "a.png", "_links": {"download": "/download/attachments/103/a.png"}}]}
+    confluence.answers[f"{PAGES}/103/attachments?limit=100"] = {"results": [
+        {"title": "a.png", "downloadLink": "/download/attachments/103/a.png"}]}
     assert request(app, "GET", "/api/magazine/103")[:2] == (404, {"error": "magazine_html_missing"})
 
 
