@@ -22,6 +22,24 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.strip().replace("\r\n", "\n").encode()).hexdigest()
 
 
+def read_hook(tool: str, requested: dict) -> dict:
+    threads = [[channel, ts, url] for (channel, ts), url in requested.items()]
+    command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), tool, json.dumps(threads)])
+    return {"PreToolUse": [{"matcher": f"^{tool}$", "hooks": [{"type": "command", "command": command,
+                                                               "onFailure": "block"}]}]}
+
+
+def matches_read(event, tool, threads):
+    data = event.get("tool_input")
+    if event.get("tool_name") != tool or not isinstance(data, dict):
+        return False
+    ids = [data[k] for k in ("channel", "channel_id") if k in data]
+    times = [data[k] for k in ("thread_ts", "message_ts", "ts") if k in data]
+    urls = [data[k] for k in ("thread_url", "message_url", "permalink", "url") if k in data]
+    return any((ids == [channel] and times == [ts] and not urls)
+               or (urls == [url] and not ids and not times) for channel, ts, url in threads)
+
+
 def delivery_hook(tool: str, targets: list[dict], claims: Path) -> dict:
     approved = [{"channel": target["channel"], "thread_ts": target["thread_ts"], "body": digest(target["text"]),
                  "key": target["key"]} for target in targets]
@@ -64,17 +82,21 @@ def matches_delivery(event: dict, tool: str, claims: Path, approved: list[dict])
 
 
 if __name__ == "__main__":
+    reading = len(sys.argv) == 3
     try:
         event = json.load(sys.stdin)
-        _, name, directory, targets = sys.argv
-        valid = matches_delivery(event, name, Path(directory), json.loads(targets))
+        if reading:
+            valid = matches_read(event, sys.argv[1], json.loads(sys.argv[2]))
+        else:
+            _, name, directory, targets = sys.argv
+            valid = matches_delivery(event, name, Path(directory), json.loads(targets))
     except (AttributeError, KeyError, ValueError, TypeError, OSError):
         valid = False
     # On a match leave the normal connector permissions in force.
     if not valid:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": "✦ dougle 서명이 포함된 미리보기와 일치하는 메시지만 보낼 수 있습니다.",
+            "permissionDecisionReason": "질문에 지정된 스레드만 읽을 수 있습니다." if reading else "✦ dougle 서명이 포함된 미리보기와 일치하는 메시지만 보낼 수 있습니다.",
         }}))
     else:
         print("{}")

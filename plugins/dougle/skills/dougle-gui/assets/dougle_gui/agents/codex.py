@@ -132,14 +132,9 @@ class CodexAdapter:
                 result = event.get("result") or {}
                 if request_id == 1:
                     send({"method": "initialized"})
-                    if interaction.get("check_slack"):
+                    if interaction.get("check_slack") and not interaction.get("retry_without_apps"):
                         try:
                             links = slack.threads(interaction.get("question", ""))
-                            if links and not interaction.get("qna") and not approve(
-                                "Slack 원문과 답글 조회", {"링크": list(links.values())}
-                            ):
-                                yield AgentEvent("result", {"is_error": True, "result": "Slack 스레드 조회를 취소했습니다."})
-                                return
                             interaction["prompt"] += slack.context(process, interaction["cwd"], links, interaction["mcp"])
                         except (ValueError, KeyError, TypeError, AttributeError, OSError, RecursionError):
                             yield AgentEvent("result", {"is_error": True, "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
@@ -185,7 +180,8 @@ class CodexAdapter:
                             or set(sandbox.get("writableRoots", ())) - {*roots, interaction["cwd"]}):
                         yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
                         return
-                    yield AgentEvent("session", {"session_id": thread})
+                    if not interaction.get("check_slack"):
+                        yield AgentEvent("session", {"session_id": thread})
                     if interaction.get("check_slack") or interaction.get("publish"):
                         request(4, "mcpServerStatus/list", {"threadId": thread})
                     elif policy == "never":
@@ -206,6 +202,16 @@ class CodexAdapter:
                                 "공유 세션에서 외부 MCP 도구를 끄지 못했습니다. 외부 MCP를 끈 CODEX_HOME으로 다시 시작해 주세요."})
                             return
                         cursor = result.get("nextCursor")
+                        # Some app-server versions still expose connector tools after per-app overrides.
+                        # Retry only before a turn, in a fresh process so resume cannot reuse a loaded thread.
+                        if (interaction.get("check_slack") and not interaction.get("retry_without_apps")
+                                and isinstance(servers, list) and cursor not in pages
+                                and any(srv.get("name") == "codex_apps" and any(
+                                    "slack" in key.lower() for key in srv.get("tools") or {}) for srv in servers)):
+                            interaction["retry_without_apps"] = True
+                            interaction["mcp"]["features.apps"] = False
+                            yield AgentEvent("retry_without_apps", {})
+                            return
                         if (not isinstance(result.get("data"), list)
                                 or any("slack" in srv.get("name", "").lower() and srv.get("tools")
                                        or any("slack" in key.lower() for key in srv.get("tools") or {}) for srv in servers)
@@ -219,6 +225,8 @@ class CodexAdapter:
                     if not interaction.get("qna") and policy != "never" and not has_question_tool:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
                         return
+                    if interaction.get("check_slack"):
+                        yield AgentEvent("session", {"session_id": thread})
                     start_turn()
                 continue
             if not thread or params.get("threadId") != thread:

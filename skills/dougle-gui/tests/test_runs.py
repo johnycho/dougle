@@ -1,4 +1,6 @@
 import json
+import shlex
+import subprocess
 import time
 
 import pytest
@@ -10,6 +12,7 @@ from dougle_gui.runs import (
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
+    SLACK_READ_TOOL,
     SLACK_WRITE_NOTE,
     SLACK_WRITE_TOOLS,
     Run,
@@ -712,3 +715,19 @@ def test_claude_investigation_is_separate_from_text_and_slack(fake_claude, tmp_p
     assert "private-scene" not in json.dumps(run.events)
     assert split_view("답변\n@@dougle-view NOT_JSON") == ("답변", None)
     assert split_view("답변\n@@dougle-view " + "x" * 33000) == ("답변", None)
+
+def test_claude_thread_read_is_scoped_to_question(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    first = wait(runner.start("ask", "https://test.slack.com/archives/C1234567/p1700000000000001"))
+    argv = calls()[0]
+    assert SLACK_READ_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
+    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
+    assert hook["matcher"] == f"^{SLACK_READ_TOOL}$"
+    for channel in ("C1234567", "COTHER01"):
+        payload = {"tool_name": SLACK_READ_TOOL, "tool_input": {"channel_id": channel, "message_ts": "1700000000.000001"}}
+        result = subprocess.run(shlex.split(hook["hooks"][0]["command"]), input=json.dumps(payload),
+                                capture_output=True, text=True, check=True)
+        assert ("deny" in result.stdout) == (channel == "COTHER01")
+    wait(runner.compose_slack(first.id))
+    assert SLACK_READ_TOOL in calls()[-1][calls()[-1].index("--disallowedTools") + 1]

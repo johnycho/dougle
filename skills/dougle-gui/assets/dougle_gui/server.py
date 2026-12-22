@@ -105,6 +105,7 @@ class App:
         self.remote_https = remote_https
         self._cli_versions: dict[str, tuple[str, str, float]] = {}
         self.destinations = Destinations(home)
+        self.runner.self_dm = lambda: qna.owner(self.destinations)
         self.home = Path(home) if home else None
 
     def hosts(self) -> set[str]:
