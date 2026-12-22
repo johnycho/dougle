@@ -52,3 +52,9 @@ describe('table cell tokens', () => {
     expect(div.querySelector('td')?.textContent).toBe('org/repo x');
   });
 });
+
+it.each(['안녕하세요. 안내드립니다.', '안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.'])(
+  'keeps wrapped signed replies in the same list for %s', opening => {
+    const body = markdown(opening + '\n\n**조치**\n1. 조건이라면\n   확인해 주세요.\n2. 신청해 주세요.\n\n**✦ dougle**');
+    expect(body).toContain('<ol><li>조건이라면<br>확인해 주세요.</li><li>신청해 주세요.</li></ol>');
+  });

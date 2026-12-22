@@ -208,3 +208,12 @@ describe('Slack send panel preview lines', () => {
     expect(q('[data-preview] .slack-text p')).toBeNull();
   });
 });
+
+it('keeps section spacing and wrapped list items in both the preview and the outgoing payload', async () => {
+  const text = '안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조치**\n1. 조건이라면\n   확인해 주세요.\n2. 신청해 주세요.\n\n**✦ dougle**';
+  const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, text);
+  fireEvent.click(q('[data-view=preview]'));
+  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br>1. 조건이라면<br>   확인해 주세요.<br>2. 신청해 주세요.<br>&nbsp;<br>');
+  await act(async () => { fireEvent.click(send()); });
+  expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
+});

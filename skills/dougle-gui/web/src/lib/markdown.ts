@@ -30,6 +30,7 @@ export function inline(text: string): string {
 export function markdownBody(src: string | null | undefined): string {
   const lines = String(src || '').replace(/\r\n/g, '\n').split('\n');
   const out: string[] = [];
+  const signedReply = /^안녕하세요[.,] /.test(lines[0]) && lines[lines.length - 1] === '**✦ dougle**';
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -58,9 +59,9 @@ export function markdownBody(src: string | null | undefined): string {
       const items: string[] = [];
       // A change between numbered and bulleted items starts a new list, as Slack shows it.
       while (i < lines.length && (ordered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/).test(lines[i])) {
-        let item = lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, '');
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i])) item += ' ' + lines[i++].trim();
-        items.push(`<li>${inline(item)}</li>`);
+        const item = [lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, '')];
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*([-*]|\d+\.)\s+/.test(lines[i])) item.push(lines[i++].trim());
+        items.push(`<li>${signedReply ? item.map(inline).join('<br>') : inline(item.join(' '))}</li>`);
       }
       out.push(ordered ? `<ol>${items.join('')}</ol>` : `<ul>${items.join('')}</ul>`);
       continue;

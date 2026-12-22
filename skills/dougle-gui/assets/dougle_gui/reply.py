@@ -16,6 +16,19 @@ else:
 REFERENCES = Path(__file__).resolve().parents[3] / "dougle-ask/references"
 
 
+def _reply_format() -> tuple[str, str]:
+    try:
+        shared = (REFERENCES / "questioner-reply.md").read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError("questioner-reply.md") from exc
+    if not shared.startswith("# Questioner reply format\n") or not shared.endswith(slack_signature.SIGNATURE):
+        raise ValueError("questioner-reply.md")
+    greetings = re.findall(r"^- 첫 줄은 `([^`\n]+)`", shared, re.MULTILINE)
+    if len(greetings) != 1 or not greetings[0].strip():
+        raise ValueError("questioner-reply.md")
+    return shared, greetings[0]
+
+
 def instructions():
     root = REFERENCES
     protocol = (root / "organization.md").read_text(encoding="utf-8")
@@ -26,9 +39,7 @@ def instructions():
         if not section:
             raise ValueError(heading)
         sections.append(marker + section)
-    shared = (root / "questioner-reply.md").read_text(encoding="utf-8").strip()
-    if not shared.startswith("# Questioner reply format\n") or not shared.endswith(slack_signature.SIGNATURE):
-        raise ValueError("questioner-reply.md")
+    shared, _ = _reply_format()
     sections.append(shared)
     return "\n" + "\n\n".join(sections) + "\n"
 
@@ -39,9 +50,11 @@ FAILED = "질문자용 답변을 작성하지 못했습니다. Slack에 보내�
 INSTRUCTION = """
 [DOUGLE_GUI_REPLY_V1]
 이번 실행에서 최종 문안만 GUI가 완성합니다. 모델의 최종 출력은 아래 구조의 JSON 객체 하나입니다.
-{"conclusion":"원인과 결론","findings":{"title":"확인 결과","items":["확인한 항목"]},"steps":{"title":"해결 방법","items":["처리 단계"]},"note":{"title":"참고 사항","body":"주의사항과 조회 기준일"}}
-conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. findings, steps, note 중 내용이 없는 섹션은 키를 생략하세요.
-제목은 실제 내용에 맞게 쓰세요. items는 비어 있지 않은 문자열 배열입니다. 각 값은 한 줄로 쓰세요.
+{"conclusion":"결론","sections":[{"title":"대상별 조건","type":"bullets","items":["조건"]},{"title":"처리 순서","type":"numbered","items":["단계"]},{"title":"예외","type":"paragraph","body":"예외 사항"}]}
+conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. sections는 필요한 섹션을 표시할 순서대로 담는 배열입니다.
+예시의 개수·순서·제목에 맞출 필요는 없습니다. 같은 type을 여러 번 사용할 수 있습니다.
+각 섹션에 title과 type을 지정하세요. bullets와 numbered에는 비어 있지 않은 문자열 배열 items를, paragraph에는 문자열 body를 쓰세요.
+각 문자열은 한 줄로 쓰세요.
 예시 문구를 복사하지 마세요. 인사, Markdown 제목 장식, 불릿, 번호, 서명은 GUI가 붙이므로 값에 쓰지 마세요.
 발송 안내나 JSON 밖의 설명을 넣지 마세요.
 다른 스킬의 완성 문안·서명 출력 지침보다 이 출력 형식을 우선하세요. 직접 전송하지 마세요.
@@ -109,34 +122,94 @@ def _line(value, *, title=False):
     return value
 
 
+# Wrap only at existing spaces. Skip quoted text, markup, addresses and parenthesized labels.
+BOUNDARY = re.compile(
+    QUOTED.pattern + r"|https?://\S+|\*\*[^*]+\*\*|\([^()]*\)|\[[^\]]*\]"
+    r"|(?P<sentence>[가-힣][.!?])(?= )"
+    r"|(?P<clause>,|지만|으므로|때문에|경우에는|경우|시면|되면|라면|다면|하면|으면|하고|하며|되고|되며|있으며|없으며)(?= )"
+)
+
+
+def _wrap(value: str, marker: str = "") -> str:
+    """Prefer whole sentences. Leave a long phrase intact if no natural break is available."""
+    lines = []
+    start = 0
+    clauses = []
+
+    def finish(end):
+        nonlocal start
+        while end - start > 48:
+            choices = [pos for pos in clauses if start + 12 <= pos <= end - 10]
+            if not choices:
+                break
+            cut = min(choices, key=lambda pos: abs(pos - start - 36))
+            lines.append(value[start:cut])
+            start = cut + 1
+        lines.append(value[start:end])
+        start = end + 1
+        clauses.clear()
+
+    for match in BOUNDARY.finditer(value):
+        if not match.lastgroup or re.match(r"\s*(?:\d+[.)]|[-*+])\s", value[match.end() + 1:]):
+            continue
+        if match.lastgroup == "sentence":
+            finish(match.end())
+        else:
+            clauses.append(match.end())
+    finish(len(value))
+    return marker + ("\n" + " " * len(marker)).join(lines)
+
+
+def _sections(data: dict) -> list:
+    if "sections" in data:
+        if data.keys() != {"conclusion", "sections"} or not isinstance(data["sections"], list):
+            raise ValueError
+        return data["sections"]
+
+    # Older and resumed turns can still return the original three optional fields.
+    legacy = {"findings": "bullets", "steps": "numbered", "note": "paragraph"}
+    if data.keys() - {"conclusion", *legacy}:
+        raise ValueError
+    sections = []
+    for key, style in legacy.items():
+        section = data.get(key)
+        if section is None:
+            continue
+        if not isinstance(section, dict) or "type" in section:
+            raise ValueError
+        sections.append({**section, "type": style})
+    return sections
+
+
 def render(raw: str) -> str:
     """Return a signed Markdown reply or reject the entire draft without echoing its contents."""
     if not isinstance(raw, str):
         raise ValueError
     data = json.loads(raw, object_pairs_hook=_object)
-    if not isinstance(data, dict) or data.keys() - {"conclusion", "findings", "steps", "note"}:
+    if not isinstance(data, dict):
         raise ValueError
-    parts = ["안녕하세요. " + _line(data.get("conclusion"))]
-    for key in ("findings", "steps", "note"):
-        section = data.get(key)
-        if section is None:
-            continue
-        field = "body" if key == "note" else "items"
-        if not isinstance(section, dict) or section.keys() != {"title", field}:
+    _, greeting = _reply_format()
+    parts = [greeting + "\n" + _wrap(_line(data.get("conclusion")))]
+    for section in _sections(data):
+        if not isinstance(section, dict) or section.get("type") not in ("bullets", "numbered", "paragraph"):
+            raise ValueError
+        style = section["type"]
+        field = "body" if style == "paragraph" else "items"
+        if section.keys() != {"title", "type", field}:
             raise ValueError
         title = _line(section["title"], title=True)
-        parts.append(f"**{title}**")
-        if key == "note":
-            parts.append(_line(section["body"]))
+        heading = f"**{title}**\n"
+        if style == "paragraph":
+            parts.append(heading + _wrap(_line(section["body"])))
             continue
         items = section["items"]
         if not isinstance(items, list) or not items or ("둘 중 하나" in title and len(items) != 2):
             raise ValueError
         lines = []
         for index, item in enumerate(items, 1):
-            marker = "-" if key == "findings" else f"{index}."
-            lines.append(f"{marker} {_line(item)}")
-        parts.append("\n".join(lines))
+            marker = "-" if style == "bullets" else f"{index}."
+            lines.append(_wrap(_line(item), marker + " "))
+        parts.append(heading + "\n".join(lines))
     text = "\n\n".join([*parts, slack_signature.SIGNATURE])
     if not safe(text):
         raise ValueError

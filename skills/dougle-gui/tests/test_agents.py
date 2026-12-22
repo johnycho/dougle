@@ -556,7 +556,7 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     composing = app.runner.runs[compose["id"]]
     assert status == 201 and compose["phase"] == "compose" and compose["agent"] == "codex"
     wait(composing, lambda: composing.closed)
-    assert composing.result == "안녕하세요. 격리 DM입니다.\n\n**✦ dougle**"
+    assert composing.result == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     dm = add_destinations(app)["내 DM"]
     payload = {"destinations": [dm], "text": composing.result}
     assert not ask.summary()["sends"]
@@ -657,7 +657,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     assert request(app, "GET", "/api/gui/instance")[1]["qna_single_ask"] is True
     assert not manual.exists()
     assert response["agent"] == agent
-    assert response["text"] == "안녕하세요. 격리 DM입니다.\n\n**✦ dougle**"
+    assert response["text"] == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
     assert app.runner.agent.name == "codex"
     for key in ("ask_run", "compose_run"):
@@ -697,7 +697,7 @@ def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, failure):
     body = dict(QNA, agent="claude")
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["agent"] == "codex"
-    assert response["link"] == DM_LINK and response["text"] == "안녕하세요. 격리 DM입니다.\n\n**✦ dougle**"
+    assert response["link"] == DM_LINK and response["text"] == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     ask, send = [app.runner.runs[response[key + "_run"]] for key in ("ask", "send")]
     assert ask.engine == send.engine == "codex" and ask.model == send.model == "test-codex"
     assert send.parent == ask.id and ask.unattended
@@ -1507,7 +1507,7 @@ def test_qna_binds_input_to_request(qna_app):
 
 def test_qna_preserves_exact_markdown(qna_app, monkeypatch):
     app, _, log = qna_app
-    text = "안녕하세요. 신청 가능합니다.\n\n**조건과 제한**\n\n- **123**은 2개까지 가능합니다.\n\n**✦ dougle**"
+    text = "안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조건과 제한**\n- **123**은 2개까지 가능합니다.\n\n**✦ dougle**"
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "신청 가능합니다.",
                         "findings": {"title": "조건과 제한", "items": ["**123**은 2개까지 가능합니다."]}}))
     status, response, _ = request(app, "POST", "/api/qna", body=QNA)
@@ -1581,10 +1581,10 @@ def test_qna_keeps_section_headings_and_numbered_steps(qna_app, monkeypatch):
     app, _, log = qna_app
     text = reply.instructions().split("### 긴 답변 예시")[1].split("### 짧은 답변 예시")[0].strip()
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({
-        "note": {"title": "참고 사항", "body": "권한은 조회 이후 달라질 수 있습니다."},
-        "steps": {"title": "해결 방법", "items": ["변경 권한을 신청해 주세요.", "승인 후 다시 로그인해 주세요."]},
-        "conclusion": "조회 권한만 있어 변경할 수 없습니다.",
-        "findings": {"title": "현재 상태", "items": ["조회는 가능합니다.", "변경은 불가능합니다."]},
+        "note": {"title": "참고 사항", "body": "관리자 계정은 별도 신청이 필요 없습니다."},
+        "steps": {"title": "해결 방법", "items": ["A센터 변경 권한을 신청해 주세요.", "승인 후 다시 로그인해 주세요."]},
+        "conclusion": "변경 권한은 센터마다 다릅니다.",
+        "findings": {"title": "계정별 권한", "items": ["A센터에서는 조회만 가능합니다.", "B센터에서는 변경도 가능합니다."]},
     }))
     status, response, _ = request(app, "POST", "/api/qna", body=QNA)
     assert status == 200 and response["text"] == text == json.loads(log.read_text())["text"]
@@ -1596,10 +1596,19 @@ def test_gui_reply_paths_identical_and_private(qna_app, agent, monkeypatch, repl
     app, _, log = qna_app
     app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    packet = {"steps": {"title": "신청 절차", "items": ["수량을 입력해 주세요.", "신청을 눌러 주세요."]},
-              "conclusion": "격리 DM입니다."}
+    condition = "서울센터에 등록된 계정의 변경 권한 신청이 승인되면"
+    action = "회사 이메일로 받은 안내에 따라 다시 로그인해 주세요."
+    packet = {"conclusion": "격리 DM입니다.", "sections": [
+        {"type": "paragraph", "title": "신청 기한", "body": "금요일까지입니다."},
+        {"type": "bullets", "title": "신청 대상", "items": ["서울센터 직원"]},
+        {"type": "numbered", "title": "신청 절차", "items": [f"{condition} {action}", "신청을 눌러 주세요."]},
+        {"type": "bullets", "title": "제외 대상", "items": ["이미 신청한 계정", "휴면 계정"]},
+    ]}
     monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet, ensure_ascii=False))
-    expected = "안녕하세요. 격리 DM입니다.\n\n**신청 절차**\n\n1. 수량을 입력해 주세요.\n2. 신청을 눌러 주세요.\n\n**✦ dougle**"
+    expected = ("안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n"
+                "**신청 기한**\n금요일까지입니다.\n\n**신청 대상**\n- 서울센터 직원\n\n"
+                f"**신청 절차**\n1. {condition}\n   {action}\n2. 신청을 눌러 주세요.\n\n"
+                "**제외 대상**\n- 이미 신청한 계정\n- 휴면 계정\n\n**✦ dougle**")
     initial = start(app, "신청 방법을 조사해 주세요.")
     wait(initial, lambda: initial.closed)
     assert not initial.structured_reply and "DOUGLE_GUI_REPLY_V1" not in reply_prompts[0]
@@ -1619,7 +1628,7 @@ def test_gui_reply_paths_identical_and_private(qna_app, agent, monkeypatch, repl
         assert [e["text"] for e in run.events if e["kind"] in ("text", "result")] == [expected]
         history = (app.runner.store.root / f"{run.id}.json").read_text()
         stream = request(app, "GET", f"/api/runs/{run.id}/events")[1].decode()
-        for raw in ("conclusion", "intermediate-secret", "items"):
+        for raw in ("conclusion", "intermediate-secret", "items", "sections", "paragraph", "bullets"):
             assert raw not in stream and raw not in history
 
 
@@ -1630,7 +1639,7 @@ def test_gui_reply_paths_identical_and_private(qna_app, agent, monkeypatch, repl
     '{"conclusion":"확인했습니다.","findings":{"title":"상태","items":["1. 중복"]}}',
     '{"conclusion":"확인했습니다.","steps":{"title":"해결 방법 (둘 중 하나)","items":["시험"]}}',
     '{"conclusion":"확인했습니다.","note":{"title":"출처","body":"내부 자료"}}',
-    '{"conclusion":"안녕하세요. 중복입니다."}', '{"conclusion":"**✦ dougle**"}',
+    '{"conclusion":"안녕하세요, 확인한 내용 안내드립니다. 중복입니다."}', '{"conclusion":"**✦ dougle**"}',
 ])
 def test_reject_invalid_structured_replies(raw):
     with pytest.raises(ValueError):
@@ -1687,3 +1696,71 @@ def test_validate_edited_reply_before_delivery(codex_app, agent):
         sent = app.runner.runs[data["id"]]
         wait(sent, lambda: sent.closed)
         assert json.loads(log.read_text())["text"] == text
+
+
+@pytest.mark.parametrize("condition", ["일용직 계정을 계속 사용하셔야 한다면", "해당 계정이 일용직 계정이라면", "일용직 계정을 사용 중이시다면"])
+def test_reply_wraps_condition_at_natural_boundary(condition):
+    action = "RMS 권한 담당자에게 ‘사용자 관리’의 ‘일용직 관리’에서 sample.user001의 개별 입하조회 권한을 확인해 달라고 요청해 주세요."
+    sentence = f"{condition} {action}"
+    assert reply._wrap(sentence) == f"{condition}\n{action}"
+    assert reply._wrap(sentence, "1. ") == f"1. {condition}\n   {action}"
+
+
+def test_reply_keeps_identifiers_and_only_wraps_prose():
+    label = "‘조건에 맞으면 담당자에게 문의하세요. 추가 확인이 필요합니다.’"
+    phrase = "ops.lee01@example.com 계정의 1,234.50 kg 한도는 2026. 12. 22. 11:30 기준입니다."
+    link = "https://example.org/path/계정이라면?q=1,234"
+    for value in (phrase, label, link, "짧은 조건이라면 그대로 둡니다.", "**A센터라면 B센터에 요청하세요.**"):
+        assert reply._wrap(value) == value
+    assert reply._wrap(f"{phrase} {label}") == f"{phrase}\n{label}"
+    with pytest.raises(ValueError):
+        reply.render(json.dumps({"conclusion": link}))
+
+
+def test_reply_keeps_list_markers_and_section_spacing():
+    text = reply.render(json.dumps({
+        "conclusion": "A센터는 마감됐습니다. B센터는 신청할 수 있습니다.",
+        "findings": {"title": "신청 시간", "items": ["A센터는 10시 마감입니다. 주말은 제외됩니다.", "B센터는 18시까지입니다."]},
+        "note": {"title": "참고 사항", "body": "12월 22일 기준입니다. 공휴일에는 달라질 수 있습니다."},
+    }))
+    assert text == ("안녕하세요, 확인한 내용 안내드립니다.\nA센터는 마감됐습니다.\nB센터는 신청할 수 있습니다.\n\n"
+                    "**신청 시간**\n- A센터는 10시 마감입니다.\n  주말은 제외됩니다.\n- B센터는 18시까지입니다.\n\n"
+                    "**참고 사항**\n12월 22일 기준입니다.\n공휴일에는 달라질 수 있습니다.\n\n**✦ dougle**")
+
+def test_greeting_is_read_from_the_shared_format(tmp_path, monkeypatch):
+    path = reply.REFERENCES / "questioner-reply.md"
+    original = path.read_text()
+    monkeypatch.setattr(reply, "REFERENCES", tmp_path)
+    local = tmp_path / path.name
+    local.write_text(original.replace("안녕하세요, 확인한 내용 안내드립니다.", "안녕하세요, 확인 결과입니다."))
+    raw = '{"conclusion":"가능합니다."}'
+    assert reply.render(raw) == "안녕하세요, 확인 결과입니다.\n가능합니다.\n\n**✦ dougle**"
+    local.write_text(original.replace("- 첫 줄은", "- 누락"))
+    with pytest.raises(ValueError):
+        reply.render(raw)
+
+
+def test_empty_sections_are_optional_and_legacy_sections_still_match():
+    short = {"conclusion": "신청 가능합니다."}
+    assert reply.render(json.dumps(short | {"sections": []})) == reply.render(json.dumps(short))
+    section = {"title": "신청 조건", "items": ["관리자 계정"]}
+    legacy = short | {"findings": section}
+    current = short | {"sections": [section | {"type": "bullets"}]}
+    assert reply.render(json.dumps(current)) == reply.render(json.dumps(legacy))
+
+
+@pytest.mark.parametrize("fields", [
+    {"sections": None}, {"sections": {}}, {"sections": [None]}, {"sections": [], "note": None},
+    {"sections": [{"type": "paragraph", "body": "기간이 지났습니다."}]},
+    {"sections": [{"type": "paragraph", "title": "기한", "items": ["금요일"]}]},
+    {"sections": [{"type": "table", "title": "기한", "items": ["금요일"]}]},
+    {"sections": [{"type": "bullets", "title": "기한", "items": []}]},
+    {"sections": [{"type": "numbered", "title": "절차", "items": ["실행해 봐."]}]},
+    {"sections": [{"type": "bullets", "title": "근거", "items": ["비공개"]}]},
+    {"sections": [{"type": "paragraph", "title": "기한", "body": "https://example.com"}]},
+    {"sections": [{"type": "paragraph", "title": "기한", "body": "금요일", "private": "비공개"}]},
+    {"steps": {"type": "bullets", "title": "기한", "items": ["금요일"]}},
+])
+def test_invalid_sections_do_not_render(fields):
+    with pytest.raises(ValueError):
+        reply.render(json.dumps({"conclusion": "신청 가능합니다.", **fields}))
