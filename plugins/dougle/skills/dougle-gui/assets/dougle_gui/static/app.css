@@ -639,7 +639,9 @@ table.list td.num { margin: 0; font-size: inherit; }
 .slack-text pre { margin: 4px 0; padding: 8px; border-radius: 4px; background: var(--code); white-space: pre-wrap; }
 /* The preview's lines, one per line as Slack shows them; a blank line is a full empty line. */
 .slack-lines blockquote { margin: 0; padding-left: 10px; border-left: 4px solid var(--line-strong); color: var(--muted); }
-.slack-lines pre { margin: 0; }
+.slack-lines pre, .slack-lines ul, .slack-lines ol { margin: 0; }
+.slack-lines ol { padding-left: 3em; }
+.slack-lines ol[start], .slack-lines ol:has(> li[value]) { list-style-position: inside; padding-left: 0.5em; }
 /* Elements with their own display (chips, flex rows) still hide when marked hidden. */
 [hidden] { display: none !important; }
 .plan h3 { margin: 16px 0 4px; }

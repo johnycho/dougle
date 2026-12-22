@@ -41,10 +41,11 @@ export function threadText(text: string): string {
 const SLACK_BOLD = /(^|[\s(])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?=$|[\s).,!?:;])/g;
 export function toStandardMarkdown(text: string): string {
   if (text.includes('**')) return text;
-  let fenced = false;
+  let fence = '';
   return text.split('\n').map(line => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; return line; }
-    if (fenced) return line;
+    if (fence) { if (closesFence(line, fence)) fence = ''; return line; }
+    fence = line.match(fenceStart)?.[1] ?? '';
+    if (fence) return line;
     const codes: string[] = [];
     let out = line.replace(/`[^`]*`/g, code => { codes.push(code); return `\u0000${codes.length - 1}\u0000`; });
     out = out.replace(/^(\s*)•\s*/, '$1- ');
@@ -53,34 +54,103 @@ export function toStandardMarkdown(text: string): string {
   }).join('\n');
 }
 
-// The plain text the copy button puts on the clipboard. Slack's message box ignores the copied HTML and reads pasted
-// plain text as Markdown again. Each line is therefore written in a form Slack keeps as its own line, the way Slack
-// shows a message: a heading as a bold line, a "-"/"*"/"+"/"•" item as "• " (an em space for every two spaces of
-// indent, since Slack drops leading spaces), and "1." as "1\." so it is not renumbered. Blank lines, tables, links
-// and code blocks stay as they are.
-// Some Slack message boxes (reported with the desktop app) read the paste as strict Markdown, where a line break inside
-// a paragraph is only a space and "•" is no list marker ("**제목**" and the "• …" lines under it became one line, 0.8.81),
-// and paragraphs are put on consecutive lines without a gap (the blank lines between paragraphs disappeared, 0.8.82).
-// So the whole message is kept as one Markdown paragraph: a blank line between two text lines becomes a line holding
-// only a hard break ("\"), and every line that another text line follows ends with one. Slack's web and desktop boxes
-// read both as line breaks and show no backslash. Code blocks, quotations and the lines around them are left as they
-// are (Markdown would show the backslash there or pull the next line into the quotation): the line before a code
-// fence or before a quotation starts, a closing fence, a blank line next to a fence or a quotation, and lines that
-// already end with a backslash.
+const spaces = (indent: string) => indent.replace(/\t/g, '  ');
+
+// Markdown permits up to nine digits. Leave dates and year-like sentences as prose.
+function listItem(line: string) {
+  const match = line.match(/^([ \t]*)(?:[-*+•◦▪▫‣⁃●○■◆◇∙·–—▶▸‧]\uFE0F?|(\d{1,9})[.)])[ \t]+(.+)$/);
+  if (match) {
+    if (/^(?:(?:19|20)\d{2}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?\.\s|\d{1,2}\.\s+\d{1,2}\.(?:\s|$))/.test(line.trimStart())) return null;
+    return { depth: spaces(match[1]).length, number: match[2], body: match[3] };
+  }
+  const task = line.match(/^([ \t]*)((?:\[[ xX]\]|[□☐☑☒✓✔✅❎🔲]\uFE0F?)[ \t]+.+)$/u);
+  return task ? { depth: spaces(task[1]).length, number: undefined, body: task[2] } : null;
+}
+
+// Use text glyphs rather than form controls, which paste targets can remove.
+function itemHtml(body: string) {
+  return inline(body.replace(/^\[([ xX])\](?=\s)/, (_, mark) => mark === ' ' ? '☐' : '☑'));
+}
+
+const fenceStart = /^\s*(`{3,}|~{3,})/;
+function closesFence(line: string, fence: string) {
+  const marker = line.trim();
+  return marker.length >= fence.length && marker === fence[0].repeat(marker.length);
+}
+
+// Infer missing indentation only between sibling items. A final paragraph has no
+// following sibling, so it stays outside the list unless explicitly indented.
+function listBoundary(line: string) {
+  const text = line.trim();
+  return !text || fenceStart.test(text) || signatureLine(text)
+    || /^(?:>|#{1,6}\s|\d+[.)]\s|\||[-*_]{3,}$)/.test(text)
+    || /^(\*{1,2}|__|`).+\1$/.test(text);
+}
+
+function messageLines(text: string) {
+  const lines = text.split('\n');
+  let previous: { index: number; depth: number; ordered: boolean } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const item = listItem(lines[i]);
+    if (!item) {
+      if (listBoundary(lines[i])) previous = undefined;
+      const fence = lines[i].match(fenceStart)?.[1];
+      if (fence) while (++i < lines.length && !closesFence(lines[i], fence)) { /* keep code verbatim */ }
+      continue;
+    }
+    const { depth, number } = item;
+    const ordered = number !== undefined;
+    if (previous?.depth === depth && previous.ordered === ordered) {
+      for (let j = previous.index + 1; j < i; j++) {
+        if (spaces(lines[j].match(/^[ \t]*/)![0]).length < depth + 2) {
+          lines[j] = ' '.repeat(depth + 2) + lines[j].trimStart();
+        }
+      }
+    }
+    previous = { index: i, depth, ordered };
+  }
+  return lines;
+}
+
+// Markdown readers need real list markers and unescaped line breaks at list boundaries.
+// Keep hard breaks between ordinary lines so paragraphs retain their spacing.
 export function slackPasteText(text: string): string {
-  let fenced = false;
-  const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
+  let fence = '';
   const code: boolean[] = [];
-  const lines = text.split('\n').map(line => {
-    if (/^\s*```/.test(line)) { fenced = !fenced; code.push(true); return line; }
-    code.push(fenced);
-    if (fenced) return line;
+  const items = new Set<number>();
+  // Markdown children must start at least as far in as the parent's content.
+  const levels: { depth: number; content: number }[] = [];
+  const lines = messageLines(text).map((line, i) => {
+    if (fence) {
+      code.push(true);
+      if (closesFence(line, fence)) fence = '';
+      return line;
+    }
+    fence = line.match(fenceStart)?.[1] ?? '';
+    code.push(!!fence);
+    if (fence) return line;
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m) return m[1] ? `**${m[1].replace(/^\*\*|\*\*$/g, '')}**` : line;
-    m = line.match(/^(\s*)[-*+•]\s+(.*)$/);
-    if (m) return `${indent(m[1])}• ${m[2]}`;
-    m = line.match(/^(\s*)(\d+)([.)])\s+(.*)$/);
-    if (m) return `${indent(m[1])}${m[2]}\\${m[3]} ${m[4]}`;
+    if (!items.has(i - 1)) levels.length = 0;
+    const item = listItem(line);
+    if (item) {
+      items.add(i);
+      const { depth, number, body } = item;
+      while (levels.length && levels[levels.length - 1].depth >= depth) levels.pop();
+      const offset = Math.max(depth, levels[levels.length - 1]?.content ?? 0);
+      const marker = number ? number + '.' : '-';
+      levels.push({ depth, content: offset + marker.length + 1 });
+      return ' '.repeat(offset) + marker + ' ' + body;
+    }
+    const depth = spaces(line.match(/^[ \t]*/)![0]).length;
+    while (levels.length && depth < levels[levels.length - 1].depth + 2) levels.pop();
+    const parent = levels[levels.length - 1];
+    if (parent && !listBoundary(line)) {
+      items.add(i);
+      return ' '.repeat(Math.max(depth, parent.content)) + line.trimStart();
+    }
+    m = line.match(/^(\s*)(\d{1,9})([.)])\s+(.*)$/);
+    if (m) return m[1] + m[2] + '\\' + m[3] + ' ' + m[4];
     return line;
   });
   const blank = (i: number) => !code[i] && !lines[i].trim();
@@ -90,12 +160,19 @@ export function slackPasteText(text: string): string {
     if (!blank(i)) return line;
     let a = i - 1; while (a >= 0 && blank(a)) a--;
     let b = i + 1; while (b < lines.length && blank(b)) b++;
-    if (a < 0 || b >= lines.length || code[a] || code[b] || quote(a) || quote(b)) return line;
+    if (a < 0 || b >= lines.length || items.has(a) || items.has(b) || code[a] || code[b] || quote(a) || quote(b)) return line;
     return '\\';
   });
   return filled.map((line, i) => {
     const next = filled[i + 1];
-    if (code[i] || next === undefined || !line.trim() || !next.trim() || /^\s*```/.test(next) || /\\$/.test(line)
+    if (items.has(i + 1)) {
+      if (items.has(i) && !listItem(next)) return line.trimEnd() + '  ';
+      // A list starting above one cannot interrupt a Markdown paragraph.
+      if (!items.has(i) && line.trim() && !code[i] && !quote(i) && /^\s*(?!1\.)\d+\./.test(next)) return line + '\n';
+      return line;
+    }
+    if (items.has(i) && next?.trim() && !code[i + 1] && !quote(i + 1)) return line + '\n';
+    if (code[i] || next === undefined || !line.trim() || !next.trim() || code[i + 1] || /\\$/.test(line)
       || (/^\s*>/.test(next) && !/^\s*>/.test(line))) {
       return line;
     }
@@ -103,35 +180,62 @@ export function slackPasteText(text: string): string {
   }).join('\n');
 }
 
-// The HTML the copy button puts next to slackPasteText. Slack's web and desktop boxes ignore it, but a phone's Slack app
-// (and other rich-text boxes) paste the HTML: there the answer's <p> paragraphs became lines with no gap, so the blank
-// lines between paragraphs disappeared (reported from a phone on 0.8.83). So the HTML has the same lines as Slack's
-// message, in one <div>: each line ends with <br> and a blank line is an empty line, a heading is a bold line, items are
-// "• " (an em space per two spaces of indent) and "1." lines, and bold, links and code spans stay. A code block is
-// <pre> and a quotation <blockquote>; both are blocks, so no <br> follows them. One <p> per line was not used: Chromium
-// editors then add a blank line between every two lines.
-// A blank line holds one no-break space ("&nbsp;"): the iPhone clipboard held "<br><br>" correctly (0.8.84 paste check,
-// iOS 18 Safari) and Apple's importer keeps it as an empty line, yet the Slack iOS app dropped every empty line. A line
-// with a no-break space is not empty, and still looks blank. <div><br></div> per blank line was not used: it gives the
-// same empty line in Apple's importer, and Chromium editors make it two.
+// Preview and rich-text copy share the same nested lists and explicit numbering.
+function clipboardList(lines: string[], start: number) {
+  const levels: { depth: number; tag: string; next: number }[] = [];
+  let html = '';
+  const close = () => { html += '</li></' + levels.pop()!.tag + '>'; };
+  let i = start;
+  for (; i < lines.length; i++) {
+    const match = listItem(lines[i]);
+    const depth = match?.depth ?? spaces(lines[i].match(/^[ \t]*/)![0]).length;
+    if (!match) {
+      if (depth < levels[0].depth + 2 || listBoundary(lines[i])) break;
+      while (depth < levels[levels.length - 1].depth + 2) close();
+      html += '<br>' + inline(lines[i].trimStart());
+      continue;
+    }
+    const tag = match.number ? 'ol' : 'ul';
+    const number = Number(match.number ?? 1);
+    while (levels.length && depth < levels[levels.length - 1].depth) close();
+    const current = levels[levels.length - 1];
+    if (current?.depth === depth && current.tag === tag) {
+      const value = tag === 'ol' && current.next !== number ? ' value="' + number + '"' : '';
+      html += '</li><li' + value + '>';
+      current.next = number + 1;
+    } else {
+      if (current?.depth === depth) close();
+      const first = number === 1 ? '' : ' start="' + number + '"';
+      html += '<' + tag + first + '><li>';
+      levels.push({ depth, tag, next: number + 1 });
+    }
+    html += itemHtml(match.body);
+  }
+  while (levels.length) close();
+  return { html, next: i };
+}
+
+// Nonbreaking spaces preserve blank lines on mobile.
 export function slackPasteHtml(text: string): string {
-  const indent = (s: string) => '\u2003'.repeat(Math.floor(s.replace(/\t/g, '  ').length / 2));
-  const lines = text.split('\n');
+  const lines = messageLines(text);
   const parts: { html: string; block?: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
+    const fence = line.match(fenceStart)?.[1];
+    if (fence) {
       const body: string[] = [];
-      while (++i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i]);
+      while (++i < lines.length && !closesFence(lines[i], fence)) body.push(lines[i]);
       parts.push({ html: `<pre><code>${esc(body.join('\n'))}</code></pre>`, block: true });
       continue;
     }
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m && m[1]) { parts.push({ html: `<strong>${inline(m[1].replace(/^\*\*|\*\*$/g, ''))}</strong>` }); continue; }
-    m = line.match(/^(\s*)[-*+•]\s+(.*)$/);
-    if (m) { parts.push({ html: `${indent(m[1])}• ${inline(m[2])}` }); continue; }
-    m = line.match(/^(\s*)(\d+[.)])\s+(.*)$/);
-    if (m) { parts.push({ html: `${indent(m[1])}${m[2]} ${inline(m[3])}` }); continue; }
+    if (listItem(line)) {
+      const list = clipboardList(lines, i);
+      parts.push({ html: list.html, block: true });
+      i = list.next - 1;
+      continue;
+    }
     m = line.match(/^\s*>\s?(.*)$/);
     if (m) { parts.push({ html: `<blockquote>${inline(m[1])}</blockquote>`, block: true }); continue; }
     parts.push({ html: line.trim() ? inline(line) : '&nbsp;' });

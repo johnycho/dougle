@@ -185,6 +185,20 @@ describe('what to send', () => {
 
 describe('Slack send panel copy', () => {
   const read = (blob: Blob) => new Promise<string>(done => { const r = new FileReader(); r.onload = () => done(String(r.result)); r.readAsText(blob); });
+  it('aligns the middle explanation under step two in preview and both clipboard formats', async () => {
+    const items: Record<string, Blob>[] = [];
+    vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn(async () => {}) } });
+    const text = '*처리 순서*\n1. 작업을 멈춰 주세요.\n2. 담당자에게 요청해 주세요.\n이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n*✦ dougle*';
+    await panel({ default: null, destinations: [] }, text);
+    fireEvent.click(q('[data-view=preview]'));
+    const second = '담당자에게 요청해 주세요.<br>이미 시작했다면 수량도 알려 주세요.';
+    expect(q('[data-preview] ol > li:nth-child(2)').innerHTML).toBe(second);
+    await act(async () => { fireEvent.click(q('[data-copy]')); });
+    expect(await read(items[0]['text/html'])).toContain('<li>' + second + '</li><li>다시 만들어 주세요.</li></ol>');
+    expect(await read(items[0]['text/plain'])).toContain('2. 담당자에게 요청해 주세요.  \n   이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n\n**✦ dougle**');
+  });
+
   it('puts the Slack text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
     const items: Record<string, Blob>[] = [];
     vi.stubGlobal('ClipboardItem', class { constructor(public parts: Record<string, Blob>) { items.push(parts); } });
@@ -193,8 +207,8 @@ describe('Slack send panel copy', () => {
     fireEvent.change(q('textarea[name=text]'), { target: { value: '## 제목\n- 항목\n다음 줄\n\n1. 번호\n\n**✦ dougle**' } });
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(items).toHaveLength(1);
-    expect(await read(items[0]['text/plain'])).toBe('**제목**\\\n• 항목\\\n다음 줄\\\n\\\n1\\. 번호\\\n\\\n**✦ dougle**');
-    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br>• 항목<br>다음 줄<br>&nbsp;<br>1. 번호<br>&nbsp;<br><strong>✦ dougle</strong></div>');
+    expect(await read(items[0]['text/plain'])).toBe('**제목**\n- 항목\n\n다음 줄\n\n1. 번호\n\n**✦ dougle**');
+    expect(await read(items[0]['text/html'])).toBe('<meta charset="utf-8"><div><strong>제목</strong><br><ul><li>항목</li></ul>다음 줄<br>&nbsp;<br><ol><li>번호</li></ol>&nbsp;<br><strong>✦ dougle</strong></div>');
   });
 });
 
@@ -204,7 +218,7 @@ describe('Slack send panel preview lines', () => {
     fireEvent.change(q('textarea[name=text]'), { target: { value: '첫 문단\n\n**소제목**\n- 항목\n\n끝' } });
     fireEvent.click(q('[data-view=preview]'));
     const lines = q('[data-preview] .slack-text .slack-lines');
-    expect(lines.innerHTML).toBe('<div>첫 문단<br>&nbsp;<br><strong>소제목</strong><br>• 항목<br>&nbsp;<br>끝</div>');
+    expect(lines.innerHTML).toBe('<div>첫 문단<br>&nbsp;<br><strong>소제목</strong><br><ul><li>항목</li></ul>&nbsp;<br>끝</div>');
     expect(q('[data-preview] .slack-text p')).toBeNull();
   });
 });
@@ -213,7 +227,7 @@ it('keeps section spacing and wrapped list items in both the preview and the out
   const text = '안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조치**\n1. 조건이라면\n   확인해 주세요.\n2. 신청해 주세요.\n\n**✦ dougle**';
   const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, text);
   fireEvent.click(q('[data-view=preview]'));
-  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br>1. 조건이라면<br>   확인해 주세요.<br>2. 신청해 주세요.<br>&nbsp;<br>');
+  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br><ol><li>조건이라면<br>확인해 주세요.</li><li>신청해 주세요.</li></ol>&nbsp;<br>');
   await act(async () => { fireEvent.click(send()); });
   expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
 });

@@ -254,7 +254,7 @@ describe('복사 버튼', () => {
   it('is what the Slack send panel uses, next to a tab named 미리보기', async () => {
     stubFetch({
       '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },
-      '/api/runs/aaaaaaaaaaaa/slack-compose': { id: 'ffffffffffff', status: 'done', result: '*요약*\n\n*✦ dougle*' },
+      '/api/runs/aaaaaaaaaaaa/slack-compose': { id: 'ffffffffffff', status: 'done', result: '*요약*\n1) 확인\n2) 신청\n\n*✦ dougle*' },
     });
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -263,7 +263,7 @@ describe('복사 버튼', () => {
     expect(document.body.textContent).not.toMatch(/Slack 미리보기|붙여 넣기용 복사/);
     const button = screen.getByRole('button', { name: '복사' });
     await act(async () => { fireEvent.click(button); });
-    expect(writeText).toHaveBeenCalledWith('**요약**\\\n\\\n**✦ dougle**');
+    expect(writeText).toHaveBeenCalledWith('**요약**\n1. 확인\n2. 신청\n\n**✦ dougle**');
     expect(button.dataset.state).toBe('done');
   });
 });
