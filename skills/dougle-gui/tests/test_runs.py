@@ -9,6 +9,7 @@ from dougle_gui import reply
 from dougle_gui.runs import (
     DEFAULT_ALLOWED_TOOLS,
     GUI_COMPANION_NOTE,
+    GUI_INVESTIGATION_NOTE,
     GUI_NOTE_NO_ASK,
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
@@ -94,7 +95,7 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
     assert argv[argv.index("--append-system-prompt") + 1] == (
-        GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + reply.instructions() + GUI_VIEW_NOTE)
+        GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + GUI_INVESTIGATION_NOTE + GUI_VIEW_NOTE)
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 
@@ -584,12 +585,25 @@ def test_a_send_starts_a_fresh_session_with_only_the_send_tool(fake_claude, tmp_
         runner.send_slack(sending.id, [])
 
 
+def test_claude_explicit_slack_message_uses_reply_rules_without_gui_delivery(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
+    ask = wait(runner.start("ask", "회송 조건"))
+    follow = wait(runner.start("ask", "내 DM으로 보내줘", session=ask.session))
+    argv = calls()[-1]
+    rules = argv[argv.index("--append-system-prompt") + 1]
+    assert reply.instructions() in rules and GUI_INVESTIGATION_NOTE not in rules
+    assert not follow.structured_reply and not follow.summary()["sends"]
+    assert SLACK_WRITE_NOTE in argv[argv.index("-p") + 1]
+    assert json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"]
+
+
 def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_claude, tmp_path):
     from dougle_gui.runs import SLACK_SEND_TOOL
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     ask = wait(runner.start("ask", "회송 조건"))
-    assert reply.instructions() in calls()[-1][calls()[-1].index("--append-system-prompt") + 1]
+    assert reply.instructions() not in calls()[-1][calls()[-1].index("--append-system-prompt") + 1]
     # Other kinds never get the Slack write tools.
     wait(runner.start("connect", "/work/rts"))
     argv = calls()[-1]
@@ -762,3 +776,4 @@ def test_absent_shared_rules_stop_drafting(fake_claude, tmp_path, monkeypatch):
         with pytest.raises(RunError, match="reply_rules_unavailable"):
             runner.start("ask", "질문자용으로 정리해 주세요.")
         assert not calls()
+    assert wait(runner.start("ask", "회송 조건을 확인해 주세요.")).status == "done"

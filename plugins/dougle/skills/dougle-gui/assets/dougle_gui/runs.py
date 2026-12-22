@@ -326,6 +326,10 @@ def build_removal(action: str, sources: list[dict], packages: list[dict]) -> tup
     return " ".join(parts), f"{label}: {' · '.join(names)}"
 
 
+GUI_INVESTIGATION_NOTE = (
+    "\n이번 조사는 dougle-ask의 일반 답변 기준(Concise defaults and source-output contract)에 따라 "
+    "근거와 출처를 표시하세요."
+)
 GUI_VIEW_NOTE = "\nDOUGLE_GUI_VIEW: 시각화가 유용하면 dougle-ask의 visualization.md GUI 형식을 사용하세요. CLI 도우미는 실행하지 마세요."
 VIEW_PREFIX = "@@dougle-view "
 
@@ -780,7 +784,7 @@ class Runner:
                              model=self.models.get(self.agent.name)).argv
 
     def _command(self, agent, prompt, *, session, blocked, ask, run_id, secret, allow, base, hooks, delivery=False,
-                 model=None, kind=None, phase=None, visual=False, structured_reply=False):
+                 model=None, kind=None, phase=None, visual=False, structured_reply=False, slack_reply=False):
         binary = agent.executable()
         if binary is None:
             raise RunError(f"{agent.name}_not_found", 503)
@@ -834,11 +838,13 @@ class Runner:
             elif config:
                 note += (" 외부 도구가 꼭 필요하면 출처·권한·건너뛸 때의 한계를 설명하고 설치·연결 동의를 받으세요."
                          " 거절하거나 답이 없으면 같은 대화에서 다시 권하지 말고 가능한 조사만 계속하세요.")
-        if kind == "ask" and phase in ("run", "compose"):
+        if structured_reply or slack_reply:
             try:
                 note += reply.instructions()
             except (OSError, ValueError) as exc:
                 raise RunError("reply_rules_unavailable", 503) from exc
+        elif kind == "ask" and phase == "run":
+            note += GUI_INVESTIGATION_NOTE
         if structured_reply:
             if unattended:
                 note += "\n" + QNA_NOTE
@@ -1063,7 +1069,8 @@ class Runner:
                             parent=parent, base=(), allow=(SLACK_SEND_TOOL, "ToolSearch"),
                             targets=targets, resend=resend, source=parent.source if self_only else None)
 
-    def _ask_target(self, text, parent):
+    @staticmethod
+    def _slack_instruction(text: str) -> tuple[str, bool] | None:
         # Match the whole instruction, never a substring in a quote, transcript, or tool response.
         # A separate question is allowed only after an explicit Slack command on the first line.
         first, _, question = text.partition("\n")
@@ -1080,8 +1087,13 @@ class Runner:
             r"(?:(?:요약|정리|조사)해서 )?(?:(?:Slack|슬랙) )?"
             r"(내 ?[Dd][Mm]|[UWCGD][A-Z0-9]{6,30}|이 스레드|https://\S+?)(?:에|으로|로) "
             r"(?:답글(?:을)? )?(?:(?:요약|정리|조사)해서 )?(?:보내|전송해) ?(?:줘|주세요)[.!]?", instruction)
-        if not match:
+        return (match[1], explicit) if match else None
+
+    def _ask_target(self, text, parent):
+        instruction = self._slack_instruction(text)
+        if not instruction:
             return None
+        value, explicit = instruction
         try:
             links = slack.threads(text)
         except slack.Unavailable:
@@ -1089,7 +1101,6 @@ class Runner:
         previous = not explicit and not links
         if previous and (not parent or parent.phase != "run" or parent.status != "done" or not parent.result):
             return None
-        value = match[1]
         ts = None
         if value == "이 스레드":
             if len(links) != 1:
@@ -1473,6 +1484,7 @@ class Runner:
                     raise RunError("slack_sender_setup", 409)
                 return self._send_personal(parent, targets, resend, self._codex_binary())
             ask_target = None
+            slack_reply = False
             structured = kind == "ask" and (phase == "compose" or phase == "run" and (
                 automated or reply.requested(question_text, bool(parent and parent.structured_reply))))
             if kind == "ask" and phase == "run":
@@ -1480,6 +1492,10 @@ class Runner:
                     ask_target = self._ask_target(question_text, parent)
                     if ask_target:
                         structured = structured or ask_target["previous"]
+                        slack_reply = True
+                elif not automated and agent.name == "claude":
+                    # Presentation only. Claude retains its existing Slack tools and message hook.
+                    slack_reply = self._slack_instruction(question_text) is not None
                 if automated:
                     prompt = f"/dougle:dougle-ask {question_text}"
                 if agent.name == "claude" and slack.LINK.search(question_text):
@@ -1539,7 +1555,7 @@ class Runner:
             command = self._command(agent, prompt, session=session, blocked=blocked, ask=ask, run_id=run_id,
                                     secret=secret, allow=allow, base=base, hooks=hooks, delivery=targets is not None,
                                     model=model, kind=kind, phase=phase,
-                                    structured_reply=structured,
+                                    structured_reply=structured, slack_reply=slack_reply,
                                     visual=kind == "ask" and phase == "run" and not structured and not source)
             if agent.name == "codex" and kind == "ask" and phase == "run":
                 command.interaction["question"] = question_text

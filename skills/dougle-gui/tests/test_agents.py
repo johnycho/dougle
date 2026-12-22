@@ -516,6 +516,21 @@ def reply_prompts(codex_app, monkeypatch):
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_investigation_prompt_without_reply_format(codex_app, agent, reply_prompts):
+    app, _ = codex_app
+    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
+    for question in ("회송 조건을 조사해 주세요.", ROOT + " 확인해줘"):
+        run = start(app, question)
+        wait(run, lambda: run.closed)
+        prompt = reply_prompts[-1]
+        assert not run.structured_reply and question in prompt
+        assert "dougle-ask" in prompt and "Concise defaults and source-output contract" in prompt
+        for marker in ("# Questioner reply format", "## Slack reply signature", "✦ dougle",
+                       "안녕하세요", "### 긴 답변 예시", "### 짧은 답변 예시", "DOUGLE_GUI_REPLY_V1"):
+            assert marker not in prompt
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_questioner_followup_and_slack_composition(codex_app, agent, reply_prompts):
     app, _ = codex_app
     app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
@@ -528,10 +543,18 @@ def test_questioner_followup_and_slack_composition(codex_app, agent, reply_promp
     ask.result += "\n" + facts
     follow = start(app, "질문자에게 뭐라고 답하면 될까요? " + facts, ask.session)
     wait(follow, lambda: follow.closed)
+    edit = start(app, "더 짧게 다듬어 주세요.", follow.session)
+    wait(edit, lambda: edit.closed)
+    research = start(app, "근거와 출처를 다시 확인해 주세요.", edit.session)
+    wait(research, lambda: research.closed)
     compose = app.runner.compose_slack(ask.id)
     wait(compose, lambda: compose.closed)
-    assert ask.status == follow.status == compose.status == "done"
-    initial, draft, slack_prompt = reply_prompts
+    assert ask.status == follow.status == edit.status == compose.status == "done"
+    initial, draft, revision, investigation, slack_prompt = reply_prompts
+    assert research.status == "done" and not research.structured_reply
+    assert "Concise defaults and source-output contract" in investigation
+    assert "# Questioner reply format" not in investigation and "✦ dougle" not in investigation
+    assert edit.structured_reply and reply.instructions() in revision and reply.INSTRUCTION in revision
     assert facts not in initial
     for prompt in (draft, slack_prompt):
         assert reply.instructions() in prompt and facts in prompt
@@ -1801,7 +1824,8 @@ def test_coverage_restores_public_facts_in_one_turn_for_each_path(qna_app, monke
     assert all(text.count(fact) == 1 for fact in LOGIN_FACTS)
     assert text.endswith("**✦ dougle**") and "internal.py" not in text and "2026년" not in text
     assert sum("[DOUGLE_GUI_REPLY_V1]" in prompt for prompt in reply_prompts) == 3
-    for prompt in reply_prompts[:4]:
+    assert "화면과 버전별" not in reply_prompts[0]
+    for prompt in reply_prompts[1:4]:
         assert "화면과 버전별" in prompt
     for run in (direct, manual, app.runner.runs[response["ask_run"]]):
         assert "required_facts" not in (app.runner.store.root / f"{run.id}.json").read_text()
