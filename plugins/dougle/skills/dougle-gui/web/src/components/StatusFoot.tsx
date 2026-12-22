@@ -372,10 +372,12 @@ export function StatusFoot() {
   const tone = !info ? 'checking' : info.current && !action ? 'ok' : 'warn';
   const pluginCells = (summary: boolean) => <>
     <span className="k">Dougle</span>
-    <span className="v" role="status">{pluginProgress || info?.label || <CheckingText />}</span>
+    <span className={pluginProgress ? 'v plugin-progress' : 'v'} role="status">
+      {pluginProgress ? <><RunningIcon /> {pluginProgress}</> : info?.label || <CheckingText />}
+    </span>
     {st && <button type="button" className={`mini status-action${action ? ' primary' : ''}`} id={summary ? 'plugin-summary-action' : 'plugin-action'}
       disabled={!!pluginProgress} aria-busy={!!pluginProgress} aria-label="업데이트" onClick={pluginAction}>
-      {pluginProgress ? <RunningIcon /> : '업데이트'}
+      업데이트
     </button>}
   </>;
 

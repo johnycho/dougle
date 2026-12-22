@@ -310,9 +310,15 @@ describe('Dougle 업데이트', () => {
       const action = button(id);
       expect(action.disabled).toBe(!!phase);
       expect(action.getAttribute('aria-busy')).toBe(String(!!phase));
-      expect(!!action.querySelector('.spin')).toBe(!!phase);
-      if (phase) expect(action.previousElementSibling?.textContent).toBe(phase);
-      else expect(action.textContent).toBe('업데이트');
+      expect(action.textContent).toBe('업데이트');
+      expect(action.querySelector('.spin')).toBeNull();
+      const status = action.previousElementSibling!;
+      expect(status.getAttribute('role')).toBe('status');
+      expect(!!status.querySelector('.spin')).toBe(!!phase);
+      if (phase) {
+        expect(status.firstChild).toBe(status.querySelector('.spin'));
+        expect(status.textContent).toBe(`⏳ ${phase}`);
+      }
     }
   };
 
@@ -333,12 +339,12 @@ describe('Dougle 업데이트', () => {
     expectProgress('확인 중');
     await flush();
     expectProgress('업데이트 중');
-    const icon = button('plugin-action').querySelector('.spin');
+    const icon = button('plugin-action').previousElementSibling?.querySelector('.spin');
     update.resolve({ restarting: true, instance: 'old', installed: '1.0.1', latest: '1.0.1' });
     await flush();
     await wait(3000);
     expectProgress('재시작 중');
-    expect(button('plugin-action').querySelector('.spin')).toBe(icon);
+    expect(button('plugin-action').previousElementSibling?.querySelector('.spin')).toBe(icon);
     expect(reload).not.toHaveBeenCalled();
     actions.forEach(id => fireEvent.click(button(id)));
     await wait(1500);

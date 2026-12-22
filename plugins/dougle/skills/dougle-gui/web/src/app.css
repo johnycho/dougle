@@ -298,12 +298,14 @@ h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin: 28px 0 1
 .side-foot .srow.warn .v { color: var(--warn); }
 .side-foot .srow.bad .v { color: var(--bad); }
 .side-foot [data-k="Dougle"] { border-top: 1px solid var(--line); }
-.side-foot [data-k="Dougle"] .k { width: 44px; }
 .side-foot .aws-action { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12px; }
 .side-foot button.mini.status-action {
   flex: none; width: 62px; height: 24px; margin: 0 0 0 auto; padding: 2px 6px; font-size: 12px; white-space: nowrap; align-self: center;
 }
 .side-foot #plugin .v { white-space: nowrap; }
+.side-foot .srow .plugin-progress, .side-foot #plugin .plugin-progress {
+  font-size: 11px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
 .side-foot .srow .switcher { margin-left: auto; }
 .side-foot .status-panel .foot-card { border: none; border-radius: 0; padding: 8px 6px; background: none; }
 .side-foot .status-panel .foot-card + .foot-card { border-top: 1px solid var(--line); }
