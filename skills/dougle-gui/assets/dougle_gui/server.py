@@ -16,6 +16,7 @@ import hmac
 import json
 import re
 import subprocess
+import threading
 import time
 from dataclasses import asdict
 from http import HTTPStatus
@@ -26,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import __version__, account, agent_settings, qna, slack_image
 from .account import AccountError
+from .agents import slack as codex_slack
 from .destinations import DestinationError, Destinations
 from .magazine import ISSUE_CSP, MAX_QUERY, Magazine, MagazineError
 from .plugin import Plugin, PluginError
@@ -104,6 +106,8 @@ class App:
         # The tailnet name Serve also answers over HTTPS, where plain-HTTP tailnet requests are sent.
         self.remote_https = remote_https
         self._cli_versions: dict[str, tuple[str, str, float]] = {}
+        self._slack_status: dict[str, tuple[str | None, str, float]] = {}
+        self._slack_locks = {name: threading.Lock() for name in runner.adapters}
         self.destinations = Destinations(home)
         self.runner.self_dm = lambda: qna.owner(self.destinations)
         self.home = Path(home) if home else None
@@ -161,13 +165,26 @@ class App:
         resend = data.get("resend") is True
         return self.runner.send_slack(run_id, targets, resend=resend).summary()
 
-    def sender_status(self, agent: str) -> str | None:
-        return None if agent == "claude" else "mcp"
+    def sender_status(self, agent: str) -> str:
+        # The sidebar and settings dialog can refresh simultaneously in multiple tabs.
+        with self._slack_locks[agent]:
+            path = self.runner.adapters[agent].executable()
+            cached = self._slack_status.get(agent)
+            if cached and cached[0] == path and time.monotonic() < cached[2]:
+                return cached[1]
+            if not path:
+                return "unknown"
+            if agent == "claude":
+                status = account.slack_connector(path)
+            else:
+                workspace = self.runner.workdirs[agent]
+                status = codex_slack.probe(path, workspace if workspace.is_dir() else Path.home())
+            self._slack_status[agent] = (path, status, time.monotonic() + 60)
+            return status
 
     def whoami(self) -> dict:
         name = self.runner.agent_selection()[0]
-        cli = self.runner.claude_path() if name == "claude" else None
-        return account.whoami(cli, sender=self.sender_status(name)) | {"agent": name}
+        return account.whoami(lambda: self.sender_status(name)) | {"agent": name}
 
     def cli_status(self, name: str) -> dict:
         path = self.runner.adapters[name].executable()
@@ -194,7 +211,7 @@ class App:
 
     def agent_settings(self, preferences: dict) -> dict:
         name = preferences["agent"]
-        slack = self.sender_status(name) or account.slack_connector(self.runner.claude_path())
+        slack = self.sender_status(name)
         return preferences | {"slack": slack, "agent_status": self.agent_status(name, preferences["models"].get(name))}
 
 

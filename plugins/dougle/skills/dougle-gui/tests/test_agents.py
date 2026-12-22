@@ -9,7 +9,7 @@ import pytest
 
 from dougle_gui import account, personal_slack
 from dougle_gui.agents import slack
-from dougle_gui.runs import RunError, Runner
+from dougle_gui.runs import QUESTIONER_REPLY_NOTE, RunError, Runner
 from dougle_gui.runstore import RunStore
 from dougle_gui.server import App, serve
 from dougle_gui.store import Store
@@ -50,6 +50,19 @@ setup = receive()
 meta = {"connector_id": "connector_example"}
 if setup["method"] == "mcpServerStatus/list":
     assert setup["params"] == {}
+    if os.getenv("FAKE_PROBE"):
+        with (Path.home() / "probes").open("a") as log:
+            print("list", file=log)
+        if os.getenv("FAKE_PROBE") == "timeout":
+            sys.stdin.read()
+            sys.exit()
+        respond(setup, data=[], nextCursor="second")
+        page = receive()
+        assert page["method"] == "mcpServerStatus/list" and page["params"] == {"cursor": "second"}
+        respond(page, data=json.loads(os.environ["FAKE_PROBE"]))
+        for line in sys.stdin:
+            (Path.home() / "unexpected").write_text(line)
+        sys.exit()
     respond(setup, data=[{"name": "codex_apps", "tools": {"slack.slack_send_message": {"_meta": meta},
                                                         "sites.get_site": {"_meta": {"connector_id": "other"}}}}])
     setup = receive()
@@ -164,6 +177,15 @@ if "QNA_TEST" in prompt:
     assert reply["result"]["answers"] == {}
     decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
     assert decision["result"]["decision"] == "decline"
+if "AUTO_TEST" in prompt:
+    assert ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])["result"]["decision"] == "accept"
+    assert ask("item/commandExecution/requestApproval", command="echo network", cwd=config["cwd"],
+               networkApprovalContext={"host": "example.com"})["result"]["decision"] == "decline"
+    assert ask("item/fileChange/requestApproval", grantRoot="/")["result"]["decision"] == "decline"
+    assert ask("item/permissions/requestApproval", permissions={"network": {"enabled": True}})["result"]["permissions"] == {}
+    assert ask("mcpServer/elicitation/request")["result"]["action"] == "decline"
+    args = {"method": "GET", "path": "repos/thefarmersfront/inbound-service/git/ref/heads/develop"}
+    assert ask("item/tool/call", tool="dougle_github", arguments=args)["result"]["success"]
 if "상호작용" in prompt:
     assert policy["granular"]["sandbox_approval"] is False
     assert ask("item/commandExecution/requestApproval", threadId="wrong")["error"]
@@ -319,7 +341,7 @@ def test_agent_status_tracks_the_selected_cli_and_model(codex_app, monkeypatch):
     assert status == 200 and config["agent"] == "codex" and config["agent_status"] == codex
     assert "claude" not in config
     who = request(app, "GET", "/api/whoami")[1]
-    assert who["slack"] == "mcp" and "claude" not in who
+    assert who["slack"] == "ok" and "claude" not in who
 
     settings = "/api/agent-settings"
     assert request(app, "GET", settings)[1]["agent_status"] == codex
@@ -352,23 +374,36 @@ def test_agent_status_distinguishes_a_missing_cli_from_an_unknown_version(codex_
                                       "model": None, "model_label": None}
 
 
+def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_path):
+    app, _ = codex_app
+    gh = tmp_path / "gh"
+    gh.write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path / "args"}"\n')
+    gh.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    run = start(app, "AUTO_TEST")
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and not run.approvals
+    assert [e["tool"] for e in run.events if e["kind"] == "approval_auto"] == ["Codex Bash", "GitHub API"]
+    assert (tmp_path / "args").read_text().splitlines() == [
+        "api --hostname github.com --method GET repos/thefarmersfront/inbound-service/git/ref/heads/develop"]
+
+
 def test_codex_approvals_questions_and_resume(codex_app):
     app, _ = codex_app
+    app.runner.set_auto_approve(False)
     run = start(app, "상호작용")
     wait(run, lambda: len(run.approvals) == 1)
     entry = next(iter(run.approvals.values()))
     assert json.loads(entry["detail"])["command"] == "echo synthetic"
-    assert entry["single_use"] and entry["status"] == "pending"
-    path = f"/api/runs/{run.id}/approvals"
-    assert request(app, "POST", path + f"/{entry['id']}", body={"decision": "allow_always"})[0] == 400
-    assert request(app, "POST", "/api/approvals/auto", body={"on": True})[0] == 200
     assert entry["status"] == "pending"
-    assert request(app, "POST", path + f"/{entry['id']}", body={"decision": "allow"})[0] == 200
+    path = f"/api/runs/{run.id}/approvals"
+    assert request(app, "POST", path + f"/{entry['id']}", body={"decision": "allow_always"})[0] == 200
     wait(run, lambda: len(run.approvals) == 2)
     other = list(run.approvals)[-1]
     assert request(app, "POST", path + f"/{other}", body={"decision": "deny"})[0] == 200
     wait(run, lambda: len(run.questions) == 1)
     path = f"/api/runs/{run.id}/questions"
+    assert request(app, "POST", "/api/approvals/auto", body={"on": True})[0] == 200
     question = next(iter(run.questions.values()))
     assert question["choices"] == ["첫째"]
     assert request(app, "POST", path + f"/{question['id']}", body={"answer": "첫째"})[0] == 200
@@ -387,6 +422,7 @@ def test_codex_timeout_cancellation_and_policy_failure(codex_app, monkeypatch):
     timeout = start(app, "제한시간")
     wait(timeout, lambda: timeout.closed)
     assert any(e["kind"] == "question_done" and e["reason"] == "timeout" for e in timeout.events)
+    app.runner.set_auto_approve(False)
     cancel = start(app, "취소")
     wait(cancel, lambda: bool(cancel.approvals))
     assert request(app, "POST", f"/api/runs/{cancel.id}/cancel", body={})[0] == 200
@@ -405,6 +441,54 @@ def install_manual(app):
     log = home / "manual.log"
     (home / "manual-slack-command").write_text("/unused")
     return log
+
+
+@pytest.fixture
+def reply_prompts(codex_app, monkeypatch):
+    runner = codex_app[0].runner
+    command = runner._command
+    prompts = []
+
+    def capture(agent, *args, **kwargs):
+        run = command(agent, *args, **kwargs)
+        if agent.name == "codex":
+            prompts.append(run.interaction["prompt"])
+        else:
+            prompts.append(run.argv[run.argv.index("--append-system-prompt") + 1] + "\n"
+                           + run.argv[run.argv.index("-p") + 1])
+        return run
+
+    monkeypatch.setattr(runner, "_command", capture)
+    return prompts
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_questioner_followup_and_slack_composition(codex_app, agent, reply_prompts):
+    app, _ = codex_app
+    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
+    ask = start(app, "과입고 조건을 조사해 주세요.")
+    wait(ask, lambda: ask.closed)
+    # Synthetic facts belong to the selected answer, never to the global instructions.
+    conditions = ("입하확정", "22:50", "일부 적치", "기존 과입고")
+    examples = ("4BOX+1BOX", "10Plt+1Plt")
+    facts = " / ".join((*conditions, *examples))
+    ask.result += "\n" + facts
+    follow = start(app, "질문자에게 뭐라고 답하면 될까요? " + facts, ask.session)
+    wait(follow, lambda: follow.closed)
+    compose = app.runner.compose_slack(ask.id)
+    wait(compose, lambda: compose.closed)
+    assert ask.status == follow.status == compose.status == "done"
+    initial, draft, slack_prompt = reply_prompts
+    assert facts not in initial
+    for prompt in (draft, slack_prompt):
+        assert QUESTIONER_REPLY_NOTE in prompt and facts in prompt
+        assert "결론과 처리 방법부터" in prompt and "소제목이나 불릿 없이" in prompt
+        assert "해당 내용이 있을 때만" in prompt and "조건·수치·단위·시각·예외" in prompt
+        assert all(title in prompt for title in ("**조건과 제한**", "**질문하신 예시별 적용**", "**불가능한 경우와 대안**"))
+        assert "약속하지 마세요" in prompt and "문안 요청만으로 전송하지 마세요" in prompt
+        assert "서로 다른 사실은 불릿" not in prompt
+    assert "다시 조사하지 말고" in slack_prompt and "**✦ dougle**" in slack_prompt
+    assert not follow.summary()["sends"] and not compose.summary()["sends"]
 
 
 def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
@@ -442,7 +526,8 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     assert restored.runs[ask.id].summary()["sends"] == delivery
 
 
-def test_codex_publish_resumes_with_single_use_approval(codex_app, monkeypatch, tmp_path):
+@pytest.mark.parametrize("auto", [False, True])
+def test_codex_publish_resumes_after_confirmation(codex_app, monkeypatch, tmp_path, auto):
     app, calls = codex_app
     app.runner.set_agent_preferences("codex", "gpt-test")
     monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test")
@@ -459,12 +544,14 @@ printf '%s' '{receipt}'
     assert prepared.engine == "codex" and prepared.status == "done"
     assert app.runner.plan(prepared.id)["branch"] == "main"
     assert not (tmp_path / "args").exists()
+    app.runner.set_auto_approve(auto)
     confirmed = app.runner.confirm_publish(prepared.id)
-    wait(confirmed, lambda: bool(confirmed.approvals) or confirmed.closed)
-    card, = confirmed.approvals.values()
-    assert card["single_use"] and card["tool"] == "GitHub API"
-    assert not (tmp_path / "args").exists()
-    app.runner.decide(confirmed.id, card["id"], "allow")
+    if not auto:
+        wait(confirmed, lambda: bool(confirmed.approvals) or confirmed.closed)
+        card, = confirmed.approvals.values()
+        assert card["tool"] == "GitHub API"
+        assert not (tmp_path / "args").exists()
+        app.runner.decide(confirmed.id, card["id"], "allow")
     wait(confirmed, lambda: confirmed.closed)
     assert confirmed.status == "done" and confirmed.session == prepared.session
     assert confirmed.engine == "codex" and confirmed.model == "gpt-test" and not calls()
@@ -500,13 +587,15 @@ def qna_app(codex_app, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_one_post(qna_app, agent, monkeypatch):
+def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     app, calls, log = qna_app
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     manual = app.home / "manual.log"
     body = dict(QNA, agent=agent)
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
+    assert QUESTIONER_REPLY_NOTE in reply_prompts[1]
+    assert all(QUESTIONER_REPLY_NOTE not in prompt for prompt in reply_prompts[2:])
     assert not manual.exists()
     assert response["agent"] == agent
     assert response["text"] == "격리 DM\n\n**✦ dougle**"
@@ -805,7 +894,7 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     wait(child, lambda: child.closed)
     assert json.loads(child.result) == {"t1": None}
     saved = request(app, "POST", settings, body={"agent": "codex", "model": ""})[1]
-    assert saved["slack"] == "mcp"
+    assert saved["slack"] == "ok"
     assert request(app, "POST", connect, body={})[0] == 409
     assert connects == [(app.runner.claude_bin, True)]
     monkeypatch.delenv("DOUGLE_MANUAL_SLACK_COMMAND", raising=False)
@@ -822,7 +911,7 @@ def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch, serve
     ask = start(app, "합성 질문")
     wait(ask, lambda: ask.closed)
     log = install_manual(app)
-    assert app.sender_status("codex") == "mcp"
+    assert app.sender_status("codex") == "ok"
     app.destinations.change("add", {"type": "user", "name": "동료", "target": "UOTHER01"})
     destination = app.destinations.list()["destinations"]
     text = "검토한 메시지\n\n**✦ dougle**"
@@ -1100,7 +1189,7 @@ def test_slack_app_isolation_retry(codex_app, monkeypatch, residual):
     assert len(log.read_text().splitlines()) == 1
 
 
-def test_codex_explicit_followup_send(codex_app):
+def test_codex_explicit_followup_send(codex_app, reply_prompts):
     app, _ = codex_app
     app.runner.auto_approve = False
     dm = add_destinations(app)["내 DM"]
@@ -1110,6 +1199,7 @@ def test_codex_explicit_followup_send(codex_app):
     assert ask.status == "done" and not ask.approvals and not log.exists()
     follow = start(app, "Slack 내 DM으로 보내줘\nSIGNED_TEST 앞 답변을 정리해 주세요.", ask.session)
     wait(follow, lambda: follow.closed)
+    assert QUESTIONER_REPLY_NOTE in reply_prompts[-1] and "GUI가 지정한 한 곳" in reply_prompts[-1]
     assert follow.status == "done" and not follow.approvals and follow.parent == ask.id
     assert json.loads(log.read_text()) == {"target": "UME00001", "thread_ts": None, "text": follow.result}
     record, = follow.summary()["sends"]
@@ -1134,7 +1224,7 @@ def test_codex_explicit_send_requires_signature_and_receipt(codex_app, monkeypat
 
 
 @pytest.mark.parametrize("instruction", ["내 DM으로 보내줘", "이 내용 내 DM으로 보내줘", "요약해서 내 DM으로 보내줘"])
-def test_codex_natural_followup(codex_app, instruction):
+def test_codex_natural_followup(codex_app, instruction, reply_prompts):
     app, _ = codex_app
     add_destinations(app)
     log = install_manual(app)
@@ -1142,6 +1232,7 @@ def test_codex_natural_followup(codex_app, instruction):
     wait(ask, lambda: ask.closed)
     follow = start(app, instruction, ask.session)
     wait(follow, lambda: follow.closed)
+    assert QUESTIONER_REPLY_NOTE in reply_prompts[-1] and "GUI가 지정한 한 곳" in reply_prompts[-1]
     assert follow.status == "done" and not follow.approvals
     assert json.loads(log.read_text())["target"] == "UME00001"
     assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": instruction, "session": follow.session})[0] == 409
@@ -1241,3 +1332,47 @@ def test_slack_nested_pages(monkeypatch, invalid):
         assert "owner" not in context and "excluded" not in context and "UOWNER01" not in context
     expected = target | {"include_structured_content": True}
     assert calls == [expected, expected | {"cursor": "next"}]
+
+
+@pytest.mark.parametrize(("servers", "expected"), [
+    ([], "missing"),
+    ([{"name": "slack", "tools": {"slack_read_thread": {}}}], "ok"),
+    ([{"name": "other", "tools": {"slack_send_message": {}}}], "missing"),
+    ([{"name": "codex_apps", "tools": {"sites.get_site": {}}}], "missing"),
+    ([{"name": "codex_apps", "toolsError": "error"}], "unknown"),
+    ([{"name": "slack", "runtimeStatus": "disconnected", "tools": {"slack_send_message": {}}}], "missing"),
+    ([{"name": "slack", "runtimeStatus": "starting"}], "unknown"),
+    ([{"name": "slack"}], "unknown"),
+])
+def test_codex_status_inventory_only(codex_app, tmp_path, monkeypatch, servers, expected):
+    app, _ = codex_app
+    monkeypatch.setenv("FAKE_PROBE", json.dumps(servers))
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(app.sender_status("codex"))) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert results == [expected] * 3
+    assert (tmp_path / "probes").read_text().splitlines() == ["list"]
+    assert not (tmp_path / "unexpected").exists()
+    assert not (tmp_path / "deliveries").exists() and not (tmp_path / "reads").exists()
+
+
+def test_codex_status_timeout(codex_app, tmp_path, monkeypatch):
+    app, _ = codex_app
+    monkeypatch.setenv("FAKE_PROBE", "timeout")
+    assert slack.probe(app.runner.adapters["codex"].binary, tmp_path, timeout=0.3) == "unknown"
+
+
+def test_slack_probe_cache_expires_and_is_per_agent(codex_app, monkeypatch):
+    app, _ = codex_app
+    statuses = iter(["missing", "ok"])
+    monkeypatch.setattr(slack, "probe", lambda *_: next(statuses))
+    monkeypatch.setattr(account, "slack_connector", lambda *_: "not_logged_in")
+    assert app.sender_status("codex") == "missing"
+    assert app.sender_status("claude") == "not_logged_in"
+    assert app.sender_status("codex") == "missing"
+    path, status, _ = app._slack_status["codex"]
+    app._slack_status["codex"] = (path, status, 0)
+    assert app.sender_status("codex") == "ok"

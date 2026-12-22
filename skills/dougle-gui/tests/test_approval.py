@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from dougle_gui.approval_mcp import ASK_TOOL, PROMPT_TOOL, answer_text, handle
-from dougle_gui.runs import GUI_NOTE_ASK, RunError, Runner, restore
+from dougle_gui.runs import GUI_NOTE_ASK, Run, RunError, Runner, restore
 
 from .helpers import request
 
@@ -303,3 +303,43 @@ def test_qna_internal_requests_never_prompt_or_auto_approve(server):
         assert runner.request_approval(manual.id, manual.secret, "Bash", {})["behavior"] == "allow"
     finally:
         runner.cancel(manual.id)
+
+
+@pytest.mark.parametrize(("engine", "tool", "fields", "change"), [
+    ("claude", "Bash", {"command": "echo x"}, {"command": "echo y"}),
+    ("codex", "Codex Bash", {"command": "echo x", "cwd": "/a"}, {"cwd": "/b"}),
+    ("codex", "GitHub API", {"method": "GET", "path": "repos/a/b"}, {"path": "repos/a/c"}),
+    ("codex", "GitHub API", {"method": "PATCH", "path": "repos/a/b/git/refs/heads/main",
+                            "body": {"sha": "a" * 40}}, {"body": {"sha": "b" * 40}}),
+])
+def test_live_approval_policy(tmp_path, engine, tool, fields, change):
+    runner = Runner(workdir=tmp_path, approval_timeout=3)
+    run = Run("test", "ask", "test", "run", [], time.time(), engine=engine, secret="test")
+    runner.runs[run.id] = run
+
+    def ask(data):
+        return runner.request_approval(run.id, run.secret, tool, data, native=engine == "codex")["behavior"]
+
+    def pending(data):
+        results = []
+        thread = threading.Thread(target=lambda: results.append(ask(data)), daemon=True)
+        thread.start()
+        return thread, results, wait_pending(run)
+
+    thread, results, first = pending(fields)
+    runner.set_auto_approve(True)
+    thread.join(2)
+    assert results == ["allow"] and first["status"] == "allow"
+    assert [e["kind"] for e in run.events] == ["approval", "approval_done"]
+    assert run.events[-1]["reason"] == "auto"
+    assert ask(fields) == "allow" and run.events[-1]["reason"] == "auto"
+    runner.set_auto_approve(False)
+    thread, results, second = pending(fields)
+    runner.decide(run.id, second["id"], "allow_always")
+    thread.join(2)
+    assert results == ["allow"]
+    assert ask(dict(reversed(fields.items()))) == "allow" and run.events[-1]["reason"] == "always"
+    thread, results, third = pending(fields | change)
+    runner.decide(run.id, third["id"], "deny")
+    thread.join(2)
+    assert results == ["deny"]

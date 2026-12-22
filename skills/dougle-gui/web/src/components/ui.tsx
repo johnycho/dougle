@@ -128,7 +128,7 @@ export function ConnectorNotice({ event }: { event: { name?: string; status?: st
   const name = String(event.name || '').replace(/^claude\.ai\s+/, '');
   const why = event.status === 'needs-auth' || /auth/.test(event.status || '') ? '로그인이 필요합니다' : '연결되어 있지 않습니다';
   return (
-    <div className="notice warn">이 작업에 <strong>{name}</strong>{` 연결이 필요한데 ${why}. Claude Code 에서 `}<code>/mcp</code>{` 로 ${name} 을 연결한 뒤, 아래 "이어서 지시하기"로 다시 요청해 주세요.${name === 'Slack' ? ' 왼쪽 아래 상태 영역의 Slack 줄에서도 연결할 수 있습니다.' : ''}`}</div>
+    <div className="notice warn">이 작업에 <strong>{name}</strong>{` 연결이 필요한데 ${why}. Claude Code 에서 `}<code>/mcp</code>{` 로 ${name} 을 연결한 뒤, 아래 "이어서 지시하기"로 다시 요청해 주세요.`}</div>
   );
 }
 

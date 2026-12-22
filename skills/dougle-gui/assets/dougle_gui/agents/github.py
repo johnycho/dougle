@@ -1,4 +1,4 @@
-"""Codex dynamic tools. Only the GUI process can invoke gh, after a one-shot decision."""
+"""Codex dynamic tools. Only the GUI process can invoke gh, under the GUI approval policy."""
 
 import json
 import re
@@ -8,7 +8,7 @@ from pathlib import Path
 GITHUB = {
     "name": "dougle_github",
     "description": "GitHub repository API via gh. GET for reads. Only during confirmed publication, use Git Data API "
-                   "POST blobs/trees/commits/refs and non-force PATCH refs/heads. Each call needs GUI approval.",
+                   "POST blobs/trees/commits/refs and non-force PATCH refs/heads. GUI permission settings apply to each call.",
     "inputSchema": {"type": "object", "properties": {
         "method": {"type": "string", "enum": ["GET", "POST", "PATCH"]},
         "path": {"type": "string", "description": "repos/OWNER/REPO/... without initial slash"},

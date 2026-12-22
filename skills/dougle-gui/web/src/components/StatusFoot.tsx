@@ -58,7 +58,11 @@ function report(st: PluginState, completed = false) {
 }
 
 const CHEVRON = <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6l3-3 3 3M5 10l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-const SLACK_STATE: Record<string, [string, string]> = { mcp: ['off', 'MCP 사용 시 확인'], ok: ['ok', '연결됨'], not_logged_in: ['warn', '로그인 필요'], missing: ['warn', '연결 안 됨'] };
+function slackStatus(status?: string): [string, string] {
+  if (status === 'ok') return ['ok', '연결됨'];
+  if (status === 'missing' || status === 'not_logged_in') return ['warn', '연결 안 됨'];
+  return ['off', '확인 불가'];
+}
 const SUMMARY_KEYS = ['GitHub', 'AWS', 'Slack', 'Dougle', 'Agent'];
 const LOGIN_WAIT_MS = 11 * 60 * 1000;
 
@@ -103,21 +107,14 @@ export function StatusFoot() {
   const [pluginProgress, setPluginProgress] = useState<string | null>(null);
   const [overview, setOverview] = useState<string | null>(null);
   const [awsBusy, setAwsBusy] = useState(false);
-  const [slackBusy, setSlackBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const r = useRef({ busy: false, at: 0, awsPolling: false, slackPolling: false, pluginBusy: false, pluginRequest: 0, pluginAt: 0, loaded: false,
-    awsPoll: 0 as ReturnType<typeof setInterval> | 0, slackPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
+  const r = useRef({ busy: false, at: 0, awsPolling: false, pluginBusy: false, pluginRequest: 0, pluginAt: 0, loaded: false,
+    awsPoll: 0 as ReturnType<typeof setInterval> | 0 }).current;
   const panelRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const agentRevision = useRef(0);
-
-  const slackRevision = useRef(0);
-  useEffect(() => () => {
-    slackRevision.current += 1;
-    clearInterval(r.slackPoll);
-    r.slackPolling = false;
-    setSlackBusy(false);
-  }, [data?.cfg.agent]);
+  const approvalRevision = useRef(0);
+  const [savingApproval, setSavingApproval] = useState(false);
 
   const updateAgent = (settings: Preferences) => {
     agentRevision.current += 1;
@@ -144,6 +141,7 @@ export function StatusFoot() {
     r.busy = true;
     r.at = Date.now();
     const revision = agentRevision.current;
+    const approval = approvalRevision.current;
     let who: Who, cfg: Config;
     try { [who, cfg] = await Promise.all([api<Who>('/api/whoami'), api<Config>('/api/config')]); }
     catch (_) { r.busy = false; if (!r.loaded) setPhase('empty'); return; }
@@ -162,12 +160,11 @@ export function StatusFoot() {
       seq: (d?.seq || 0) + 1,
     }));
     setPhase('loaded');
-    setAuto(!!cfg.auto_approve);
+    if (approval === approvalRevision.current && !savingApproval) setAuto(!!cfg.auto_approve);
     setAwsLeft(null);
     setAwsExpiry(null);
-    // A login or connect window still being watched keeps its button locked through a refresh.
+    // A login window still being watched keeps its button locked through a refresh.
     setAwsBusy(r.awsPolling);
-    setSlackBusy(r.slackPolling);
     setSwitching(false);
     setOverview(null);
     envStatus();
@@ -266,7 +263,7 @@ export function StatusFoot() {
       </span>
     </>
   );
-  const slackState = who.slack ? SLACK_STATE[who.slack] || ['', ''] : null;
+  const slackState = slackStatus(who.slack);
 
   const switchGh = async (to: string) => {
     if (to === who.gh) return;
@@ -284,7 +281,7 @@ export function StatusFoot() {
   const summary: [string, string, string][] = [
     ['GitHub', ...(who.gh ? ['ok', who.gh] : ['bad', '로그인 필요']) as [string, string]],
     ['AWS', ...awsRow],
-    ['Slack', ...(SLACK_STATE[who.slack || ''] || ['', ''])],
+    ['Slack', ...slackState],
   ];
   const awsDot = awsLeft === null ? (aws ? 'ok' : 'warn') : awsLeft <= 0 ? 'bad' : awsLeft <= 30 ? 'warn' : 'ok';
 
@@ -321,38 +318,6 @@ export function StatusFoot() {
       }
     }, 4000);
   };
-  // The Slack connector signs in through the Claude CLI's own /mcp flow in a terminal window, which closes by itself
-  // once it is connected (or when claude is quit, for a re-authentication); the row updates when the window is done.
-  // Locked before the request, as the AWS login is.
-  const slackConnect = async () => {
-    if (agent !== 'claude' || r.slackPolling) return;
-    const revision = slackRevision.current;
-    r.slackPolling = true;
-    setSlackBusy(true);
-    try { await api('/api/slack/connect', { body: { connected: who.slack === 'ok' } }); } catch (e) {
-      if (revision !== slackRevision.current) return;
-      r.slackPolling = false;
-      setSlackBusy(false);
-      alert(message(errorCode(e as Err)));
-      return;
-    }
-    if (revision !== slackRevision.current) return;
-    const started = Date.now();
-    clearInterval(r.slackPoll);
-    r.slackPoll = setInterval(async () => {
-      let state: { connect: string };
-      try { state = await api('/api/slack/connect'); } catch (_) { return; }
-      if (revision !== slackRevision.current) return;
-      if (state.connect !== 'running' || Date.now() - started > LOGIN_WAIT_MS) {
-        if (state.connect === 'error') alert('Slack 연결 창을 열거나 확인하지 못했습니다. 터미널에서 claude 를 실행한 뒤 /mcp 로 Slack 을 연결해 주세요.');
-        clearInterval(r.slackPoll);
-        r.slackPolling = false;
-        setSlackBusy(false);
-        whoami();
-      }
-    }, 3000);
-  };
-
   // Plugin version with an always-present button: a click checks the marketplace again and updates when newer.
   const pluginAction = async () => {
     if (r.pluginBusy) return;
@@ -418,16 +383,19 @@ export function StatusFoot() {
   const toggle = () => setOpen(!open);
   return (
     <div id="whoami">
-      {cfg.approvals && agent === 'claude' ? (
+      {cfg.approvals ? (
         <div className="foot-card">
-          <label className="switch-row" title={'켜면 스킬이 실행하는 명령(DB·인프라 조회, 공유하기의 GitHub 게시 등)을 확인 카드 없이 바로 실행합니다.\n켤 때 화면에 남아 있는 확인 카드도 모두 허용합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>
-            <input type="checkbox" className="switch" id="auto-approve" checked={auto} onChange={async ev => {
+          <label className="switch-row" title={'두 에이전트 모두 대기 중이거나 새로 요청한 도구 권한을 자동으로 허용합니다.\n질문과 게시 최종 확인은 직접 답해야 합니다.\nGUI 를 다시 실행하면 켜진 상태로 시작합니다.'}>
+            <input type="checkbox" className="switch" id="auto-approve" disabled={savingApproval} checked={auto} onChange={async ev => {
               const on = ev.target.checked;
+              approvalRevision.current += 1;
+              setSavingApproval(true);
               setAuto(on);
               try { setAuto(!!(await api('/api/approvals/auto', { body: { on } })).auto_approve); }
               catch (_) { setAuto(!on); }
+              finally { setSavingApproval(false); }
             }} />
-            <span><b>승인 없이 실행</b><small id="auto-hint">{auto ? '명령을 확인 없이 실행' : '명령마다 승인 카드 표시'}</small></span>
+            <span><b>승인 없이 실행</b><small id="auto-hint">{auto ? '대기 중인 요청도 자동 허용' : '새 도구 권한 요청마다 확인'}</small></span>
           </label>
         </div>
       ) : null}
@@ -478,15 +446,9 @@ export function StatusFoot() {
             </button>
           </div> : null}
         </div>
-        {who.slack && who.slack !== 'unknown' && slackState ? (
-          <div className="foot-card">
-            <div className="kv" title="개인 계정으로 Slack 답변을 보내는 데 사용합니다."><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
-            {agent === 'codex'
-              ? <div className="kv-sub"><a href="#/slack">개인 전송 설정 안내</a></div>
-              : <button className="mini end" id="slack-connect" disabled={slackBusy} onClick={slackConnect}
-              title={'터미널 창에서 claude 를 실행합니다.\n그 창에서 /mcp → Slack 을 선택해 연결합니다.\n다른 Slack 계정으로 바꿀 때도 재연결을 누른 뒤 브라우저에서 다시 로그인합니다.'}>{slackBusy ? <><RunningIcon /> 터미널에서 연결 중…</> : who.slack === 'ok' ? '재연결' : '연결'}</button>}
-          </div>
-        ) : null}
+        <div className="foot-card" id="slack-status">
+          <div className="kv"><span className="k">Slack</span><span className="v"><i className={`dot ${slackState[0]}`}></i>{slackState[1]}</span></div>
+        </div>
         <div className="foot-card" id="plugin"><div className="kv">{pluginCells(false)}</div></div>
         <div className="foot-card" id="env">
           <AgentSettings onUpdate={updateAgent} onOpenChange={setSettingsOpen} label={settingsLabel}>

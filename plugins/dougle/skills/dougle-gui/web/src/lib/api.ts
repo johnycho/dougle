@@ -69,7 +69,7 @@ export const ERRORS: Record<string, string> = {
   unknown_package: '고른 지식 패키지를 찾지 못했습니다. 이미 정리됐을 수 있으니 화면을 새로고침해 주세요.',
   compose_failed: 'Slack 답변 정리에 실패했습니다. 작업 기록에서 원인을 볼 수 있습니다.',
   invalid_thread_link: 'Slack 메시지 링크가 아닙니다. 스레드의 메시지에서 "링크 복사"로 얻은 주소를 넣어 주세요.',
-  send_failed: '보내지 못했습니다. 작업 기록에서 원인을 볼 수 있습니다. Slack 연결이 해제됐다면 왼쪽 아래 상태 영역에서 다시 연결해 주세요.',
+  send_failed: '보내지 못했습니다. 작업 기록에서 원인을 볼 수 있습니다. Slack 연결이 해제됐다면 선택한 에이전트에서 Slack MCP를 다시 연결해 주세요.',
   send_target_required: '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.',
   compose_not_available: '끝난 질문하기 답변만 Slack 답변으로 정리할 수 있습니다.',
   package_already_removed: '이미 정리한 지식 패키지입니다. 화면을 새로고침해 주세요.',

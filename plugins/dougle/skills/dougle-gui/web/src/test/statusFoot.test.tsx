@@ -110,7 +110,7 @@ describe('agent status', () => {
   it('integrates settings into the status panel and updates the same rows when a save succeeds', async () => {
     const initial = { agent: 'claude', slack: 'ok', models: {}, model_options: { claude: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }], codex: [{ id: 'gpt-test', label: 'gpt-test' }] }, available: { claude: true, codex: true }, agent_locked: false,
       agent_status: { ...WHO.claude, model: null } };
-    const saved = { ...initial, agent: 'codex', slack: 'mcp', models: { codex: 'gpt-test' },
+    const saved = { ...initial, agent: 'codex', slack: 'unknown', models: { codex: 'gpt-test' },
       agent_status: { path: '/custom/codex', version: '0.121.0', model: 'gpt-test', model_label: 'gpt-test' } };
     const config = { ...BASE['/api/config'], agent: initial.agent, agent_status: initial.agent_status };
     const stale = later<typeof config>();
@@ -155,13 +155,13 @@ describe('agent status', () => {
     expect(row.getAttribute('title')).toBe('/custom/codex');
     expect(disclosure.querySelector('.agent-heading')?.textContent).toBe(row.querySelector('.agent-heading')?.textContent);
     expect(disclosure.querySelector('.agent-model-row')?.textContent).toBe('Model' + row.querySelector('.agent-model')?.textContent);
-    expect(slack.textContent).toBe('SlackMCP 사용 시 확인');
+    expect(slack.textContent).toBe('Slack확인 불가');
     expect(container.querySelector('#slack-connect')).toBeNull();
     expect(form.getByRole('status').textContent).toContain('새 작업부터 적용됩니다.');
 
     stale.resolve(config);
     await flush();
-    expect(slack.textContent).toBe('SlackMCP 사용 시 확인');
+    expect(slack.textContent).toBe('Slack확인 불가');
     expect(row.querySelector('.agent-heading')?.textContent).toBe('Codex v0.121.0');
     expect(row.querySelector('.agent-model')?.textContent).toBe('gpt-test');
     fireEvent.change(agent, { target: { value: 'claude' } });
@@ -173,7 +173,7 @@ describe('agent status', () => {
     expect(disclosure.querySelector('.agent-model')?.textContent).toBe('Opus 5.5');
     expect(calls.filter(c => c.url === '/api/plugin')).toHaveLength(2);
     expect(slack.textContent).toBe('Slack연결됨');
-    expect(button('slack-connect').textContent).toBe('재연결');
+    expect(container.querySelector('#slack-connect')).toBeNull();
     fireEvent.keyDown(model, { key: 'Escape' });
     expect(details.open).toBe(false);
     expect(panel.hidden).toBe(false);
@@ -183,15 +183,16 @@ describe('agent status', () => {
     expect(document.activeElement).toBe(summary);
   });
 
-  it('shows Slack MCP setup on Codex without launching a Claude connector or a plugin update', async () => {
-    const calls = stubFetch({ ...BASE, '/api/whoami': { ...WHO, slack: 'mcp' },
+  it('shows Codex approval settings and Slack status without a connector action', async () => {
+    const calls = stubFetch({ ...BASE, '/api/whoami': { ...WHO, slack: 'unknown' },
       '/api/config': { ...BASE['/api/config'], agent: 'codex', approvals: true,
         agent_status: { path: '/custom/codex', version: '0.179.0', model: 'gpt-6.2-sol' } } });
     const { container } = render(<StatusFoot />);
     await flush();
     fireEvent.click(button('status-summary'));
-    expect(container.querySelector('#auto-approve, #slack-connect, #env-bot')).toBeNull();
-    expect(container.querySelector('#status-panel a[href="#/slack"]')?.textContent).toBe('개인 전송 설정 안내');
+    expect(container.querySelector('#auto-approve')).toBeTruthy();
+    expect(container.querySelector('#slack-connect, #env-bot')).toBeNull();
+    expect(container.querySelector('#status-panel a[href="#/slack"]')).toBeNull();
     fireEvent.click(button('plugin-action'));
     expect(calls.some(c => c.url.includes('/api/bot') || c.method === 'POST')).toBe(false);
   });
@@ -265,35 +266,40 @@ describe('AWS 로그인 button', () => {
   });
 });
 
-describe('Slack 연결 button', () => {
-  it('locks before the request goes out and unlocks when the window is done', async () => {
-    const answer = later<object>();
-    let state = 'running';
-    const calls = stubFetch({ ...BASE, '/api/slack/connect': (body: unknown) => (body === undefined ? { connect: state } : answer.promise) });
+describe.each(['claude', 'codex'])('%s Slack 상태', agent => {
+  it('늦은 상태 응답이 실행 중 바꾼 자동 승인 설정을 되돌리지 않습니다', async () => {
+    const cfg = { ...BASE['/api/config'], agent, approvals: true, auto_approve: false };
+    const stale = later<typeof cfg>();
+    let count = 0;
+    stubFetch({ ...BASE, '/api/config': () => ++count === 1 ? cfg : stale.promise,
+      '/api/approvals/auto': { auto_approve: true } });
     render(<StatusFoot />);
     await flush();
-    fireEvent.click(button('slack-connect'));
-    expect(button('slack-connect').disabled).toBe(true);
-    fireEvent.click(button('slack-connect'));
+    await wait(60000);
+    expect(count).toBe(2);
+    const toggle = document.querySelector<HTMLInputElement>('#auto-approve')!;
+    fireEvent.click(toggle);
     await flush();
-    expect(posts(calls, '/api/slack/connect')).toBe(1);
-    answer.resolve({ already: false, connect: 'running' });
-    await wait(3000);
-    expect(button('slack-connect').disabled).toBe(true);
-    state = 'ok';
-    await wait(3000);
-    expect(button('slack-connect').disabled).toBe(false);
+    stale.resolve(cfg);
+    await flush();
+    expect(toggle.checked).toBe(true);
   });
 
-  it('unlocks when the request fails', async () => {
-    const calls = stubFetch({ ...BASE });
-    render(<StatusFoot />);
-    await flush();
-    fireEvent.click(button('slack-connect'));
-    await flush();
-    expect(posts(calls, '/api/slack/connect')).toBe(1);
-    expect(button('slack-connect').disabled).toBe(false);
-  });
+  it.each([['ok', '연결됨'], ['missing', '연결 안 됨'], ['not_logged_in', '연결 안 됨'], ['unknown', '확인 불가']])(
+    '두 상태 영역에 %s 결과만 표시합니다', async (slack, text) => {
+      const calls = stubFetch({ ...BASE, '/api/config': { ...BASE['/api/config'], agent, approvals: true },
+        '/api/whoami': { ...WHO, agent, slack }, '/api/approvals/auto': { auto_approve: true } });
+      const { container } = render(<StatusFoot />);
+      await flush();
+      expect(container.querySelector('[data-k="Slack"]')?.textContent).toBe('Slack' + text);
+      fireEvent.click(button('status-summary'));
+      expect(container.querySelector('#slack-status')?.textContent).toBe('Slack' + text);
+      expect(container.querySelector('#slack-status :is(button, a)')).toBeNull();
+      fireEvent.click(button('auto-approve'));
+      await flush();
+      expect(posts(calls, '/api/approvals/auto')).toBe(1);
+      expect(posts(calls, '/api/slack/connect')).toBe(0);
+    });
 });
 
 describe('Dougle 업데이트', () => {

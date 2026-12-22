@@ -152,6 +152,10 @@ def test_slack_connector_reads_the_cli_status(tmp_path):
     claude.write_text(f"#!{sys.executable}\nprint('No MCP server found')\n")
     assert account.slack_connector(str(claude)) == "missing"
     assert account.slack_connector(None) == "unknown"
+    claude.write_text(f"#!{sys.executable}\nprint('Status: Not Connected')\n")
+    assert account.slack_connector(str(claude)) == "not_logged_in"
+    claude.write_text(f"#!{sys.executable}\nprint('failed')\nraise SystemExit(1)\n")
+    assert account.slack_connector(str(claude)) == "unknown"
 
 
 def test_runs_ask_to_connect_a_connector_only_when_reached_for():

@@ -12,6 +12,7 @@ from dougle_gui.runs import (
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
+    QUESTIONER_REPLY_NOTE,
     SLACK_READ_TOOL,
     SLACK_WRITE_NOTE,
     SLACK_WRITE_TOOLS,
@@ -92,7 +93,8 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
-    assert argv[argv.index("--append-system-prompt") + 1] == GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + GUI_VIEW_NOTE
+    assert argv[argv.index("--append-system-prompt") + 1] == (
+        GUI_NOTE_NO_ASK + GUI_COMPANION_NOTE + QUESTIONER_REPLY_NOTE + GUI_VIEW_NOTE)
     assert ["--output-format", "stream-json"] == argv[argv.index("--output-format"):argv.index("--output-format") + 2]
 
 

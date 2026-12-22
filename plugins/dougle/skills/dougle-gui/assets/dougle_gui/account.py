@@ -154,24 +154,28 @@ def slack_connector(claude: str | None) -> str:
         return "unknown"
     try:
         done = subprocess.run([claude, "mcp", "get", "claude.ai Slack"], stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired):
+                              text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired, UnicodeError):
         return "unknown"
-    if "Connected" in done.stdout:
+    if "No MCP server found" in done.stdout + done.stderr:
+        return "missing"
+    if done.returncode:
+        return "unknown"
+    if re.search(r"(?m)^\s*Status:\s*[^a-zA-Z]*Connected\b", done.stdout):
         return "ok"
-    if "Status:" in done.stdout:
+    if re.search(r"Status:.*(?:Needs authentication|Not connected|Disconnected|Not logged in)", done.stdout, re.I):
         return "not_logged_in"
-    return "missing"
+    return "unknown"
 
 
-def whoami(claude: str | None = None, *, sender: str | None = None) -> dict:
+def whoami(sender) -> dict:
     # The checks are independent and each waits on a CLI, so they run side by side.
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         gh, accounts, aws = pool.submit(gh_user), pool.submit(gh_accounts), pool.submit(aws_identity)
-        slack = pool.submit(slack_connector, claude) if not sender else None
+        slack = pool.submit(sender)
         return {"gh": gh.result(), "gh_accounts": accounts.result(), "aws": aws.result(),
-                "aws_login": login_command(), "slack": slack.result() if slack else sender}
+                "aws_login": login_command(), "slack": slack.result()}
 
 
 # Last Slack connect window: "running", then "ok" (connected and closed), "closed" (the person quit claude) or "error".

@@ -104,7 +104,7 @@ PUBLISH_PREPARE_BLOCKED = (
 )
 
 # gh api can both read and write depending on flags, so during preparation each
-# call is shown to the user for approval (or denied when approvals are off).
+# call goes through the GUI approval policy (or is denied with --no-approval).
 PUBLISH_PREPARE_ASK = ("Bash(gh api:*)",)
 
 PUBLISH_PREPARE_NOTE = (
@@ -118,6 +118,19 @@ PUBLISH_PLAN_NOTE = (
     "원격과 비교한 결과(올리거나 바꿀 항목, 지울 항목, 지울 수 없어 남는 항목, 아직 가져오지 않은 원격 지식 수)를 "
     "공유 규칙의 비교 계획 형식(dougle-publish-plan/v1) JSON으로 다음 파일에 쓰세요: {path}"
 )
+# Shared by Claude's system prompt and Codex's turn instructions. Reviewed sends bypass composition.
+QUESTIONER_REPLY_NOTE = (
+    "\n질문자에게 보낼 답변 문안을 요청한 경우(‘질문자에게 뭐라고 답하면 될까요?’ 같은 후속 질문 포함), "
+    "Slack 답변 정리와 자동 Q&A의 최종 문안, 명시적으로 요청한 Slack 전송용 답변에만 다음 작성 규칙을 적용하세요. "
+    "일반 조사와 출처 표시 규칙은 유지하세요. 문안 요청만으로 전송하지 마세요. "
+    "질문자에게 바로 건넬 수 있도록 존댓말로 결론과 처리 방법부터 쓰세요. 단순한 답은 소제목이나 불릿 없이 짧게 쓰세요. "
+    "설명이 길면 해당 내용이 있을 때만 **조건과 제한**, **질문하신 예시별 적용**, **불가능한 경우와 대안**처럼 "
+    "소제목으로 구분하세요. 나열이 필요할 때만 불릿을 쓰세요. "
+    "근거가 있는 조건·수치·단위·시각·예외와 불확실성을 빠뜨리지 말고 질문자의 예시마다 적용 결과를 구분하세요. "
+    "확인되지 않은 대안이나 후속 조치를 약속하지 마세요. 문안에는 내부 조사 자료나 출처 목록을 넣지 마세요. "
+    "Slack용 문안의 서식과 마지막 줄 서명은 개인 계정 Slack 답변 규칙을 따르세요."
+)
+
 # Turns a finished ask into the message for the person who asked, the way the channel relay's DM does it, except that
 # the message never carries the link to the question (thread); the page also drops a first line that is only that link.
 # The run only writes the text; posting stays with the send panel.
@@ -126,7 +139,7 @@ SLACK_COMPOSE_TEXT = (
     "아래 답변만 정리하고, 그 뒤에 나온 질문·답변의 내용은 섞지 마세요. 다시 조사하지 말고 지금까지 확인한 "
     "내용만 쓰세요. dougle:i-have-adhd, dougle:plain-language, dougle:dougle-humanize-korean(Heavy)을 "
     "호스트에 등록된 이름으로 각각 적용하세요. 누락·비활성·실패한 스킬만 건너뛰고 마지막으로 확인한 문구를 쓰세요. "
-    "질문자의 관심사와 실제 영향을 먼저 쓰고 필요한 조건·불확실성·다음 조치를 유지하세요. 서로 다른 사실은 불릿으로 줄을 나누세요. "
+    "질문자에게 미치는 실제 영향과 확인된 다음 조치를 유지하세요. "
     "조사 근거·출처 목록·쿼리·파일 경로 같은 내부 자료는 넣지 마세요. "
     "형식은 Dougle의 개인 계정 Slack 답변 규칙(존댓말, 마지막 줄 서명)을 따르되, 질문에 Slack 원문(스레드) 링크가 있었어도 "
     "그 링크는 메시지에 넣지 마세요(첫 줄에도 넣지 않습니다). 표준 Markdown으로 씁니다: 굵게 보여야 하는 곳(소제목, 입고 번호·상품 번호 같은 식별자)은 "
@@ -836,6 +849,8 @@ class Runner:
             elif config:
                 note += (" 외부 도구가 꼭 필요하면 출처·권한·건너뛸 때의 한계를 설명하고 설치·연결 동의를 받으세요."
                          " 거절하거나 답이 없으면 같은 대화에서 다시 권하지 말고 가능한 조사만 계속하세요.")
+        if kind == "ask" and phase in ("run", "compose"):
+            note += QUESTIONER_REPLY_NOTE
         if visual:
             note += GUI_VIEW_NOTE
         return agent.start(
@@ -1807,7 +1822,7 @@ class Runner:
         return run
 
     def request_approval(self, run_id: str, secret: str, tool: str, tool_input: dict, *, native=False) -> dict:
-        """Called by the approval MCP server; blocks until the user decides."""
+        """Apply the same permission policy to Claude MCP and native Codex calls."""
         run = self.runs.get(run_id)
         if run is None or not run.secret or not hmac.compare_digest(secret.encode(), run.secret.encode()):
             raise RunError("invalid_approval_request", 403)
@@ -1817,20 +1832,21 @@ class Runner:
             return {"behavior": "deny", "message": "무인 자동 Q&A에서는 추가 권한을 허용하지 않습니다."}
         if not isinstance(tool_input, dict):
             tool_input = {}
-        key = tool + "\n" + json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
+        key = json.dumps([run.engine, tool, tool_input], sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = json.dumps(tool_input, ensure_ascii=False) if native else _approval_detail(tool_input)
-        if not native and (self.auto_approve or key in self.always_allowed):
-            reason = "auto" if self.auto_approve else "always"
-            run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
-            return {"behavior": "allow"}
-        approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key,
-                    "single_use": native}
+        # Register and emit under the same lock used to drain pending cards on toggle.
         with run.cond:
+            if run.status != "running" or run.cancel_requested:
+                return {"behavior": "deny"}
+            reason = "auto" if self.auto_approve else "always" if key in self.always_allowed else None
+            if reason:
+                run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
+                return {"behavior": "allow"}
+            approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
             run.approvals[approval_id] = approval
-        run.emit({"kind": "approval", "id": approval_id, "tool": tool, "detail": detail, "single_use": native})
-        deadline = time.time() + self.approval_timeout
-        with run.cond:
+            run.emit({"kind": "approval", "id": approval_id, "tool": tool, "detail": detail})
+            deadline = time.time() + self.approval_timeout
             while approval["status"] == "pending" and run.status == "running" and not run.cancel_requested:
                 remaining = deadline - time.time()
                 if remaining <= 0:
@@ -1916,8 +1932,6 @@ class Runner:
                 raise RunError("approval_not_found", 404)
             if approval["status"] != "pending" or run.cancel_requested or run.status != "running":
                 raise RunError("approval_already_decided", 409)
-            if decision == "allow_always" and approval["single_use"]:
-                raise RunError("invalid_decision")
             approval["status"] = decision
             if decision == "allow_always":
                 self.always_allowed.add(approval["key"])
@@ -1926,16 +1940,19 @@ class Runner:
 
     def set_auto_approve(self, on: bool) -> dict:
         """Switch automatic approval; turning it on also allows the cards already waiting."""
-        self.auto_approve = on
-        if on:
-            for run in list(self.runs.values()):
-                with run.cond:
-                    pending = [a for a in run.approvals.values() if a["status"] == "pending" and not a["single_use"]]
-                    for approval in pending:
-                        approval["status"] = "allow"
-                for approval in pending:
-                    run.emit({"kind": "approval_done", "id": approval["id"], "decision": "allow", "reason": "auto"})
-        return {"auto_approve": self.auto_approve}
+        with self.lock:
+            self.auto_approve = on
+            if on:
+                for run in self.runs.values():
+                    with run.cond:
+                        if run.unattended or run.cancel_requested or run.status != "running":
+                            continue
+                        for approval in run.approvals.values():
+                            if approval["status"] == "pending":
+                                approval["status"] = "allow"
+                                run.emit({"kind": "approval_done", "id": approval["id"],
+                                          "decision": "allow", "reason": "auto"})
+        return {"auto_approve": on}
 
     def record(self, run_id: str, event: dict) -> None:
         """Add an event to a run (finished ones included) and keep it in the run's record."""

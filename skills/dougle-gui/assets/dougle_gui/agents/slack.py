@@ -1,7 +1,11 @@
 """One-shot Slack MCP calls on a fresh Codex thread. Never start a model turn here."""
 
 import json
+import os
 import re
+import signal
+import subprocess
+import threading
 from urllib.parse import parse_qs
 
 from ..slack_signature import BODY_FIELDS
@@ -109,6 +113,53 @@ def inventory(process, params, config):
             raise Unavailable
         seen.add(cursor)
         params["cursor"] = cursor
+
+
+def connection_status(servers):
+    status = "missing"
+    for server in servers:
+        name = server["name"]
+        if name not in ("codex_apps", "slack"):
+            continue
+        runtime = server.get("runtimeStatus")
+        if runtime in ("disconnected", "disabled", "stopped") or server.get("authStatus") == "notLoggedIn":
+            continue
+        if server.get("toolsError") or runtime not in (None, "connected"):
+            status = "unknown"
+            continue
+        tools = server["tools"]
+        if not isinstance(tools, dict):
+            raise Unavailable
+        if any(isinstance(tools.get(prefix + tool), dict) for prefix in ("", "slack.") for tool in (READ, SEND)):
+            return "ok"
+    return status
+
+
+def probe(binary, cwd, timeout=8):
+    """Inspect global MCP tools without creating a thread or calling a Slack tool."""
+    try:
+        with subprocess.Popen([binary, "app-server", "--listen", "stdio://"], cwd=cwd,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, start_new_session=True) as process:
+            def stop():
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+            timer = threading.Timer(timeout, stop)
+            timer.start()
+            try:
+                rpc(process, 1, "initialize", {"clientInfo": {"name": "dougle_gui", "version": "1"},
+                                               "capabilities": {"experimentalApi": True}})
+                process.stdin.write(json.dumps({"method": "initialized"}) + "\n")
+                return connection_status(inventory(process, {}, None))
+            finally:
+                timer.cancel()
+                stop()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return "unknown"
 
 
 def connect(process, cwd, tool, config=None):
