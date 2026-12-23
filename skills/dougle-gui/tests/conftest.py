@@ -99,6 +99,9 @@ prompt = args[args.index("-p") + 1]
 def out(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 out({{"type": "system", "subtype": "init", "session_id": "11111111-2222-3333-4444-555555555555"}})
+if "GUI 전용 확인입니다" in prompt and "FAKE_PUBLISH_SPEC" in os.environ:
+    out({{"type":"result", "subtype":"success", "result":os.environ["FAKE_PUBLISH_SPEC"]}})
+    sys.exit(0)
 failure = os.environ.get("FAKE_QNA_FAILURE")
 if failure:
     if failure == "write":

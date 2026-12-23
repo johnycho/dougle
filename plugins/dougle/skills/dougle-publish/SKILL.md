@@ -13,6 +13,12 @@ Read [the organization protocol](references/organization.md), [the sharing proto
 
 Use the shared [host integration contract](../dougle-ask/references/host-integration.md) to map actual host tools. Its generic write mapping does not replace this skill's concrete comparison, user confirmation, semantic review, scanner and structural gate.
 
+## 게시 실행 경로
+
+- 준비 단계에서는 원격에 쓰지 않습니다. [공통 게시 절차](references/publication-check.md#공통-게시-절차)에 따라 승인 전에 각 변경의 내용과 필수 근거를 고정하세요. 필수 근거를 해제하면 해당 결론과 그 결론이 필요한 항목만 곧바로 빼고 이유를 알려 주세요. 다시 선택할 수는 있지만 자동으로 추가하지 않습니다.
+- 삭제 후보는 기본 선택합니다. 최종 확인에서 삭제 건수와 팀원이 다음에 가져올 때 해당 사본이 지워짐을 강조합니다. 삭제가 3건이면 “삭제 3건 포함하여 게시”처럼 안내하세요.
+- Claude Code와 Codex CLI에서는 번들 [publish.pl](scripts/publish.pl)만 전송을 담당합니다. GUI에서는 GUI가 이 프로그램을 호출합니다. 준비·확인 프롬프트의 보고 방식에 따르고 직접 전송하지 않습니다. GitHub MCP 쓰기, 직접 push, 개별 파일 API, 임의 스크립트로 대체하지 않습니다. Git 또는 GitHub CLI 인증이 필요하면 먼저 연결 동의를 구하고, 연결할 수 없으면 게시만 멈춥니다.
+
 ## 여러 사람이 함께 게시할 때
 
 - 게시 준비와 확인 모두 [팀 게시 규칙](references/sharing.md#team-publication)을 적용합니다. 관련 질문과 원격 자료에서 같은 조건의 업무 규칙을 대조합니다. 충돌은 두 설명과 근거를 보여 주고 미해결로 보존합니다. 정정은 근거를 제시한 게시자가 직접 선택해야 합니다.

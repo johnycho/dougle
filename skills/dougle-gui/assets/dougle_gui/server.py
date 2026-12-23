@@ -571,6 +571,8 @@ def make_handler(app: App):
                     return self._json(200, app.runner.cancel(match.group(1)).summary())
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/confirm", url.path):
                     selection = data.get("selection")
+                    if isinstance(selection, dict) and "revision" not in selection:
+                        raise RunError("preparation_stale", 409)
                     return self._json(201, app.runner.confirm_publish(match.group(1), selection).summary())
                 # Held items of a preparation: a proposal run (changes nothing), then applying the approved ones.
                 if match := re.fullmatch(r"/api/runs/([0-9a-f]{12})/fix", url.path):

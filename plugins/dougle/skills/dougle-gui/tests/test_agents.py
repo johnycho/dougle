@@ -286,7 +286,8 @@ elif publishing:
     if setup["method"] == "thread/start":
         assert not ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
         report = {"format": "dougle-publish-plan/v1", "repository": "github.com/demo/test", "branch": "main",
-                  "package":"knowledge/demo","remote_commit":"b"*40,"add":[{"id":"S001/C01","statement":"검수 완료"}]}
+                  "package":"knowledge/demo","remote_commit":"b"*40,"add":[{"id":"S001/C01","statement":"검수 완료","requires":["S001"],"sha256":os.environ["CLAIM_HASH"]},
+                      {"id":"S001","kind":"source","statement":"검수 자료","sha256":os.environ["SOURCE_HASH"]}]}
         assert ask("item/tool/call", tool="dougle_report", arguments={"report": report})["result"]["success"]
     else:
         assert "dynamicTools" not in config
@@ -338,9 +339,9 @@ if "--tools" in args and args[args.index("--tools") + 1] == "":
     httpd.server_close()
 
 
-def wait(run, predicate):
+def wait(run, predicate, timeout=5):
     with run.cond:
-        assert run.cond.wait_for(predicate, timeout=5)
+        assert run.cond.wait_for(predicate, timeout=timeout)
 
 
 def start(app, text, session=None):
@@ -631,12 +632,17 @@ def make_reviewed_copy(folder, statement="검수 완료"):
              "evidence": [{"source": "S001", "revision": "v1", "locator": "rule", "provenance": "observed"}]}
     manifest = b"# Demo\nFormat: dougle-knowledge/v1\nProject-ID: demo\n"
     (stage / "manifest.md").write_bytes(manifest)
+    (stage / "sources").mkdir()
+    (stage / "topics").mkdir()
+    (stage / "sources/S001.md").write_text("입고 기준 문서 v1")
+    (stage / "topics/receiving.md").write_text(f"## S001/C01\n{statement}\n")
     paths = []
     for name in ("B", "L", "R", "F"):
         data = {"format": "dougle-publication/v1", "project": "demo", "files": {},
                 "claims": [claim] if name in ("L", "F") else []}
         if name in ("L", "F"):
-            data["files"]["manifest.md"] = hashlib.sha256(manifest).hexdigest()
+            data["files"] = {str(f.relative_to(stage)): hashlib.sha256(f.read_bytes()).hexdigest()
+                             for f in stage.rglob("*.md")}
         content = json.dumps(data, ensure_ascii=False)
         path = folder / (name + ".json")
         path.write_text(content)
@@ -649,11 +655,71 @@ def make_reviewed_copy(folder, statement="검수 완료"):
             "reviewed": True, "parent": "b" * 40}
 
 
+def publish_context(tmp_path, spec):
+    items = json.loads(subprocess.check_output(["/usr/bin/perl", publication.SCRIPTS / "publish.pl", "--fingerprints",
+                                                 Path(spec["directory"]) / "L.json"]))
+    return dict(cwd=str(tmp_path), store=str(tmp_path / ".dougle"), repository="demo/test", branch="main",
+                add=set(items), add_items=[dict(id=i, kind="claim" if "/" in i else "source", sha256=d)
+                                           for i, d in items.items()],
+                remove=set(), package="knowledge/demo", remote_commit=spec["parent"])
+
+
+def fake_publication_api(tmp_path):
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!{sys.executable} -S\n" + r"""
+import base64, hashlib, json, sys
+from pathlib import Path
+root = Path(__file__).parent
+route = sys.argv[6].split("/git/")[1]
+with (root/"args").open("a") as log:
+    print(*sys.argv[1:], file=log)
+head = root/"head"
+def data(path, sha, kind="tree"):
+    return dict(path=path, sha=sha, type=kind, mode="100644" if kind=="blob" else "040000")
+if route == "ref/heads/main":
+    result = dict(object=dict(sha=head.read_text() if head.exists() else "b"*40))
+elif route.startswith("commits/"):
+    result = dict(tree=dict(sha=("c" if route.endswith("b"*40) else "d")*40))
+elif route.startswith("trees/"):
+    tree = []
+    if route.endswith("d"*40):
+        tree = [data("knowledge","e"*40)]
+    elif route.endswith("e"*40):
+        tree = [data("demo","f"*40)]
+    elif "recursive" in route:
+        tree = json.loads((root/"tree").read_text())
+        if (root/"corrupt").exists():
+            tree = tree[1:]
+    result = dict(tree=tree, truncated=False)
+elif route.startswith("blobs/"):
+    result = dict(encoding="base64", content=(root/route[6:]).read_text())
+else:
+    body = json.load(sys.stdin)
+    if route == "blobs":
+        raw = base64.b64decode(body["content"])
+        value = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        (root/value).write_text(body["content"])
+        result = dict(sha=value)
+    elif route == "trees":
+        if "base_tree" not in body:
+            (root/"tree").write_text(json.dumps(body["tree"]))
+        result = dict(sha="f"*40 if "base_tree" not in body else "d"*40)
+    elif route == "commits":
+        assert body["parents"] == ["b"*40]
+        result = dict(sha="a"*40)
+    else:
+        assert route == "refs/heads/main" and body == dict(sha="a"*40, force=False)
+        head.write_text(body["sha"])
+        result = dict(ref="refs/heads/main", object=dict(sha="a"*40))
+print(json.dumps(result))
+""")
+    gh.chmod(0o700)
+
+
 def test_publication_blocks_before_remote_io(tmp_path):
-    context = dict(cwd=str(tmp_path), store=str(tmp_path / ".dougle"), add={"S001/C01"}, remove=set(),
-                   package="knowledge/demo", resolutions=set(), conflicts=set(), remote_commit="b" * 40)
     spec = make_reviewed_copy(tmp_path / "safe")
-    assert publication.checked_stage(spec, context)[0] == spec["parent"]
+    context = publish_context(tmp_path, spec)
+    assert publication.checked_stage(spec, context)["status"] == "checked"
     sensitive = make_reviewed_copy(tmp_path / "sensitive", "customer@example.com")
     for bad in (sensitive, {**spec, "reviewed": False}, {**spec, "packageDigest": "bad"}):
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
@@ -668,30 +734,13 @@ def test_codex_publish_resumes_after_confirmation(codex_app, monkeypatch, tmp_pa
     app, calls = codex_app
     app.runner.set_agent_preferences("codex", "gpt-test")
     monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "gpt-test")
-    gh = tmp_path / "gh"
     folder = app.runner.workdirs["codex"] / "copy"
-    monkeypatch.setenv("FAKE_PUBLISH_SPEC", json.dumps(make_reviewed_copy(folder)))
-    gh.write_text(f"""#!{sys.executable}
-import json, sys
-from pathlib import Path
-route = sys.argv[6]
-Path("{tmp_path / 'args'}").write_text(" ".join(sys.argv[1:]))
-if "/ref/heads/" in route:
-    print(json.dumps(dict(object=dict(sha="b"*40))))
-elif "/commits/" in route:
-    print(json.dumps(dict(tree=dict(sha="c"*40))))
-elif "/trees/" in route:
-    print(json.dumps(dict(tree=[],truncated=False)))
-elif "/refs/heads/" in route:
-    assert json.load(sys.stdin) == dict(sha="a"*40, force=False)
-    print(json.dumps(dict(ref="refs/heads/main",object=dict(sha="a"*40))))
-else:
-    body = json.load(sys.stdin)
-    if route.endswith("/commits"):
-        assert body["parents"] == ["b"*40]
-    print(json.dumps(dict(sha="a"*40)))
-""")
-    gh.chmod(0o700)
+    spec = make_reviewed_copy(folder)
+    items = publish_context(tmp_path, spec)["add_items"]
+    monkeypatch.setenv("CLAIM_HASH", next(i["sha256"] for i in items if i["kind"] == "claim"))
+    monkeypatch.setenv("SOURCE_HASH", next(i["sha256"] for i in items if i["kind"] == "source"))
+    monkeypatch.setenv("FAKE_PUBLISH_SPEC", json.dumps(spec))
+    fake_publication_api(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path))
     prepared = app.runner.start("publish", "합성 저장소")
     wait(prepared, lambda: prepared.closed)
@@ -699,17 +748,20 @@ else:
     assert app.runner.plan(prepared.id)["branch"] == "main"
     assert not (tmp_path / "args").exists()
     app.runner.set_auto_approve(auto)
-    confirmed = app.runner.confirm_publish(prepared.id, {"add": ["S001/C01"]})
+    confirmed = app.runner.confirm_publish(prepared.id, {"add": ["S001/C01", "S001"]})
     if not auto:
         wait(confirmed, lambda: bool(confirmed.approvals) or confirmed.closed)
         card, = confirmed.approvals.values()
         assert card["tool"] == "GitHub API"
         assert not (tmp_path / "args").exists()
         app.runner.decide(confirmed.id, card["id"], "allow")
-    wait(confirmed, lambda: confirmed.closed)
+    # The fake gh starts a fresh interpreter for each tree/blob operation and readback.
+    wait(confirmed, lambda: confirmed.closed, timeout=20)
     assert confirmed.status == "done" and confirmed.session == prepared.session
     assert confirmed.engine == "codex" and confirmed.model == "gpt-test" and not calls()
-    assert (tmp_path / "args").read_text() == "api --hostname github.com --method PATCH repos/demo/test/git/refs/heads/main --input -"
+    log = (tmp_path / "args").read_text()
+    assert log.count("--method PATCH repos/demo/test/git/refs/heads/main --input -") == 1
+    assert "/git/commits/" + "a"*40 in log.split("--method PATCH")[1]
 
 
 def test_codex_publish_requires_approval_and_isolation(codex_app, monkeypatch):
@@ -2023,43 +2075,29 @@ def test_qna_diagnostic_api_and_gui_result(qna_app, monkeypatch, agent, packet, 
         assert private not in stream and private not in history and private not in str(body)
 
 
-def test_publication_rechecks_a_moving_head_only_once(monkeypatch):
-    spec = {"parent": "a" * 40}
-    context = dict(repository="demo/test", branch="main", package="knowledge/demo", remote_commit=spec["parent"])
-    monkeypatch.setattr(publication, "checked_stage", lambda body, _: (body["parent"], [], {}))
-    heads = iter(["b" * 40, "c" * 40])
-
-    def moved(args, **opts):
-        assert args[5] == "GET" and args[6].endswith("ref/heads/main")
-        return subprocess.CompletedProcess(args, 0, json.dumps({"object": {"sha": next(heads)}}))
-
-    monkeypatch.setattr(publication.subprocess, "run", moved)
+def test_publication_rechecks_a_moving_head_only_once(monkeypatch, tmp_path):
+    spec = make_reviewed_copy(tmp_path / "copy")
+    context = publish_context(tmp_path, spec)
+    fake_publication_api(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "head").write_text("d" * 40)
     assert publication.publish(spec, context, lambda *_: True) is None
+    (tmp_path / "head").write_text("c" * 40)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        publication.publish(dict(spec, parent="d"*40), context, lambda *_: True)
+    assert b"head_changed" in error.value.stderr
+    assert "PATCH" not in (tmp_path / "args").read_text()
+
+
+def test_remote_readback_required(monkeypatch, tmp_path):
+    spec = make_reviewed_copy(tmp_path / "copy")
+    context = publish_context(tmp_path, spec)
+    fake_publication_api(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    (tmp_path / "corrupt").touch()
     with pytest.raises(ValueError):
-        publication.publish({"parent": "b" * 40}, context, lambda *_: True)
-    assert not context.get("ref_attempted")
-
-
-def test_remote_projection_must_match_the_team_snapshot():
-    import base64
-
-    package = "knowledge/demo"
-    remote = {"claims": [{"id": "S001/C01"}], "files": {}}
-    entries = [{"path": "publication.md"}]
-
-    def get(method, route):
-        assert method == "GET"
-        if route.startswith("blobs/"):
-            text = "# Dougle publication\n\n```json\n" + json.dumps(remote) + "\n```\n"
-            return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
-        tree = [{"path": path, "sha": "a" * 40, "type": "tree"} for path in package.split("/")]
-        if "recursive" in route:
-            tree = [{"path": "publication.md", "sha": "d" * 40, "type": "blob", "mode": "100644"}]
-        return {"truncated": False, "tree": tree}
-
-    publication.check_remote(get, "a" * 40, package, remote, entries, set())
-    with pytest.raises(ValueError):
-        publication.check_remote(get, "a" * 40, package, {"claims": [], "files": {}}, entries, set())
+        publication.publish(spec, context, lambda *_: True)
+    assert not context.get("published") and context["ref_attempted"]
 
 
 def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path):
@@ -2099,9 +2137,9 @@ def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path
     ctx = dict(selected, cwd=str(tmp_path), store=str(tmp_path / ".dougle"), history_refs=[], add=set(),
                remove={i["id"] for i in items}, removal_items=items, resolutions=set(), conflicts=set(),
                remote_commit=spec["parent"])
-    _, entries, remote = publication.checked_stage(spec, ctx)
-    staged = {entry["path"]: entry["content"] for entry in entries}
-    assert len(remote["claims"]) == 3
+    paths_sent = publication.checked_stage(spec, ctx)["paths"]
+    staged = {path: (stage / path).read_text() for path in paths_sent}
+    assert len(json.loads(paths[2].read_text())["claims"]) == 3
     assert json.loads(staged["publication.md"].split("```json\n")[1].split("\n```")[0])["claims"] == claims[:2]
     assert "sources/S003.md" not in staged and staged["removed.md"] == body
     with pytest.raises(ValueError):
@@ -2266,3 +2304,149 @@ def test_repair_stops_at_run_deadline(qna_app, monkeypatch):
     run = start(app, "질문자용으로 정리해 주세요.")
     wait(run, lambda: run.closed)
     assert run.review_required and not log.exists()
+
+
+def test_git_publication_local_round_trip(tmp_path, monkeypatch):
+    """Route every transport Git call to an isolated local bare repository."""
+    import shutil
+
+    git = shutil.which("git")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for field in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{field}_NAME", "Review")
+        monkeypatch.setenv(f"GIT_{field}_EMAIL", "review@example.invalid")
+    bare = tmp_path / "remote.git"
+
+    def command(*args):
+        return subprocess.check_output([git, "-C", str(tmp_path), *args]).strip()
+
+    command("init", "--bare", "--initial-branch=main", "--template=", str(bare))
+    tree = subprocess.check_output(
+        [git, "--git-dir", str(bare), "mktree"], input=b"").strip()
+    base = command("--git-dir", str(bare), "commit-tree", tree, "-m", "base").decode()
+    command("--git-dir", str(bare), "update-ref", "refs/heads/main", base)
+    wrapper = tmp_path / "git"
+    wrapper.write_text(f"""#!{sys.executable}
+import os, sys
+remote = "https://github.com/demo/test.git"
+args = sys.argv[1:]
+if "--get-url" in args:
+    print(remote)
+else:
+    args = [{str(bare)!r} if s == remote else s for s in args]
+    args.insert(0, "-c")
+    args.insert(1, "protocol.https.allow=never")
+    args = ["protocol.file.allow=always" if s == "protocol.https.allow=always" else s for s in args]
+    os.execv({git!r}, [{git!r}, *args])
+""")
+    wrapper.chmod(0o700)
+    spec = make_reviewed_copy(tmp_path / "copy")
+    spec["parent"] = base
+    context = publish_context(tmp_path, spec)
+    context["transport"] = "git"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    commit = publication.publish(spec, context, lambda *_: True)
+    assert command("--git-dir", str(bare), "rev-parse", "main^").decode() == base
+    for file in (tmp_path / "copy/stage").rglob("*.md"):
+        name = str(file.relative_to(tmp_path / "copy/stage"))
+        assert command("--git-dir", str(bare), "show", commit + ":knowledge/demo/" + name) == file.read_bytes().strip()
+
+
+def test_unchecked_source_and_unrelated_topic_blocked(tmp_path):
+    spec = make_reviewed_copy(tmp_path / "review")
+    context = publish_context(tmp_path, spec)
+    unchecked = dict(context, add={"S001/C01"}, add_items=[i for i in context["add_items"] if i["kind"] == "claim"])
+    with pytest.raises(subprocess.CalledProcessError, match="publish.pl") as exc:
+        publication.checked_stage(spec, unchecked)
+    assert b"required_source" in exc.value.stderr
+    stale = dict(context, add_items=[dict(i, sha256="0" * 64) for i in context["add_items"]])
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        publication.checked_stage(spec, stale)
+    assert b"changed_selection" in exc.value.stderr
+    folder = Path(spec["directory"])
+    stage = folder / "stage"
+    path = "topics/unrelated.md"
+    body = b"Other policy\n"
+    (stage / path).write_bytes(body)
+    final = json.loads((folder / "F.json").read_text())
+    final["files"][path] = hashlib.sha256(body).hexdigest()
+    (folder / "F.json").write_text(json.dumps(final))
+    (stage / "publication.md").write_text("# Dougle publication\n\n```json\n" + json.dumps(final) + "\n```\n")
+    paths = [folder / (k + ".json") for k in "BLRF"]
+    (stage / "publication-ledger.md").write_bytes(subprocess.check_output(
+        ["/usr/bin/perl", publication.SCRIPTS / "check-publication.pl", *paths, stage]))
+    with pytest.raises(subprocess.CalledProcessError) as exc:
+        publication.checked_stage(spec, context)
+    assert b"unrelated_topic" in exc.value.stderr
+
+
+def test_remote_legacy_sections_and_bytes():
+    # Real verifier with old A, B and C in a shared document and an independent topic.
+    code = r"""
+use PublicationScope;
+use Digest::SHA qw(sha256_hex);
+my $old={'manifest.md'=>'demo','topics/main.md'=>"## A\na\n## B\nb\n## C\nc\n",'topics/misc.md'=>"other\n"};
+my $new={%$old,'topics/main.md'=>"## A\na\n## B\nb\n"};
+my $r={files=>{map { $_=>sha256_hex($old->{$_}) } keys %$old},claims=>[{id=>'C',core=>{statement=>'c'}}]};
+my $f={claims=>[]};
+sub check { PublicationScope::verify_remote($r,$f,$old,$new,{C=>1}) }
+check();
+$old->{'publication.md'} = "# Dougle publication\n\n```json\n{}\n```\n";
+eval { check() }; die unless $@ =~ /remote_record_mismatch/;
+delete $old->{'publication.md'};
+delete $new->{'topics/misc.md'};
+eval { check() }; die unless $@ =~ /unrelated_topic/;
+$new->{'topics/misc.md'}="other\n";
+$new->{'topics/main.md'}="## A\na\n";
+eval { check() }; die unless $@ =~ /unrelated_topic/;
+$old->{'topics/misc.md'}="remote modification\n";
+eval { check() }; die unless $@ =~ /remote_hash_mismatch/;
+my $section="### C03 - old\nStatement: c\nEvidence: [S001](../sources/S001.md), doc\nFreshness: old\n";
+$old->{'topics/main.md'}="## A\na\n## B\nb\n".$section;
+$r->{files}={map { $_=>sha256_hex($old->{$_}) } keys %$old};
+$r->{claims}=[{id=>'S001/C03',core=>{statement=>'c'},evidence=>[{source=>'S001'}]}];
+$new->{'topics/main.md'}="## A\na\n## B\nb\n";
+$new->{'topics/misc.md'}=$old->{'topics/misc.md'};
+PublicationScope::verify_remote($r,$f,$old,$new,{'S001/C03'=>1});
+$r->{claims}[0]{core}{statement}='ambiguous';
+eval { PublicationScope::verify_remote($r,$f,$old,$new,{'S001/C03'=>1}) };
+die unless $@ =~ /unrelated_topic/;
+"""
+    subprocess.run(["/usr/bin/perl", "-I", publication.SCRIPTS, "-e", code], check=True)
+
+
+def test_claude_gui_uses_reviewed_writer(fake_claude, tmp_path, monkeypatch):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans",
+                    write_dir=tmp_path / ".dougle", auto_approve=True)
+    runner.approval_url = "http://127.0.0.1:1/api/approval"
+    spec = make_reviewed_copy(tmp_path / "copy")
+    context = publish_context(tmp_path, spec)
+    monkeypatch.setenv("FAKE_PUBLISH_SPEC", json.dumps(spec))
+    fake_publication_api(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    prepared = runner.start("publish", "합성 자료")
+    wait(prepared, lambda: prepared.closed)
+    plan = {"format": "dougle-publish-plan/v1", "repository": "demo/test", "branch": "main",
+            "package": "knowledge/demo/", "remote_commit": spec["parent"], "add": context["add_items"]}
+    for i in plan["add"]:
+        if i["kind"] == "claim":
+            i["requires"] = ["S001"]
+    path = runner.plan_path(prepared.id)
+    path.write_text(json.dumps(plan))
+    revision = runner.plan(prepared.id)["revision"]
+    with pytest.raises(RunError, match="invalid_selection"):
+        runner.confirm_publish(prepared.id, dict(add=["S001/C01"], revision=revision))
+    selection = dict(add=["S001", "S001/C01"], revision=revision)
+    path.write_text(json.dumps(dict(plan, repository="other/team")))
+    with pytest.raises(RunError, match="preparation_stale"):
+        runner.confirm_publish(prepared.id, selection)
+    path.write_text(json.dumps(plan))
+    confirmed = runner.confirm_publish(prepared.id, selection)
+    # The fake gh starts a fresh interpreter for each tree/blob operation and readback.
+    wait(confirmed, lambda: confirmed.closed, timeout=20)
+    assert confirmed.status == "done" and "a"*40 in confirmed.result
+    assert len(calls()) == 3 and (tmp_path / "args").read_text().count("PATCH") == 1

@@ -219,7 +219,7 @@ def test_team_alerts_ignore_no_change_and_unknown_status(tmp_path, monkeypatch, 
     })
     (tmp_path / "gh").symlink_to(remote.gh_bin)
     monkeypatch.setenv("PATH", str(tmp_path))
-    for invalid in (record.replace("github.com", "other.example"), record.replace("team/qa", "../qa"),
+    for invalid in (record + "State: removed\n", record.replace("github.com", "other.example"), record.replace("team/qa", "../qa"),
                     record.replace("knowledge/shop", "knowledge/other"), record + "Pending operation: publish\n"):
         path.write_text(invalid)
         assert team_updates(tmp_path) == [] and not log.exists()

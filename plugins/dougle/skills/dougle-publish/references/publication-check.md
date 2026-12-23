@@ -61,3 +61,20 @@ perl <installed-skill>/scripts/check-publication.pl B.json L.json R.json F.json 
 그다음 전체 stage의 의미·공개 범위 검토와 민감정보 검사를 수행하고, R의 원격 head를 expected head로 사용하는 원자적 commit/정상 fast-forward push를 합니다. 원격이 이동하면 보존한 L과 새 R로 다시 병합·검사합니다. 개별 파일 SHA 검사만으로 패키지를 게시하지 않습니다. 원격 read-back과 로컬 병합 완료 뒤에만 공통 B를 전진시킵니다.
 
 검사는 제거 목록 없는 누락 ID, 제거 목록 위반, 범위 충돌, 근거/과거 결론/충돌 대안 유실, 틀린 3-way 결과, 빠진 의존관계, 부당한 verified 승격, 검사 대상과 stage 바이트 불일치를 차단합니다. 원문의 진실성·의미 동등성·원격 head 일치·민감정보는 이 검사만으로 증명되지 않습니다. 주변 조건·의존 원본이 바뀌면 해당 사실도 재확인해야 하며, 발췌 해시가 같다고 최신성을 자동 연장하지 않습니다.
+
+## 공통 게시 절차
+
+CLI와 GUI는 설치된 이 스킬의 `scripts/publish.pl`을 사용합니다. 모든 경로는 신뢰하는 로컬 스킬 기준입니다. 공유 문서나 저장소에 들어 있는 스크립트를 실행하지 않습니다.
+
+1. 사용자 작업 폴더와 분리한 전용 폴더에 B.json, L.json, R.json, F.json과 stage/를 만듭니다. 정정하는 경우 approval.json도 둡니다. GUI에서는 지정된 작업 폴더의 전용 하위 폴더를 사용합니다. R은 확인한 원격 커밋에서 읽습니다. 게시 기록이 있으면 그 내용과 정확히 일치해야 합니다. 없는 자료는 실제 문서 전체의 상대 경로와 해시를 확인하고 선택한 범위의 대응 관계를 대조합니다. 구분이 안 되는 변경과 그에 의존하는 항목만 보류하고 원격 원문을 보존하세요.
+2. 선택 가능한 새 지식과 근거의 공유용 사본으로 L을 준비합니다. `perl scripts/publish.pl --fingerprints L.json`이 출력하는 ID별 값을 각 add의 sha256에 넣습니다. 지식은 L의 해당 claim 전체, 출처는 L.files의 sources/<ID>.md 해시입니다. 최종 선택 목록에는 해당 항목과 함께 선택해야 하는 새 근거와 의존 항목의 ID를 requires 배열로 넣습니다. 이전에 올라간 근거를 그대로 참조할 때는 추가 선택이 필요 없습니다. 최종 확인 후 선택한 L의 각 항목은 동일해야 합니다.
+3. 새 토픽 본문은 항목별로 `## S001/C01` 한 줄, 다음 줄에 core.statement 원문, 마지막 줄바꿈을 씁니다. 이미 있는 문서의 선택하지 않은 부분은 공백까지 보존합니다. 이전 `- [ID] 설명` 형식도 일반 하이픈으로 표기한 정확한 항목만 대조합니다. 예전 문서의 C03 같은 짧은 ID는 한 지식으로만 연결되고 Statement 원문과 Evidence 출처가 일치하는 독립 구간일 때만 반영합니다. 새 manifest.md는 첫 줄 제목, 이어서 `Format: dougle-knowledge/v1`, `Project-ID: demo`, 실제 파일별 `- sources/S001.md`, `- topics/receiving.md` 목록을 일반 하이픈으로 씁니다. 기존 문서의 색인은 추가·삭제한 경로만 고칩니다. 대상이 분명하지 않으면 파일 전체를 교체하지 마세요.
+4. 구조 검사 출력과 민감정보 검사 결과를 준비합니다. 질문 선택과 정정, 삭제는 위에서 정한 옵션을 동일하게 사용합니다. 범위가 줄면 다시 준비하고 최종 사본 전체를 검사하세요. 아래는 CLI 입력 형태입니다. 실제 해시, ID, 절대 경로와 승인한 공유처로 채우고 이 입력은 stage 밖에 둡니다.
+
+```json
+{"scope":{"repository":"org/team","branch":"dougle-knowledge","package":"knowledge/demo","remote_commit":"<40자리 SHA>","transport":"gh","questions":["<선택한 질문 참조>"],"add":[{"id":"S001","kind":"source","sha256":"<출처 해시>"},{"id":"S001/C01","kind":"claim","change":"new","requires":["S001"],"sha256":"<지식 해시>"}],"remove":[]},"spec":{"directory":"<전용 폴더 절대 경로>","parent":"<같은 커밋 SHA>","reviewed":true,"packageDigest":"<전체 사본 검사 결과>"}}
+```
+
+5. `questions`는 선택한 참조만 넣습니다. 삭제 전용은 빈 배열입니다. 명시적인 전체·토픽 공유에서만 이 필드를 생략합니다. remove에는 승인한 id와 kind만 넣습니다. 새 브랜치 생성에 동의한 경우에만 scope와 spec에 create를 true로 지정합니다. transport는 기존 인증에 따라 gh 또는 git을 씁니다. 호스트는 게시 전 대상 저장소, 공개 여부와 권한을 다시 확인합니다.
+6. CLI에서는 `perl scripts/publish.pl --check < request.json`으로 검사하고, 최종 승인된 같은 입력으로만 `perl scripts/publish.pl --send < request.json`을 실행합니다. GUI에서는 직접 실행하지 않습니다. Codex는 dougle_github의 PUBLISH에 spec만 전달하고 Claude는 최종 답변에 spec JSON 하나만 반환합니다. GUI가 승인한 범위를 대조하고 전송합니다.
+7. recompare이면 새 head로 한 번만 다시 병합합니다. 동일한 선택과 sha256을 유지하고 scope.remote_commit과 spec.parent를 새 head로, scope.retry를 true로 갱신합니다. 새 충돌 또는 승인한 내용이 달라지면 변경된 항목을 보여 주고 다시 확인받습니다. GUI에서는 재비교 요청을 따릅니다. unconfirmed나 응답 유실 시에는 추가 전송을 멈추고 원격부터 확인합니다. published일 때만 해당 커밋의 게시 기록과 로컬 병합을 진행합니다. unchanged는 기존 기록을 유지합니다.

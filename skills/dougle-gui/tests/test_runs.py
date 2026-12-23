@@ -168,7 +168,8 @@ def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, 
     # Both steps are one job in the run list.
     assert prepare.summary()["root"] == prepare.id and confirm.summary()["root"] == prepare.id
     argv = calls()[1]
-    assert argv[argv.index("--disallowedTools") + 1] == "AskUserQuestion"
+    assert "Bash(git push:*)" in argv[argv.index("--disallowedTools") + 1]
+    assert "직접 전송하지 말고" in argv[argv.index("-p") + 1]
     assert argv[argv.index("--resume") + 1] == prepare.session
     with pytest.raises(RunError) as err:
         runner.confirm_publish(prepare.id)
@@ -879,3 +880,20 @@ def test_removals_without_questions_are_scoped_and_rechecked(fake_claude, tmp_pa
     notes.write_text(original)
     result = wait(runner.confirm_publish(prep.id, {"remove": ["S003/C02"]}))
     assert "올리거나 바꿀 항목 0개" in result.argv[2]
+
+
+def test_retry_preserves_unchanged_picks_but_requires_another_confirmation(fake_claude, tmp_path):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
+    start = wait(runner.start("publish", "선택 공유"))
+    runner.plan_path(start.id).write_text(json.dumps(_plan()))
+    failed = wait(runner.confirm_publish(start.id, {"add": ["S001/C01"]}))
+    assert failed.status == "failed"  # fake did not provide a reviewed copy
+    retry = wait(runner.start("publish", "다시 비교", session=failed.session))
+    plan = _plan(remote_commit="b" * 40)
+    runner.plan_path(retry.id).write_text(json.dumps(plan))
+    assert [i["picked"] for i in runner.plan(retry.id)["add"]] == [True, False]
+    plan["add"][0]["statement"] = "변경된 내용"
+    runner.plan_path(retry.id).write_text(json.dumps(plan))
+    assert [i["picked"] for i in runner.plan(retry.id)["add"]] == [False, False]
+    assert len(calls()) == 3

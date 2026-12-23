@@ -22,12 +22,12 @@ const holdReason = (hold?: string) => (hold && hold !== '보류' ? hold : '');
 const NO_REASON = '검토에서 변경이 필요하다고 표시됐지만 이유가 적혀 있지 않습니다.';
 type ProposalText = Omit<Proposal, 'id' | 'run'>;
 export interface PlanItem {
-  id: string; kind?: string; change?: string; statement: string; reason?: string; hold?: string;
+  id: string; picked?: boolean; requires?: string[]; kind?: string; change?: string; statement: string; reason?: string; hold?: string;
   // The preparation's own proposal for a held item; `proposal_invalid` when it wrote one the server could not use.
   proposal?: ProposalText; proposal_invalid?: boolean;
 }
 export interface Plan {
-  repository?: string; branch?: string; package?: string; remote_commit?: string;
+  revision?: string; repository?: string; branch?: string; package?: string; remote_commit?: string;
   add: PlanItem[]; remove: PlanItem[]; kept: PlanItem[]; remote_new?: number;
 }
 // A proposal from the preparation or a fix run (`run`): replacement wording, or leaving the item out when it cannot
@@ -101,10 +101,25 @@ function FixReview({ p, hold, approved, busy, onApprove, onUndo, onAgain, onExcl
   );
 }
 
+// Losing a prerequisite removes only its dependants. Restoring it never opts them back in.
+function eligible(plan: Plan, next: Record<Group, Set<string>>) {
+  const add = new Set(next.add);
+  const dependants = new Map<string, string[]>();
+  for (const item of plan.add) for (const id of item.requires || []) {
+    if (!dependants.has(id)) dependants.set(id, []);
+    dependants.get(id)!.push(item.id);
+  }
+  const missing = [...dependants.keys()].filter(id => !add.has(id));
+  for (const id of missing) for (const child of dependants.get(id) || []) {
+    if (add.delete(child)) missing.push(child);
+  }
+  return { ...next, add };
+}
+
 export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confirm: Confirm; fix?: FixHooks }) {
-  const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => ({
-    add: new Set(plan.add.filter(i => !i.hold && i.change !== 'resolution').map(i => i.id)),
-    remove: new Set(plan.remove.filter(i => !i.hold).map(i => i.id)),
+  const [picked, setPicked] = useState<Record<Group, Set<string>>>(() => eligible(plan, {
+    add: new Set(plan.add.filter(i => !i.hold && i.picked !== false && i.change !== 'resolution').map(i => i.id)),
+    remove: new Set(plan.remove.filter(i => !i.hold && i.picked !== false).map(i => i.id)),
   }));
   // The last look before the write: the exact picked items, and that unpicked ones stay as they are on both sides.
   const [review, setReview] = useState<{ add: string[]; remove: string[]; seq: number } | null>(null);
@@ -118,7 +133,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   const [fixErrors, setFixErrors] = useState<Err[]>([]);
   const [applying, setApplying] = useState(false);
 
-  const change = (next: Record<Group, Set<string>>) => { setPicked(next); setReview(null); setErrors([]); setGoing(false); };
+  const change = (next: Record<Group, Set<string>>) => { setPicked(eligible(plan, next)); setReview(null); setErrors([]); setGoing(false); };
   const toggle = (group: Group, item: PlanItem, on: boolean) => {
     if (item.hold) return;
     const set = new Set(picked[group]);
@@ -212,17 +227,18 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
             onChange={on => change({ ...picked, [group]: on ? new Set([...free.map(i => i.id), ...items.filter(i => !i.hold && i.change === 'resolution' && picked[group].has(i.id)).map(i => i.id)]) : new Set<string>() })} /></th>
             <th data-card="main">지식 ID</th><th data-label="">내용</th><th data-card="type">타입</th><th data-card="state">상태</th></tr></thead>
           <tbody>{items.map(item => {
+            const missing = (item.requires || []).filter(id => !picked.add.has(id));
             const p = group === 'add' ? shown(item.id) : null;
             // A proposal belongs to its item: no line between the two, the row's tint carried on, a line only after both.
             const cls = [item.hold ? 'held' : '', p ? 'has-fix' : ''].filter(Boolean).join(' ') || undefined;
             return (
               <Fragment key={item.id}>
                 <tr className={cls} data-id={item.id}>
-                  <td><label className="box-hit"><input type="checkbox" name={group} value={item.id} aria-label={`${item.id} 선택`} disabled={!!item.hold} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item, ev.target.checked)} /></label></td>
+                  <td><label className="box-hit"><input type="checkbox" name={group} value={item.id} aria-label={`${item.id} 선택`} disabled={!!item.hold || !!missing.length} checked={picked[group].has(item.id)} onChange={ev => toggle(group, item, ev.target.checked)} /></label></td>
                   <td className="plan-id"><code>{idParts(item.id)}</code>{item.kind === 'source' ? <>{' '}<span className="chip">소스</span></> : null}</td>
                   <td className="msg plan-msg">{item.statement}{item.reason && (group === 'remove' || item.change === 'conflict' || item.change === 'resolution') ? <span className="hint">{` · ${item.reason}`}</span> : null}</td>
                   <td className="plan-change">{typeCell(group, item)}</td>
-                  <td className="plan-state"><div className="state-box">{stateCell(group, item)}</div></td>
+                  <td className="plan-state"><div className="state-box">{missing.length && !item.hold ? <span className="state-reason">필수 근거 {missing.join(', ')}를 선택해야 공유할 수 있습니다.</span> : stateCell(group, item)}</div></td>
                 </tr>
                 {p ? <tr className={item.hold ? 'fix-row held' : 'fix-row'} data-fix-for={item.id}><td colSpan={5}><FixReview p={p} hold={item.hold} approved={isApproved(item.id)} busy={fix.busy || applying}
                   onApprove={() => approve(p)} onUndo={() => setApproved(prev => { const next = { ...prev }; delete next[p.id]; return next; })}
@@ -255,7 +271,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
         <div className="notice warn">아래 내용을 팀 저장소에 반영합니다. 고르지 않은 항목은 내 PC와 원격 모두 그대로 둡니다.{review.remove.length ? ' 팀원이 다음에 가져오면 해당 사본을 백업한 뒤 삭제합니다. 팀원이 직접 연결한 근거와 정정은 남습니다.' : ''}</div>
         {list('add', '올릴 지식', review.add)}{list('remove', '삭제할 지식', review.remove)}
         <div className="actions"><button type="button" data-cancel="" onClick={() => setReview(null)}>취소</button><button type="button" className="primary" data-go="" disabled={going}
-          onClick={() => { setGoing(true); confirm({ selection: { add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>이대로 반영</button></div>
+          onClick={() => { setGoing(true); confirm({ selection: { revision: plan.revision, add: review.add, remove: review.remove } }, e => { setErrors(l => [...l, e]); setGoing(false); }); }}>{review.remove.length ? '삭제 ' + review.remove.length + '건 포함하여 게시' : '이대로 반영'}</button></div>
         {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
       </> : null}</div>
     </div>

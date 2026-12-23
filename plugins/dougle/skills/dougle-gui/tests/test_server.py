@@ -197,9 +197,9 @@ def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
         "remove": [], "kept": [], "remote_new": 0}), encoding="utf-8")
     status, plan, _ = request(app, "GET", f"/api/runs/{run['id']}/plan")
     assert status == 200 and plan["add"][0]["id"] == "S001/C01"
-    status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"add": ["nope"]}})
+    status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"revision": plan["revision"], "add": ["nope"]}})
     assert status == 400 and data["error"] == "invalid_selection"
-    status, confirm, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"add": ["S001/C01"]}})
+    status, confirm, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"revision": plan["revision"], "add": ["S001/C01"]}})
     assert status == 201 and confirm["phase"] == "confirm"
 
 

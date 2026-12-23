@@ -64,8 +64,9 @@ def invoke(name: str, args: dict, interaction: dict, approve) -> dict:
                 return reply("브랜치 변경 결과를 확인하지 못했습니다. 원격을 확인하기 전에는 다시 시도하지 마세요.")
             return reply("게시 범위와 검사 결과, 저장소 권한을 확인하고 다시 준비해 주세요.")
         if not commit:
-            return reply("팀 지식이 바뀌었습니다. 한 번만 다시 비교하고 승인 범위가 그대로일 때만 재검사 후 게시하세요.")
-        return reply(json.dumps({"commit": commit}), True)
+            return reply(f"팀 지식이 {interaction['recompared']}로 바뀌었습니다. 한 번만 다시 비교하고 "
+                         "승인 범위가 그대로일 때만 재검사 후 게시하세요.")
+        return reply(json.dumps(interaction["receipt"]), True)
     if body is not None:
         return reply("조회에는 본문을 사용할 수 없습니다.")
     if not approve("GitHub API", args):

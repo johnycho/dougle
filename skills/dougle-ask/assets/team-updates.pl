@@ -60,6 +60,7 @@ sub bindings {
             $f{lc $1} = $2 if /^[ \t*-]*([A-Za-z -]+):[ \t]*(.+?)[ \t\r]*$/;
         }
         close $fh;
+        next if ($f{state}//'') =~ /^removed\b/i;
         next if $f{'pending operation'} && $f{'pending operation'} !~ /^none\b/i;
         my ($owner,$repo) = ($f{repository}//'') =~ m{\A(?:https?://)?github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?(?:\s+\(.*\))?\z};
         my ($project) = ($f{'package path'}//'') =~ m{\Aknowledge/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/?\z};

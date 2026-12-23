@@ -379,3 +379,22 @@ it('offers deletions alone when the last question has disappeared', async () => 
   await act(async () => { fireEvent.click(button); });
   expect(calls.find(c => c.url === '/api/runs')?.body).toMatchObject({kind: 'publish', history_refs: []});
 });
+
+it('keeps independent items, prunes dependants and shows the confirmed deletion count', () => {
+  const confirm = vi.fn();
+  const ui = render(<PlanPicker plan={{ revision: 'v1', add: [
+    { id: 'A', statement: '재고 문서', kind: 'source' },
+    { id: 'B', statement: '재고 복구 조건', requires: ['A'] },
+    { id: 'C', statement: '반품 규칙', requires: ['B'] },
+    { id: 'D', statement: '입고 절차' },
+  ], remove: [{ id: 'E', statement: '지난 규칙' }], kept: [] }} confirm={confirm} />);
+  const box = (id: string) => ui.getByLabelText(id + ' 선택') as HTMLInputElement;
+  fireEvent.click(box('A'));
+  expect(box('B').checked || box('C').checked).toBe(false);
+  expect(box('B').disabled && box('C').disabled && box('D').checked).toBe(true);
+  fireEvent.click(box('A'));
+  expect(box('B').checked || box('B').disabled).toBe(false);
+  fireEvent.click(ui.getByText('반영'));
+  fireEvent.click(ui.getByText('삭제 1건 포함하여 게시'));
+  expect(confirm).toHaveBeenCalledWith({selection: {revision: 'v1', add: ['A', 'D'], remove: ['E']}}, expect.any(Function));
+});

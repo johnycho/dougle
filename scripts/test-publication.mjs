@@ -144,6 +144,15 @@ try {
  assert.equal(saved.status,0,saved.stderr)
  const questions=[JSON.parse(saved.stdout).ref]
  const del={claims:[],removed:[rmSource,rmClaim]}, mixed={...del,claims:[selectedClaim]}
+ const restored={claims:[],removed:[{...rmClaim,id:selectedClaim.id,reason:'prior removal'}]}
+ run(restored,[selectedClaim],restored,[selectedClaim],null,{questions})
+ run(restored,[],restored,[],'question_removal',{questions})
+ run([conflict],[selectedClaim],[correction],[correction,selectedClaim],null,{questions})
+ const bogus={...correction,history:conflict.history}
+ run([conflict],[selectedClaim],[bogus],[bogus,selectedClaim],'alternative_lost',{questions})
+ writeFileSync(join(binding,'binding.md'),'- State: removed\n',{flag:'a'})
+ run([c],mixed,[c],mixed,'removal_binding',{questions})
+ writeFileSync(join(binding,'binding.md'),'- Repository: github.com/org/team\n- Branch: main\n- Package path: knowledge/p/\n')
  run([c],mixed,[c],mixed,null,{questions})
  run([c,selectedClaim],del,[c,selectedClaim],mixed,null,{only:true})
  run([c],mixed,[c],mixed,'removal_only',{only:true})

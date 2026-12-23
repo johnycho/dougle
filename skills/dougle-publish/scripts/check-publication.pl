@@ -57,9 +57,11 @@ sub approved_removals {
         next if $name =~ /^\./ || -l $path || !-f "$path/binding.md" || -l "$path/binding.md";
         my $text = read_bytes("$path/binding.md");
         my %fields;
-        while ($text =~ /^[ \t*-]*(Repository|Branch|Package path):[ \t]*(.+?)[ \t\r]*$/gmi) {
+        while ($text =~ /^[ \t*-]*(Repository|Branch|Package path|State|Pending operation):[ \t]*(.+?)[ \t\r]*$/gmi) {
             $fields{lc $1} = $2;
         }
+        next if ($fields{state}//'') =~ /^removed\b/i;
+        next if $fields{'pending operation'} && $fields{'pending operation'} !~ /^none\b/i;
         next unless repository($fields{repository}//'') eq repository($plan->{repository})
             && ($fields{branch}//'') eq $plan->{branch}
             && ($fields{'package path'}//'') =~ m{\A\Q$package\E/?\z};
@@ -230,7 +232,13 @@ if (@selection || $only) {
         }
         fail('question_remote_scope') unless encoded($expected) eq encoded($f->{$id});
     }
-    fail('question_removal') unless contains_all($snap[3]{removed}//[], $snap[2]{removed}//[]);
+    # Only a reselected, live local item can retire its remote tombstone.
+    my %back = map { $_->{source} => 1 } map { @{$_->{evidence}} } values %$l;
+    for my $old (@{$snap[2]{removed}//[]}) {
+        my $id = $old->{id};
+        next if $old->{kind} eq 'claim' ? ($l->{$id} && $f->{$id}) : $back{$id};
+        fail('question_removal') unless contains_all($snap[3]{removed}//[], [$old]);
+    }
     for my $path (keys %{$snap[3]{files}}, keys %{$snap[2]{files}}) {
         next unless $path =~ m{\Asources/(.+)\.md\z};
         next if $source{$1} || $picked->{source}{$1};
@@ -293,10 +301,25 @@ for my $id (sort keys %ids) {
     my $history = union_field(\@inputs, 'history');
     push @$history, map { $_->{core} } grep { encoded($_->{core}) ne encoded($fc->{core}) } @inputs;
     fail('history_lost') unless contains_all($fc->{history}, $history);
-    my $alternatives = union_field(\@inputs, 'alternatives');
+    # R may have archived B's dispute. Still require its evidence and history
+    # above, and a new, matching resolution event in R before retiring it.
+    my @active = @inputs;
+    if ($bc && $rc && $bc->{status} eq 'unresolved' && $rc->{status} ne 'unresolved') {
+        for my $event (@{$rc->{history}}) {
+            next unless object($event) && string($event->{resolution}) && $event->{resolution} =~ /\S/
+                && object($event->{evidence}) && contains_all($rc->{evidence}, [$event->{evidence}])
+                && array($event->{alternatives}) && array($event->{conflicts})
+                && contains_all($event->{alternatives}, $bc->{alternatives})
+                && contains_all($event->{conflicts}, $bc->{conflicts}//[])
+                && !contains_all($bc->{history}, [$event]);
+            @active = grep { defined } ($lc, $rc);
+            last;
+        }
+    }
+    my $alternatives = union_field(\@active, 'alternatives');
     # Existing unresolved alternatives cannot be silently resolved by this automatic gate.
     push @$alternatives, map { $_->{core} } @inputs if $decision eq 'CONFLICT';
-    my $links = uniq([map { @{$_->{conflicts}//[]} } @inputs]);
+    my $links = uniq([map { @{$_->{conflicts}//[]} } @active]);
     my $current = $fc->{conflicts}//[];
     fail('conflict_peer_missing') if grep { !exists $f->{$_} } @$current;
     if (my $approval = delete $resolve{$id}) {
