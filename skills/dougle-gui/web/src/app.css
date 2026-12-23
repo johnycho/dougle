@@ -354,6 +354,31 @@ select:focus { outline: none; border-color: var(--accent); box-shadow: var(--rin
 .slack-composing { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px; color: var(--muted); text-align: center; pointer-events: none; }
 .slack-send .sent-line { font-size: .92em; margin: 4px 0; overflow-wrap: anywhere; }
 .slack-panel textarea { min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+.slack-panel label:has(> input:is([type=checkbox], [type=radio])) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--icon-btn-sm);
+  font-size: var(--btn-sm-font);
+  line-height: var(--btn-sm-line);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.slack-panel .notice label { padding-block: calc(var(--btn-sm-py) + 1px); }
+.slack-panel .pick.seg { padding: var(--btn-sm-py) var(--btn-sm-px); }
+.slack-panel .sources-row { margin: 0; }
+.slack-panel .pick .hint { flex: none; line-height: inherit; }
+.slack-panel label > input:is([type=checkbox], [type=radio]) {
+  flex: none;
+  margin: 0;
+  width: 14px;
+  height: 14px;
+}
+.slack-panel .copy-btn { font-size: var(--btn-sm-font); width: var(--icon-btn-sm); height: var(--icon-btn-sm); vertical-align: middle; }
+.slack-panel .copy-btn svg { width: 50%; height: 50%; }
 .slack-panel select { width: 100%; }
 #dest-add input[type=text] { width: auto; }
 .slack-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -830,6 +855,7 @@ table.pkg-info details ul { margin-top: 4px; }
   .side-foot .kv .k, .side-foot .srow .k, .side-foot .kv-sub, .side-foot .switch-row small, .side-foot .switch-menu .menu-head { font-size: 12px; }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]) { min-height: 38px; }
   label > input[type=checkbox]:not(.switch), label > input[type=radio] { width: 18px; height: 18px; flex: none; }
+  .slack-panel label > input:is([type=checkbox], [type=radio]) { width: 18px; height: 18px; }
   /* A pick list row: the 18px box centred on the first line. */
   .pick-row > input[type=checkbox] { margin-top: 3px; }
   /* The comparison's cards: the id on the first line, the sentence under it, then the change and the state (with

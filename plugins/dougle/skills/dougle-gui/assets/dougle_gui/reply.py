@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import sys
+from collections import Counter
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -237,7 +238,7 @@ def _topic(text: str) -> str:
     return "general"
 
 
-MEASURE = re.compile(r"(?<![\d.])\d+(?:[.,]\d+)*(?:\s*(?:시간|분|초|일|개월|주|년|시|건|개|명|회|장|상자|kg|box|plt|%|원)|:\d{2})", re.I)
+MEASURE = re.compile(r"(?<![\d.])(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}:\d{2}(?::\d{2})?|\d+(?:[.,]\d+)*(?:\s*(?:시간|분|초|일|개월|월|주|년|시|건|개|명|회|장|상자|kg|box|plt|%|원)))", re.I)
 CRITERION = re.compile(r"화면|예외|제외|단,|경우|적용|변경\s*시|(?:하|되|다|라|으)면|부터|까지|한도|시점|조건")
 METADATA = re.compile(r"(?:조사|조회|확인|검증)\s*(?:범위|기준|시각|시점|일시|일자)|기준일|출처|근거|커밋|리비전|소스\s*경로")
 PRIVATE = re.compile(
@@ -263,13 +264,13 @@ def _statements(text):
             break
         line = re.sub(r"^\s*(?:[-•*]|\d+[.)])\s+", "", line)
         line = re.sub(r"\[\d+(?:[,– -]\d+)*\]", "", line).strip()
-        for sentence in re.split(r"(?<=[.!?])\s+", line):
+        for sentence in re.split(r"(?<=[.!?。])\s+", line.replace("**", "")):
             if sentence:
                 yield sentence
 
 
 def _important(text):
-    return MEASURE.search(text) or CRITERION.search(text)
+    return MEASURE.search(text) or CRITERION.search(text) or UNKNOWN.search(text) or "에서만" in text
 
 
 def _measures(text):
@@ -288,23 +289,97 @@ def _basis(text):
     return match[1] if match else ""
 
 
+UNKNOWN = re.compile(r"미확인|불명|불확실|확인(?:이|할 수|되지|하지|되지도|할 수가)?\s*(?:않|없|불가|못|안)")
+STATUS = re.compile(r"삭제|취소|완료|대기|승인|반려|보류|실패|성공|등록|접수|발급|해제|저장")
+STATE_NAMES = {"DELETED": "삭제", "CANCELLED": "취소", "COMPLETED": "완료", "PENDING": "대기"}
+
+
+def _normalize(text):
+    text = re.sub(r"(?<![A-Za-z0-9_])[A-Z]+(?![A-Za-z0-9_])",
+                  lambda m: STATE_NAMES.get(m[0], m[0]), text.replace("`", "").replace("**", ""))
+    text = re.sub(r"^(?:운영\s*)?(?:복제본|로그|조회 결과|기록)(?:에서(?:는|도)?|에|상)\s+", "", text)
+    text = re.sub(r"(삭제|취소|완료|대기|승인|반려|보류|실패|성공)(?: 상태)?로", r"\1", text)
+    text = re.sub(r"\b(?:누르지|누를|눌러)\b", "누르기", text)
+    text = re.sub(r"\b(?:바꾸려|바꿀|바꾼)\b", "변경", text)
+    return re.sub(r"(저장|삭제|기록|취소|해제|완료|승인|접수)(?:됐습니다|되었습니다|했습니다|하도록|할|해|된|됐)", r"\1", text)
+
+
+def _anchors(text):
+    # Strip reporting language only for the strict, order-independent comparison.
+    text = re.sub(r"^[가-힣 ]+ — (?=문의자|사용자|고객)", "", text)
+    text = re.sub(r"(?:라고|다고)\s*(?:설명|전달|답변|안내)했습니다", " ", text)
+    text = re.sub(r"\b(?:문의자|사용자|고객)는 |\b(?:코드|로그|기록)에서(?:도|는)? ", " ", text)
+    text = re.sub(r"\b(?:일반|기능은|동작하며|했으나|버튼을|서버에|변경값을|되어)\b", " ", text)
+    text = re.sub(r"않(?:았|아|았습니다)\b", "부정", text)
+    text = re.sub(r"(?:상태)?에서만", " 한정", text)
+    text = re.sub(r"이나\b", " ", text)
+    return set(_terms(text))
+
+
+def _polarity(text):
+    if UNKNOWN.search(text):
+        return "unknown"
+    return "negative" if NEGATIVE.search(text) else "positive"
+
+
+CONTROL_ACTION = re.compile(
+    r"\b(?:(안|못)\s*)?(?:(누르|누를|누름|눌러|눌렀|누른|누릅)|(클릭|선택)\s*(?:하|해|했|한|할|합))"
+    r"(?:지(?:는|도)?\s*(않|못|말|마))?"
+)
+
+
+def _control_polarities(text):
+    # A failed save can follow either pressing or skipping a button.
+    return [(action or "누르기", bool(prefix or suffix))
+            for prefix, _, action, suffix in CONTROL_ACTION.findall(text.replace("**", "").replace("`", ""))]
+
+
 def _matches(original, candidate):
-    """Compare one assertion at a time, keeping subject/action order, amounts and polarity together."""
+    # Capture roles before normalization strips 로 and the fallback skips unmatched words.
+    def directions(text):
+        pairs = re.findall(
+            r"([\w:.-]+)(?:\s+상태)?에서\s+([\w:.-]+?)(?:\s+상태)?(?:으로|로)\b",
+            text.replace("`", "").replace("**", ""),
+        )
+        return {(_normalize(start), _normalize(end)) for start, end in pairs}
+
+    if "에서" in original and "에서" in candidate:
+        expected = directions(original)
+        actual = directions(candidate)
+        if any((end, start) in actual for start, end in expected - actual):
+            return False
+    controls = _control_polarities(original)
+    if controls and controls != _control_polarities(candidate):
+        return False
+    original, candidate = _normalize(original), _normalize(candidate)
     if _key(original) == _key(candidate):
         return True
+    if ("에서만" in original) != ("에서만" in candidate):
+        return False
+    if _polarity(original) != _polarity(candidate):
+        return False
     amounts = _measures(original)
     terms = _terms(original)
+    if amounts:
+        if Counter(amounts) != Counter(_measures(candidate)) or STATUS.findall(original) != STATUS.findall(candidate):
+            return False
+        # Repeated units can describe separate events. Never redistribute their readings.
+        units = [re.sub(r"[\d.,]+", "", value) for value in amounts]
+        if len(set(units)) != len(units):
+            return amounts == _measures(candidate) and terms == _terms(candidate)
     if not amounts and not terms:
         return False
     basis = _basis(original)
     if amounts and basis and (basis not in _key(candidate) or re.search(r"이전|직전|전까지", candidate)):
         return False
-    # A longer investigation may include introductory/context words absent in the public sentence.
-    # Preserve both the condition and the outcome; shared boilerplate alone isn't enough.
     target = _key(candidate)
     for index, term in enumerate(terms):
         if term in {"화면", "권한", "계정"} and index and terms[index - 1] not in target:
             return False
+    if amounts and not (_topic(original) == "duration" and basis):
+        return Counter(terms) <= Counter(_terms(candidate))
+    if not amounts and _anchors(original) and _anchors(original) <= _anchors(candidate):
+        return True
     matched = []
     position = 0
     for term in terms:
@@ -312,12 +387,7 @@ def _matches(original, candidate):
         if at >= 0:
             matched.append(term)
             position = at + len(term)
-    if terms and (len(matched) < min(2, len(terms)) or len(matched) * 3 < len(terms) * 2
-                  or terms[-1] not in matched):
-        return False
-    if bool(NEGATIVE.search(original)) != bool(NEGATIVE.search(candidate)):
-        return False
-    return not amounts or amounts == _measures(candidate)
+    return len(matched) >= min(2, len(terms)) and len(matched) * 3 >= len(terms) * 2 and terms[-1] in matched
 
 
 def _conflict(fact, other):
@@ -327,8 +397,27 @@ def _conflict(fact, other):
     anchors = _terms(fact)
     if not anchors or anchors != _terms(other):
         return False
-    return (bool(NEGATIVE.search(fact)) != bool(NEGATIVE.search(other))
+    return (_polarity(fact) != _polarity(other)
             or bool(_measures(fact) and _measures(other) and _measures(fact) != _measures(other)))
+
+
+def _covered(sentence, present):
+    if any(_matches(sentence, other) for other in present):
+        return True
+    clauses = re.split(r"(?<=하며),\s+|(?<=으며),\s+|(?<=됐고),\s+", sentence)
+    if len(clauses) > 1:
+        clauses = [re.sub(r"됐고$", "됐습니다", clause) for clause in clauses]
+        return all(any(_matches(clause, other) for other in present) for clause in clauses)
+    # A report and its adjacent instructions can share a named control and screen.
+    # Only the screen qualifier may move. Never borrow readings or outcomes.
+    screen = re.search(r"(\S+ 화면)에서\s+", sentence)
+    if screen and not _measures(sentence):
+        for control in re.findall(r"([가-힣A-Za-z0-9]+)`?(?:를|을)\s*(?:누르|클릭|선택)", sentence):
+            for first, second in zip(present, present[1:]):
+                if (control in first and control in second and "화면" not in first
+                        and screen[1] in second and _matches(sentence.replace(screen[0], ""), first)):
+                    return True
+    return False
 
 
 def _cover(parts, assertions, facts, source):
@@ -355,7 +444,7 @@ def _cover(parts, assertions, facts, source):
         if (not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
                 or not re.search(r"(?:니다|세요|요)[.。]?$", sentence)):
             continue
-        if not any(_matches(sentence, other) for other in present):
+        if not _covered(sentence, present):
             issue = "conflict" if any(_conflict(sentence, other) for other in present) else "missing"
             raise Incomplete(issue, _topic(sentence))
     if missing:

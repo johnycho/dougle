@@ -68,12 +68,9 @@ async function waitRun(id: string): Promise<Run> {
 export const hasTarget = (picked: number, threadLink: string) => !!(picked || threadLink);
 const TARGET_HINT = '보낼 곳을 고르거나 스레드 링크를 넣어 주세요.';
 const COMPOSING = 'Dougle이 질문자용 답변으로 정리하는 중입니다…';
-// What each choice of "보낼 내용" sends: a one-line summary and its rules.
-const MODE_HINT: Record<string, { summary: string; points: string[] }> = {
-  compose: { summary: '선택한 답변을 같은 대화에서 질문자용으로 다시 정리합니다. 채널 문의 DM과 같은 답변 형식을 사용합니다.',
-    points: ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.', '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.'] },
-  raw: { summary: '질문하기 답변을 그대로 보냅니다.',
-    points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '출처 목록은 기본으로 빼고 보냅니다. "출처 목록 포함"을 켜면 넣습니다.'] },
+const RAW_HINT = {
+  summary: '질문하기 답변을 그대로 보냅니다.',
+  points: ['마지막 줄에 ✦ dougle 을 붙입니다.', '출처 목록은 기본으로 빼고 보냅니다. "출처 목록 포함"을 켜면 넣습니다.'],
 };
 type Result = { d: Partial<Destination>; ok: boolean; e?: Err & { needed?: string } };
 
@@ -92,7 +89,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
   const m = useRef({
     picked: new Set<string>(), useThread: false, thread: '', mode: 'compose', sources: false,
     text: '', generated: '', composed: null as string | null, busy: false, placeholder: '',
-    count: 'count' as 'count' | 'running' | { error: Err }, modeHint: '', sourcesHidden: true,
+    count: 'count' as 'count' | 'running' | { error: Err },
     view: 'edit', sending: false,
     syncSeq: 0, sentTo: [] as Destination[], others: [] as { name: string }[], ack: false, resend: false,
     results: null as Result[] | null,
@@ -110,8 +107,6 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
   const regenerate = async (force: boolean): Promise<boolean> => {
     if (!force && m.text !== m.generated && !confirm('편집한 내용을 버리고 다시 만들까요?')) return false;
     const raw = m.mode === 'raw';
-    m.sourcesHidden = !raw;
-    m.modeHint = raw ? 'raw' : 'compose';
     if (raw) { fill(withSignature(m.sources ? answerText.trim() : withoutSources(answerText))); return true; }
     if (m.composed !== null) { fill(m.composed); return true; }
     m.busy = true;
@@ -255,13 +250,13 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
             if (!(await regenerate(false))) { m.mode = before; redraw(); }
           }} />{` ${label}`}</label>
         ))}
-        <label className="hint sources-row" data-sources-row="" hidden={m.sourcesHidden}><input type="checkbox" name="sources" checked={m.sources} onChange={async ev => {
+        <label className="hint sources-row" data-sources-row="" hidden={m.mode !== 'raw'}><input type="checkbox" name="sources" checked={m.sources} onChange={async ev => {
           m.sources = ev.target.checked;
           redraw();
           if (!(await regenerate(false))) { m.sources = !m.sources; redraw(); }
         }} /> 출처 목록 포함</label>
       </div>
-      {MODE_HINT[m.modeHint] ? <div data-mode-hint=""><HintList {...MODE_HINT[m.modeHint]} /></div> : null}
+      {m.mode === 'raw' ? <div data-mode-hint=""><HintList {...RAW_HINT} /></div> : null}
       <div className="row" style={{ margin: '6px 0 10px', gap: 6, flexWrap: 'wrap' }} role="tablist">
         <button type="button" className={`mini${m.view === 'edit' ? ' primary' : ''}`} data-view="edit" role="tab" aria-selected={m.view === 'edit'} onClick={() => showView('edit')}>편집</button>
         <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>미리보기</button>
@@ -309,19 +304,19 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
       <div data-dup="" key={`dup${m.syncSeq}`}>
         {showDup ? (
           <div className="notice warn">{`이미 보낸 기록이 있는 곳이 있습니다: ${m.sentTo.map(d => d.name).join(', ')}. 재전송하면 Slack 에 한 번 더 게시됩니다. `}
-            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
+            <label style={{ alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
         ) : null}
       </div>
       <div data-warn="" key={`warn${m.syncSeq}`}>
         {showWarn ? (
           <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다.<br />더글은 이런 자료를 자동으로 가리지 않으니, 전송 전에 내용을 확인해 주세요.<br />게시 책임은 보내는 사람에게 있습니다.
-            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
+            <label style={{ alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
         ) : null}
       </div>
       <div className="actions">
         <span className="hint" data-target-hint="">{target ? '' : TARGET_HINT}</span>
-        <button type="button" data-cancel="" onClick={onClose}>취소</button>
-        <button type="button" className="primary" data-send="" disabled={disabled} title={target ? '' : TARGET_HINT} onClick={send}>{m.sending ? <><RunningIcon /> 전송 중…</> : '전송'}</button>
+        <button type="button" className="mini" data-cancel="" onClick={onClose}>취소</button>
+        <button type="button" className="mini primary" data-send="" disabled={disabled} title={target ? '' : TARGET_HINT} onClick={send}>{m.sending ? <><RunningIcon /> 전송 중…</> : '전송'}</button>
       </div>
       <div data-result="">
         {failed.length ? <>
