@@ -35,6 +35,7 @@ class CodexAdapter:
         kind, phase = settings.get("kind"), settings.get("phase")
         skill = f"dougle-{kind}"
         skill_path = Path(__file__).resolve().parents[4] / skill / "SKILL.md"
+        repair = settings.get("repair", False)
         tools = []
         if kind and phase != "compose" and not settings.get("qna") and settings.get("mcp_config"):
             if kind in ("ask", "connect", "fetch", "publish"):
@@ -82,10 +83,10 @@ class CodexAdapter:
                           "tool_timeout_sec": settings["approval_timeout"] + 30}
             mcp_config.update({f"mcp_servers.{slack.READER}.{key}": value for key, value in connection.items()})
         write_dir = settings.get("write_dir")
-        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and phase not in ("fix", "compose") else []
+        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and not repair and phase not in ("fix", "compose") else []
         policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
                                "request_permissions": False, "mcp_elicitations": False}} if question_server else "never"
-        return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
+        return AgentRun(args, env, {"prompt": prompt, "session": session, "repair": repair, "cwd": str(workspace), "mcp": mcp_config,
                                     "store": str(Path(write_dir).resolve()) if write_dir else None,
                                     "tools": tools, "publish": kind == "publish", "confirm": phase == "confirm",
                                     "reader": reader, "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
@@ -107,11 +108,13 @@ class CodexAdapter:
 
         def start_turn():
             request(3, "turn/start", {"threadId": thread, "cwd": interaction["cwd"],
-                                     "sandboxPolicy": interaction["sandbox"], "approvalPolicy": policy,
+                                     "sandboxPolicy": sandbox_policy, "approvalPolicy": policy,
                                      "approvalsReviewer": "user", "input": [
                                          {"type": "text", "text": interaction["prompt"], "textElements": []},
                                      ] + ([interaction["skill"]] if interaction.get("skill") else [])})
 
+        repair = interaction.get("repair")
+        sandbox_policy = {"type": "readOnly", "networkAccess": False} if repair else interaction["sandbox"]
         policy = interaction["approvalPolicy"]
         session = interaction["session"]
         thread = turn = None
@@ -133,6 +136,9 @@ class CodexAdapter:
             if method and request_id is not None:
                 if thread is None or turn is None or params.get("threadId") != thread or params.get("turnId") != turn:
                     reply = None
+                elif repair:
+                    yield AgentEvent("result", {"is_error": True})
+                    return
                 elif method == "item/tool/call":
                     reply = github.invoke(params.get("tool"), params.get("arguments"), interaction, approve)
                 else:
@@ -151,7 +157,7 @@ class CodexAdapter:
                     send({"method": "initialized"})
                     if interaction.get("check_slack") and not interaction.get("reader"):
                         list(slack.inventory(process, {}, interaction["mcp"]))
-                    if interaction["publish"] or interaction.get("check_slack"):
+                    if repair or interaction["publish"] or interaction.get("check_slack"):
                         request(5, "config/read", {"includeLayers": False, "cwd": interaction["cwd"]})
                         continue
                 if request_id in (1, 5):
@@ -159,9 +165,14 @@ class CodexAdapter:
                         # Disable unrelated servers for this start/resume only. Verify the effective tools below.
                         configured = (result.get("config") or {}).get("mcp_servers") or {}
                         for server in configured:
-                            if server != "dougle_gui" and not (reader and server == slack.READER) and (interaction["publish"] or "slack" in server.lower()):
+                            if repair or (server != "dougle_gui" and not (reader and server == slack.READER)
+                                          and (interaction["publish"] or "slack" in server.lower())):
                                 interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
-                        if interaction["publish"]:
+                        if repair:
+                            # Plugin-provided MCP servers are absent from config.mcp_servers.
+                            for plugin in (result.get("config") or {}).get("plugins") or {}:
+                                interaction["mcp"][f"plugins.{plugin}.enabled"] = False
+                        if repair or interaction["publish"]:
                             interaction["mcp"]["features.apps"] = False
                         else:
                             interaction["mcp"]["apps.slack.enabled"] = False
@@ -192,9 +203,9 @@ class CodexAdapter:
                             or set(sandbox.get("writableRoots", ())) - {*roots, interaction["cwd"]}):
                         yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
                         return
-                    if not interaction.get("check_slack"):
+                    if not repair and not interaction.get("check_slack"):
                         yield AgentEvent("session", {"session_id": thread})
-                    if interaction.get("check_slack") or interaction.get("publish"):
+                    if repair or interaction.get("check_slack") or interaction.get("publish"):
                         request(4, "mcpServerStatus/list", {"threadId": thread})
                     elif policy == "never":
                         start_turn()
@@ -211,7 +222,10 @@ class CodexAdapter:
                             if server.get("name") == slack.READER:
                                 exposed.update(server.get("tools") or {})
                         servers = [server for server in servers if server.get("name") != slack.READER]
-                    if interaction.get("check_slack") or interaction.get("publish"):
+                    if repair or interaction.get("check_slack") or interaction.get("publish"):
+                        if repair and any(server.get("tools") for server in servers):
+                            yield AgentEvent("result", {"is_error": True})
+                            return
                         if interaction.get("publish") and any(
                             server.get("name") != "dougle_gui" and server.get("tools") for server in servers
                         ):
@@ -245,7 +259,7 @@ class CodexAdapter:
                     if not interaction.get("qna") and policy != "never" and not has_question_tool:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
                         return
-                    if interaction.get("check_slack"):
+                    if repair or interaction.get("check_slack"):
                         yield AgentEvent("session", {"session_id": thread})
                     start_turn()
                 continue
@@ -259,6 +273,10 @@ class CodexAdapter:
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:
                 item = params.get("item") or {}
+                if repair and item.get("type") in {"commandExecution", "mcpToolCall", "dynamicToolCall",
+                                                    "webSearch", "fileChange", "collabAgentToolCall"}:
+                    yield AgentEvent("result", {"is_error": True})
+                    return
                 if item.get("type") == "commandExecution":
                     yield AgentEvent("tool", {"name": "Bash", "input": {"command": item.get("command", "")}})
                 elif item.get("type") == "mcpToolCall":

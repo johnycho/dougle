@@ -577,14 +577,21 @@ def test_a_slack_message_is_written_from_its_own_answer_not_the_last_one(fake_cl
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     first = wait(runner.start("ask", "회송 조건"))
     first.result = "회송은 입고 후 7일 안에 신청합니다."
-    wait(runner.start("ask", "폐기 조건", first.session))
+    latest = wait(runner.start("ask", "폐기 조건", first.session))
+    latest.result = "폐기는 검수 후 3일 안에 신청합니다."
+    before_compose = len(calls())
     compose = wait(runner.compose_slack(first.id))
-    prompt = calls()[-1][calls()[-1].index("-p") + 1]
-    assert "### 질문\n회송 조건" in prompt and "회송은 입고 후 7일 안에 신청합니다." in prompt
-    assert "폐기 조건" not in prompt and compose.quotes_answer
+    writing, *repairs = calls()[before_compose:]
+    prompt = writing[writing.index("-p") + 1]
+    assert "### 질문\n회송 조건" in prompt and first.result in prompt
+    assert latest.title not in prompt and latest.result not in prompt and compose.quotes_answer
+    assert repairs
+    for repair in repairs:
+        assert repair[repair.index("--resume") + 1] == first.session
+        assert repair[repair.index("-p") + 1] == reply.repair_prompt(reply.Incomplete("missing", "duration"))
     # A message written the old way (from "the last answer") is written again instead of being reused.
     compose.quotes_answer = False
-    assert runner.compose_slack(first.id).id != compose.id
+    assert wait(runner.compose_slack(first.id)).id != compose.id
 
 
 def test_a_send_starts_a_fresh_session_with_only_the_send_tool(fake_claude, tmp_path):
