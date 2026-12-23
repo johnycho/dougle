@@ -27,13 +27,17 @@ it.each(['함께 수정','이번 답변만'])('waits for an explicit correction 
   expect(ui.queryByText('확인한 정정안을 개인 지식에 반영할까요?')).toBeNull();
 });
 
-it('runs an impact study without making an ordinary answer into an approval', async () => {
+it('sends a natural-language impact question unchanged and offers only correction after the answer', async () => {
   const calls = stubFetch({ '/api/runs': body => body ? {id:'run'} : [] });
   const ui = render(<PageAsk params={new URLSearchParams()} />);
-  fireEvent.click(ui.getByText('변경 영향 분석'));
-  fireEvent.change(ui.getByRole('textbox'), {target:{value:'차감 시점을 옮기면?'}});
+  expect(ui.container.querySelector('.ask-modes')).toBeNull();
+  expect(ui.queryByRole('button', {name:'변경 영향 분석'})).toBeNull();
+  const input = '재고 차감을 결제 완료 시점으로 옮기면 어디에 영향이 있나요?';
+  fireEvent.change(ui.getByRole('textbox'), {target:{value:input}});
   fireEvent.click(ui.getByRole('button',{name:'질문하기'}));
   fireEvent.click(await ui.findByText('모의 답변'));
-  expect(calls[0].body).toMatchObject({kind:'ask',input:expect.stringContaining('지식이나 원본을 변경하지 마세요')});
+  expect(calls[0].body).toMatchObject({kind:'ask', input});
+  expect(ui.queryByRole('button', {name:'변경 영향 분석'})).toBeNull();
+  expect(ui.getByRole('button', {name:'답변 정정'})).toBeTruthy();
   expect(ui.queryByText('함께 수정')).toBeNull();
 });

@@ -6,7 +6,7 @@ import { startRun } from '../lib/runs';
 import { sendOnEnter, useFocusView } from '../lib/view';
 
 // Ask keeps one conversation per tab: follow-ups resume the same agent session.
-type Mode = 'ask' | 'feedback' | 'impact';
+type Mode = 'ask' | 'feedback';
 export const thread: { session: string | null; items: { q: string; run: string; mode?: Mode; view?: { latest?: unknown }; live?: boolean }[] } = { session: null, items: [] };
 
 export function PageAsk({ params }: { params: URLSearchParams }) {
@@ -26,7 +26,7 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
     const input = decision === '함께 수정' ? '함께 수정합니다. 방금 검토한 정정안의 확인된 항목만 재검증 후 개인 지식에 반영해 주세요. 범위나 근거가 바뀌면 다시 확인해 주세요.'
       : decision ? '이번 답변만 적용하고 정정안을 취소해 주세요. 지식과 질문 이력은 변경하지 마세요.'
       : intent === 'feedback' ? `직전 답변 정정 제안입니다. 근거와 영향 범위를 확인하고 저장 전에 정정안을 보여 주세요.\n${text}`
-      : intent === 'impact' ? `변경 영향 분석을 해 주세요. 제안은 가정으로 다루고 지식이나 원본을 변경하지 마세요.\n${text}` : text;
+      : text;
     setBusy(true);
     try {
       const run = await startRun('ask', input, session);
@@ -63,14 +63,11 @@ export function PageAsk({ params }: { params: URLSearchParams }) {
           <div className="actions"><button type="button" onClick={() => submit('이번 답변만')}>이번 답변만</button>
             <button type="button" className="primary" onClick={() => submit('함께 수정')}>함께 수정</button></div>
         </div>}
-        <div className="row ask-modes">
-          {session && <button type="button" className="mini" disabled={busy} aria-pressed={mode === 'feedback'}
-            onClick={() => setMode(mode === 'feedback' ? 'ask' : 'feedback')}>답변 정정</button>}
-          <button type="button" className="mini" disabled={busy} aria-pressed={mode === 'impact'}
-            onClick={() => setMode(mode === 'impact' ? 'ask' : 'impact')}>변경 영향 분석</button>
-        </div>
+        {session && <div className="row ask-modes">
+          <button type="button" className="mini" disabled={busy} aria-pressed={mode === 'feedback'}
+            onClick={() => setMode(mode === 'feedback' ? 'ask' : 'feedback')}>답변 정정</button>
+        </div>}
         <textarea name="q" value={q} onChange={ev => setQ(ev.target.value)} onKeyDown={sendOnEnter} placeholder={mode === 'feedback' ? '직전 답변에서 잘못된 부분과 근거를 알려 주세요.'
-          : mode === 'impact' ? '예: 재고 차감 시점을 주문 생성에서 결제 완료로 옮기면 어디에 영향이 있나요?'
           : '예: 회송/폐기 배치는 어떤 조건으로 대상을 뽑나요? (Enter 전송, Shift+Enter 줄바꿈)'}></textarea>
         <div className="actions"><button type="button" id="reset" disabled={busy} onClick={() => { setMode('ask'); setOffer(null); setSession(null); thread.session = null; thread.items = []; setItems([]); }}>새 대화</button><button className="primary" disabled={busy}>질문하기</button></div>
         {errors.map((e, i) => <ErrorBox key={i} err={e} />)}
