@@ -123,9 +123,20 @@ describe('Slack send panel message for the asker', () => {
     });
     await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
     expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('안녕하세요.\n\n**✦ dougle**');
-    expect(screen.getByText('선택한 답변을 같은 대화에서 질문자용으로 다시 정리합니다. 채널 문의 DM과 같은 답변 형식을 사용합니다.')).toBeTruthy();
+    expect(screen.queryByText('선택한 답변을 같은 대화에서 질문자용으로 다시 정리합니다. 채널 문의 DM과 같은 답변 형식을 사용합니다.')).toBeNull();
     for (const rule of ['존댓말로 씁니다.', '내부 근거(조사 근거, 출처 목록)는 넣지 않습니다.',
-      '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.']) expect(screen.getByText(rule)).toBeTruthy();
+      '질문(스레드) 링크는 넣지 않습니다.', '마지막 줄은 ✦ dougle 입니다.']) expect(screen.queryByText(rule)).toBeNull();
+    expect(q('[data-mode-hint]')).toBeNull();
+    expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(true);
+    for (const button of ['[data-cancel]', '[data-send]']) expect(q(button).classList.contains('mini')).toBe(true);
+    await act(async () => { fireEvent.click(q('input[data-mode=raw]')); });
+    expect(screen.getByText('질문하기 답변을 그대로 보냅니다.')).toBeTruthy();
+    expect(screen.getByText('마지막 줄에 ✦ dougle 을 붙입니다.')).toBeTruthy();
+    expect(screen.getByText(/출처 목록은 기본으로 빼고 보냅니다/)).toBeTruthy();
+    expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(false);
+    await act(async () => { fireEvent.click(q('input[data-mode=compose]')); });
+    expect(q('[data-mode-hint]')).toBeNull();
+    expect(q<HTMLLabelElement>('[data-sources-row]').hidden).toBe(true);
   });
 });
 

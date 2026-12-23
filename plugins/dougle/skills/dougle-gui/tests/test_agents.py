@@ -2099,3 +2099,38 @@ def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path
     notes.write_text(notes.read_text().replace("pending", "cancelled"))
     with pytest.raises(subprocess.CalledProcessError):
         publication.checked_stage(spec, ctx)
+
+
+def test_coverage_translated_status_and_reordered_readings():
+    source = ("**변경을 확인했습니다.** 운영 복제본에 예약표는 3월 8일 09:15 KST에 `DELETED`로 기록됐습니다. "
+              "예약표의 잔여 수량은 4개입니다. 환불 여부는 확인되지 않았습니다.")
+    facts = ["3월 8일 09:15 KST에 예약표는 삭제 상태로 기록됐습니다.",
+             "예약표의 잔여 수량은 4개입니다.", "환불 여부는 확인되지 않았습니다."]
+    raw = json.dumps({"conclusion": " ".join(facts), "required_facts": facts}, ensure_ascii=False)
+    text = reply.render(raw, source=source, checked=True)
+    assert text.count("09:15") == 1
+    assert "복제본" not in text and "DELETED" not in text
+    for before, after in (("3월", "5월"), ("8일", "9일"), ("09:15", "09:16"), ("09:15", ""),
+                          ("예약표", "주문표"), ("삭제", "완료"), ("4개", "5개"),
+                          ("확인되지 않았습니다", "확인됐습니다"), ("확인되지 않았습니다", "불가합니다"),
+                          ("삭제", "내부 근거: 삭제")):
+        with pytest.raises(reply.Incomplete):
+            reply.render(raw.replace(before, after), source=source, checked=True)
+
+
+def test_coverage_split_conditions_and_screen_instructions():
+    source = ("일반 취소 기능은 대기에서만 동작하며, 쿠폰이 있으면 복구를 요청합니다. "
+              "문의자는 예약 화면에서 **적용하기**를 누르지 않았다고 설명했습니다. "
+              "화면 코드에서도 이 버튼을 누를 때 이름을 서버에 저장하도록 되어 있습니다.")
+    facts = ["대기 상태에서만 취소할 수 있습니다.", "쿠폰이 있으면 복구를 요청합니다.",
+             "`적용하기`를 누르지 않아 이름이 저장되지 않았습니다.",
+             "예약 화면에서 이름을 입력하고 `적용하기`를 눌러 저장해 주세요."]
+    raw = json.dumps({"conclusion": " ".join(facts), "required_facts": facts}, ensure_ascii=False)
+    assert "적용하기" in reply.render(raw, source=source, checked=True)
+    for before, after in (("상태에서만", "상태에서도"), ("예약 화면", "결제 화면"),
+                          ("복구를 요청합니다", "복구를 요청하지 않습니다")):
+        with pytest.raises(reply.Incomplete):
+            reply.render(raw.replace(before, after), source=source, checked=True)
+    with pytest.raises(reply.Incomplete):
+        reply.render(json.dumps({"conclusion": facts[0], "required_facts": facts[:1]}),
+                     source=source.split(". ")[0] + ".", checked=True)
