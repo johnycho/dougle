@@ -54,7 +54,7 @@ INSTRUCTION = """
 {"required_facts":["질문자에게 공개할 핵심 문장입니다."],"conclusion":"결론","sections":[{"title":"대상별 조건","type":"bullets","items":["조건"]},{"title":"처리 순서","type":"numbered","items":["단계"]},{"title":"예외","type":"paragraph","body":"예외 사항"}]}
 조사 결과와 문안 대조 지침에 따라 요약 전에 required_facts에 핵심 문장을 먼저 적으세요. 원문, 내부 근거, 이름, 계정, 식별자는 넣지 마세요.
 각 항목은 그대로 전송 가능한 독립된 존댓말 문장입니다. 각 문장을 conclusion 또는 섹션 본문에 그대로 한 번씩 포함하세요.
-기존 조사 답변을 정리할 때는 핵심 의미와 수치·단위를 유지하고 내부 조사 설명은 빼세요. 필수 사실이 없는 단순 단답만 required_facts를 생략할 수 있습니다.
+기존 조사 답변을 정리할 때는 주체·동작·조건·상태명·시각·수치·단위는 원문의 표현을 유지하고 내부 조사 설명은 빼세요. 필수 사실이 없는 단순 단답만 required_facts를 생략할 수 있습니다.
 conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. sections는 필요한 섹션을 표시할 순서대로 담는 배열입니다.
 예시의 개수·순서·제목에 맞출 필요는 없습니다. 같은 type을 여러 번 사용할 수 있습니다.
 각 섹션에 title과 type을 지정하세요. bullets와 numbered에는 비어 있지 않은 문자열 배열 items를, paragraph에는 문자열 body를 쓰세요.
@@ -270,7 +270,7 @@ def _statements(text):
 
 
 def _important(text):
-    return MEASURE.search(text) or CRITERION.search(text) or UNKNOWN.search(text) or "에서만" in text
+    return MEASURE.search(text) or CRITERION.search(text) or UNKNOWN.search(text) or LIMIT.search(text)
 
 
 def _measures(text):
@@ -289,29 +289,41 @@ def _basis(text):
     return match[1] if match else ""
 
 
+LIMIT = re.compile(r"(\w+?)(?:\s+상태)?(?:에서만|뿐(?:입니다|이에요|이며|이고))\b")
 UNKNOWN = re.compile(r"미확인|불명|불확실|확인(?:이|할 수|되지|하지|되지도|할 수가)?\s*(?:않|없|불가|못|안)")
 STATUS = re.compile(r"삭제|취소|완료|대기|승인|반려|보류|실패|성공|등록|접수|발급|해제|저장")
 STATE_NAMES = {"DELETED": "삭제", "CANCELLED": "취소", "COMPLETED": "완료", "PENDING": "대기"}
 
 
+def _plain(text):
+    return text.replace("`", "").replace("**", "")
+
+
 def _normalize(text):
     text = re.sub(r"(?<![A-Za-z0-9_])[A-Z]+(?![A-Za-z0-9_])",
-                  lambda m: STATE_NAMES.get(m[0], m[0]), text.replace("`", "").replace("**", ""))
+                  lambda m: STATE_NAMES.get(m[0], m[0]), _plain(text))
     text = re.sub(r"^(?:운영\s*)?(?:복제본|로그|조회 결과|기록)(?:에서(?:는|도)?|에|상)\s+", "", text)
-    text = re.sub(r"(삭제|취소|완료|대기|승인|반려|보류|실패|성공)(?: 상태)?로", r"\1", text)
-    text = re.sub(r"\b(?:누르지|누를|눌러)\b", "누르기", text)
-    text = re.sub(r"\b(?:바꾸려|바꿀|바꾼)\b", "변경", text)
+    text = re.sub(rf"({STATUS.pattern})(?: 상태)?(?:으로|로)", r"\1", text)
+    text = re.sub(r"\b(?:누르지|누르면|누를(?:\s+때)?|눌렀을\s+때|눌러)\b", "누르기", text)
+    text = re.sub(r"\b(?:바꾸려다|바꾸려|바꿀|바꾼)\b", "변경", text)
+    # Only completed state reports are equivalent. Preserve requests and uncertain outcomes.
+    text = re.sub(rf"({STATUS.pattern})\s+(?:기록됐습니다|기록되었습니다|처리된 것으로 확인했습니다|처리됐습니다)(?=[.。]?$)",
+                  r"\1 처리결과", text)
     return re.sub(r"(저장|삭제|기록|취소|해제|완료|승인|접수)(?:됐습니다|되었습니다|했습니다|하도록|할|해|된|됐)", r"\1", text)
 
 
 def _anchors(text):
     # Strip reporting language only for the strict, order-independent comparison.
     text = re.sub(r"^[가-힣 ]+ — (?=문의자|사용자|고객)", "", text)
-    text = re.sub(r"(?:라고|다고)\s*(?:설명|전달|답변|안내)했습니다", " ", text)
+    text = re.sub(r"(?:라고|다고)\s*(?:(?:설명|전달|답변|안내)했습니다|알려\s*주셨습니다)", " ", text)
     text = re.sub(r"\b(?:문의자|사용자|고객)는 |\b(?:코드|로그|기록)에서(?:도|는)? ", " ", text)
     text = re.sub(r"\b(?:일반|기능은|동작하며|했으나|버튼을|서버에|변경값을|되어)\b", " ", text)
+    if UNKNOWN.search(text):
+        text = re.sub(r"\b아직\b", "현재", text)
     text = re.sub(r"않(?:았|아|았습니다)\b", "부정", text)
-    text = re.sub(r"(?:상태)?에서만", " 한정", text)
+    text = re.sub(r"^화면의\s+", "", text)
+    text = re.sub(r"(있|없)다면\b", r"\1으면", text)
+    text = LIMIT.sub(r"\1 한정", text)
     text = re.sub(r"이나\b", " ", text)
     return set(_terms(text))
 
@@ -331,30 +343,40 @@ CONTROL_ACTION = re.compile(
 def _control_polarities(text):
     # A failed save can follow either pressing or skipping a button.
     return [(action or "누르기", bool(prefix or suffix))
-            for prefix, _, action, suffix in CONTROL_ACTION.findall(text.replace("**", "").replace("`", ""))]
+            for prefix, _, action, suffix in CONTROL_ACTION.findall(_plain(text))]
 
 
-def _matches(original, candidate):
+def _matches(original, candidate, *, strict=False):
     # Capture roles before normalization strips 로 and the fallback skips unmatched words.
     def directions(text):
         pairs = re.findall(
             r"([\w:.-]+)(?:\s+상태)?에서\s+([\w:.-]+?)(?:\s+상태)?(?:으로|로)\b",
-            text.replace("`", "").replace("**", ""),
+            _plain(text),
         )
-        return {(_normalize(start), _normalize(end)) for start, end in pairs}
+        return {(_normalize(start), _normalize(end)) for start, end in pairs if end not in {"자동", "수동"}}
 
-    if "에서" in original and "에서" in candidate:
-        expected = directions(original)
-        actual = directions(candidate)
-        if any((end, start) in actual for start, end in expected - actual):
-            return False
+    original = _source_text(original)
+    expected = directions(original)
+    if expected and not expected <= directions(candidate):
+        return False
+    if re.search(r"\b(?:문의자|사용자|고객)[는이가]", original) and re.search(
+            r"(?:담당자|관리자|작업자|운영자|시스템)[는은이가]", candidate):
+        return False
     controls = _control_polarities(original)
     if controls and controls != _control_polarities(candidate):
         return False
     original, candidate = _normalize(original), _normalize(candidate)
     if _key(original) == _key(candidate):
         return True
-    if ("에서만" in original) != ("에서만" in candidate):
+    # Single-syllable ordering markers are discarded by _terms.
+    order = r"\b(?:전|후|이전|이후|직전|직후)(?=에?\b)"
+    if re.findall(order, original) != re.findall(order, candidate) and not (
+            _basis(original) and _basis(original) == _basis(candidate)):
+        return False
+    limits = LIMIT.findall(original)
+    if limits != LIMIT.findall(candidate):
+        return False
+    if Counter(re.findall(r"\d+", original)) != Counter(re.findall(r"\d+", candidate)):
         return False
     if _polarity(original) != _polarity(candidate):
         return False
@@ -378,8 +400,12 @@ def _matches(original, candidate):
             return False
     if amounts and not (_topic(original) == "duration" and basis):
         return Counter(terms) <= Counter(_terms(candidate))
-    if not amounts and _anchors(original) and _anchors(original) <= _anchors(candidate):
-        return True
+    if not amounts:
+        anchors = _anchors(original)
+        if strict or limits or controls or expected or UNKNOWN.search(original) or "상태라면" in original:
+            return bool(anchors and anchors <= _anchors(candidate))
+        if anchors and anchors <= _anchors(candidate):
+            return True
     matched = []
     position = 0
     for term in terms:
@@ -401,23 +427,73 @@ def _conflict(fact, other):
             or bool(_measures(fact) and _measures(other) and _measures(fact) != _measures(other)))
 
 
+def _source_text(sentence):
+    # Drop private case references before removing formatting from both sides.
+    return re.sub(r"^`[A-Za-z]+\d[\w-]{6,}`[이가] 문의하신 대로 (?=\S+ 상태라면)", "", sentence.replace("**", ""))
+
+
 def _covered(sentence, present):
+    sentence = _plain(_source_text(sentence))
+    present = [_plain(other) for other in present]
     if any(_matches(sentence, other) for other in present):
         return True
     clauses = re.split(r"(?<=하며),\s+|(?<=으며),\s+|(?<=됐고),\s+", sentence)
     if len(clauses) > 1:
         clauses = [re.sub(r"됐고$", "됐습니다", clause) for clause in clauses]
         return all(any(_matches(clause, other) for other in present) for clause in clauses)
+    # Keep a conditional action next to its consequence, linked by the same control.
+    press = re.fullmatch(r"((?:.+?\s+)?)(\w+)([을를]) (?:누르면|누를 때|눌렀을 때),? (.+)", sentence)
+    if press:
+        actor, button, particle, result = press.groups()
+        instruction = f"{actor}{button}{particle} 눌러 주세요."
+        after = re.compile(rf"\b{re.escape(button)} (?:후|이후)에?\s+")
+        return any(_matches(instruction, first) and after.search(second)
+                   and _matches(result, after.sub("", second, count=1), strict=True)
+                   for first, second in zip(present, present[1:]))
+    if "하고, " in sentence and sentence.endswith("해 주세요."):
+        action, result = sentence.split("하고, ", 1)
+        return any(_matches(action + "해 주세요.", first, strict=True) and _matches(result, second, strict=True)
+                   for first, second in zip(present, present[1:]))
     # A report and its adjacent instructions can share a named control and screen.
     # Only the screen qualifier may move. Never borrow readings or outcomes.
     screen = re.search(r"(\S+ 화면)에서\s+", sentence)
     if screen and not _measures(sentence):
-        for control in re.findall(r"([가-힣A-Za-z0-9]+)`?(?:를|을)\s*(?:누르|클릭|선택)", sentence):
+        for control in re.findall(r"([가-힣A-Za-z0-9]+)(?:를|을)\s*(?:누르|클릭|선택)", sentence):
             for first, second in zip(present, present[1:]):
                 if (control in first and control in second and "화면" not in first
                         and screen[1] in second and _matches(sentence.replace(screen[0], ""), first)):
                     return True
     return False
+
+
+def _check_context(sentences, present):
+    # A condition in a heading governs the instruction immediately below it.
+    for heading, instruction in zip(sentences, sentences[1:]):
+        branch = re.fullmatch(r"(.+?[이가]) (있|없)는 경우", heading)
+        if not branch or INTERNAL_MATERIAL.search(instruction):
+            continue
+        prefix = re.compile(rf"^{re.escape(branch[1])} {branch[2]}(?:다면|으면|고|는 경우)[, ]+")
+        if not any((match := prefix.match(other)) and _matches(instruction, other[match.end():], strict=True)
+                   for other in present):
+            raise Incomplete("missing", "condition")
+
+    # A dated record may omit the subject named alongside a private ID in the preceding claim.
+    for claim, record in zip(sentences, sentences[1:]):
+        subject = re.match(r"^([가-힣]+) `[A-Za-z]+\d[\w-]{6,}`[은는이가] ", claim)
+        if not subject or not _measures(record) or INTERNAL_MATERIAL.search(record):
+            continue
+        state = STATUS.findall(_normalize(claim))
+        if not state or state != STATUS.findall(_normalize(record)):
+            continue
+        noun = subject[1]
+        names = {noun, noun + "서"}
+        # Allow a shortened document name only with a long shared stem and a
+        # corroborating short form in the source.
+        if len(noun) >= 6 and any(noun[-2:] + "서" in line for line in sentences):
+            names.add(noun[:-1] + "서")
+        name = re.compile(rf"\b(?:{'|'.join(names)})(?:은|는|이|가|을|를)?\b")
+        if not any(name.search(other) and _matches(record, other) for other in present):
+            raise Incomplete("missing", _topic(record))
 
 
 def _cover(parts, assertions, facts, source):
@@ -440,11 +516,23 @@ def _cover(parts, assertions, facts, source):
             missing.append(_wrap(fact, "- "))
             present.append(fact)
     # Only the model's explicitly public sentences can be restored, never raw investigation text.
-    for sentence in _statements(source):
+    sentences = list(_statements(source))
+    _check_context(sentences, present)
+    for index, sentence in enumerate(sentences):
         if (not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
                 or not re.search(r"(?:니다|세요|요)[.。]?$", sentence)):
             continue
-        if not _covered(sentence, present):
+        choices = present
+        # Resolve a demonstrative only when the previous sentence names one button.
+        if index and "이 버튼을" in sentence:
+            previous = _plain(sentences[index - 1])
+            buttons = re.findall(r"\b(\w+)[을를]\s+누르", previous)
+            if len(buttons) == 1:
+                screen = re.search(r"\b(\w+ 화면)에서", previous)
+                button = re.compile(rf"\b{re.escape(buttons[0])}(?: 버튼)?[을를]\s+(?:누|눌)")
+                choices = [other for other in present if button.search(_plain(other))
+                           and (not screen or screen[1] in _plain(other))]
+        if not _covered(sentence, choices):
             issue = "conflict" if any(_conflict(sentence, other) for other in present) else "missing"
             raise Incomplete(issue, _topic(sentence))
     if missing:
