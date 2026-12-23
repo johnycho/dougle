@@ -21,7 +21,7 @@ from .runs import MAX_INPUT, Run, RunError, Runner
 QNA_RUN_SECONDS = 3500
 
 def owner(destinations) -> dict:
-    entries = [d for d in destinations.list()["destinations"] if d["type"] == "user" and d["self"]]
+    entries = [d for d in destinations.list()["destinations"] if d["type"] == "user" and d["self"] is True]
     if len(entries) != 1:
         raise RunError("unique_self_dm_required", 409)
     return entries[0]
@@ -142,7 +142,14 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                 text = ask.result
                 if not slack_signature.signed(text):
                     raise RunError("slack_signature_required")
-                if not ask.structured_reply or not ask.coverage_checked or not reply.safe(text):
+                if not ask.structured_reply or not reply.safe(text):
+                    raise RunError("invalid_qna_body")
+                if ask.review_required:
+                    marker, _, draft = text.partition("\n")
+                    if (ask.coverage_checked or marker != "[확인 필요]" or not slack_signature.signed(draft)
+                            or reply.PRIVATE.search(draft)):
+                        raise RunError("invalid_qna_body")
+                elif not ask.coverage_checked:
                     raise RunError("invalid_qna_body")
                 target = {"key": "t1", "destination": destination, "channel": destination["target"],
                           "thread_ts": None, "text": text}

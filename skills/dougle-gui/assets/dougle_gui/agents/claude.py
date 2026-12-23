@@ -109,6 +109,8 @@ class ClaudeAdapter:
         argv = [binary, "-p", prompt, "--output-format", "stream-json", "--verbose",
                 "--allowedTools", ",".join(settings["allowed"]),
                 "--append-system-prompt", settings["system_prompt"]]
+        if settings.get("repair"):
+            argv += ["--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk"]
         if settings.get("delivery"):
             argv += ["--tools", "ToolSearch", "--no-session-persistence", "--permission-mode", "default"]
         if settings.get("mcp_config") is not None:

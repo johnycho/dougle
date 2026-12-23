@@ -6,6 +6,7 @@ import shlex
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -216,6 +217,37 @@ class Incomplete(ValueError):
         super().__init__(self.code)
 
 
+_REPAIR_ISSUE = {
+    "missing": "빠진 사실을 찾아 required_facts와 해당 본문에 함께 복원하세요.",
+    "conflict": "서로 모순되는 문장을 찾아 원래 조사 결과와 일치하도록 양쪽을 고치세요.",
+    "unverified": "근거 없는 단정은 빼고 확인된 범위와 미확인 범위를 구분하세요.",
+    "unsafe": "공개할 수 없는 부분은 모든 필드에서 제거하고 공개 가능한 사실만 남기세요.",
+    "invalid": "필드와 자료형을 바로잡고 각 필수 사실을 독립된 존댓말 한 문장으로 쓰세요.",
+}
+_REPAIR_TOPIC = {
+    "duration": "기간의 시작 기준과 길이, 만료 조건을 구분하세요.",
+    "quantity": "대상별 수량과 한도, 이상·초과·이하·미만을 구분하세요.",
+    "screen": "화면별 버튼명, 실제 조작 여부와 그 결과를 순서대로 맞추세요.",
+    "timing": "각 사건에 해당하는 날짜와 시각, 시간대, 전후 관계를 맞추세요.",
+    "permission": "역할별로 허용되는 작업과 제한되는 작업을 구분하세요.",
+    "condition": "대상별 조건과 예외를 각각 해당 조치와 연결하세요.",
+    "general": "결론과 각 섹션을 필수 사실과 문장별로 대조하세요.",
+}
+
+
+def repair_prompt(failure: Incomplete) -> str:
+    return f"""같은 대화의 원래 조사 결과만 토대로 직전 초안을 수정하세요.
+{TOPICS[failure.topic]} {ISSUES[failure.issue]}
+{_REPAIR_ISSUE[failure.issue]} {_REPAIR_TOPIC[failure.topic]}
+누락된 조건·예외가 없는지 확인하고 각 사건의 주체·동작·변경 방향·수치·단위·시각·상태·긍정과 부정을 유지하세요.
+문의자의 설명과 확인된 사실을 구분하고 추정이나 불확실성을 확정된 사실로 바꾸지 마세요.
+앞서 제공된 공통 문안 규칙(questioner-reply.md)과 [DOUGLE_GUI_REPLY_V1]을 따르세요.
+required_facts의 각 문장을 conclusion 또는 sections 본문에 그대로 한 번씩 포함하세요.
+민감정보, 이름, 계정, 식별자, 원문, 내부 근거, 링크, 검증 오류는 어느 필드에도 넣지 마세요.
+도구나 스킬을 호출하지 마세요. 재조사하거나 발송하지 마세요.
+설명이나 코드 블록 없이 수정한 전체 구조화 JSON 객체 하나만 반환하세요."""
+
+
 def _topic(text: str) -> str:
     # A calendar or clock reading is not elapsed time. Explicit durations take precedence over
     # nearby words describing their starting point, such as "발급 후 12시간".
@@ -299,16 +331,64 @@ def _plain(text):
     return text.replace("`", "").replace("**", "")
 
 
-def _normalize(text):
+def _report_text(text):
     text = re.sub(r"(?<![A-Za-z0-9_])[A-Z]+(?![A-Za-z0-9_])",
                   lambda m: STATE_NAMES.get(m[0], m[0]), _plain(text))
-    text = re.sub(r"^(?:운영\s*)?(?:복제본|로그|조회 결과|기록)(?:에서(?:는|도)?|에|상)\s+", "", text)
+    return re.sub(r"^(?:운영\s*)?(?:복제본|로그|조회 결과|기록)(?:에서(?:는|도)?|에|상)\s+", "", text)
+
+
+# Parse one dated event. Consume the entire predicate so a request, forecast or
+# qualification cannot be lost in the general term-subset comparison.
+_READING = re.compile(rf"({MEASURE.pattern})(?:\s*([A-Z]{{2,5}}))?에?(?=\s|$)")
+_RESULT_STATE = re.compile(
+    rf"(?<!\w)({STATUS.pattern})(?:\s*상태)?(?:으로|로|를|임을)?(?=\s|됐|되었|된|입니다|이었|였|인|임|$)"
+)
+_PAST = r"(?:됐|되었|했)(?:습니다|어요|다|음)"
+_CONFIRM = rf"확인(?:{_PAST}|됨)"
+_OUTCOME = re.compile(
+    rf"(?<!\S)(?:(?:기록|처리)?\s*(?:{_PAST}|됨)"
+    rf"|(?:기록|처리)\s*(?:되어|돼)\s*있(?:습니다|어요|다)"
+    rf"|(?:기록|처리)\s*(?:(?:되었|됐|했)음|됨)을\s*{_CONFIRM}"
+    rf"|(?:(?:기록|처리)?\s*(?:된|한|되었다는|됐다는|인|였던)\s*(?:것|사실|점)(?:을|으로|이)?\s*)?{_CONFIRM}"
+    rf"|입니다|였습니다|이었습니다|임)$"
+)
+
+
+class _DatedResult(NamedTuple):
+    subject: str
+    readings: tuple[tuple[str, str], ...]
+    state: str
+
+
+def _dated_result(text):
+    if not MEASURE.search(text) or _topic(text) != "timing":
+        return None
+    text = _report_text(text).strip().rstrip(".。")
+    readings = tuple(sorted((_key(m[1]), m[2] or "") for m in _READING.finditer(text)))
+    # Multiple readings of one unit may belong to different events.
+    if not readings or len({re.sub(r"[\d.,]+", "", v) for v, _ in readings}) != len(readings):
+        return None
+    text = _READING.sub(" ", text)
+    states = _RESULT_STATE.findall(text)
+    if len(states) != 1:
+        return None
+    text = _RESULT_STATE.sub(" ", text).strip()
+    predicate = _OUTCOME.search(text)
+    if not predicate:
+        return None
+    subject = text[:predicate.start()].strip()
+    if _polarity(subject) != "positive" or re.search(r"\b(?:요청|예정|추정|가능성|여부|계획)\b", subject):
+        return None
+    subject = re.sub(r"(?:의)?\s+상태[는가]$", "", subject)
+    subject = re.sub(r"[은는이가을를]$", "", subject)
+    return _DatedResult(_key(subject), readings, states[0])
+
+
+def _normalize(text):
+    text = _report_text(text)
     text = re.sub(rf"({STATUS.pattern})(?: 상태)?(?:으로|로)", r"\1", text)
     text = re.sub(r"\b(?:누르지|누르면|누를(?:\s+때)?|눌렀을\s+때|눌러)\b", "누르기", text)
     text = re.sub(r"\b(?:바꾸려다|바꾸려|바꿀|바꾼)\b", "변경", text)
-    # Only completed state reports are equivalent. Preserve requests and uncertain outcomes.
-    text = re.sub(rf"({STATUS.pattern})\s+(?:기록됐습니다|기록되었습니다|처리된 것으로 확인했습니다|처리됐습니다)(?=[.。]?$)",
-                  r"\1 처리결과", text)
     return re.sub(r"(저장|삭제|기록|취소|해제|완료|승인|접수)(?:됐습니다|되었습니다|했습니다|하도록|할|해|된|됐)", r"\1", text)
 
 
@@ -346,18 +426,19 @@ def _control_polarities(text):
             for prefix, _, action, suffix in CONTROL_ACTION.findall(_plain(text))]
 
 
+def _directions(text):
+    pairs = re.findall(
+        r"([\w:.-]+)(?:\s+상태)?에서\s+([\w:.-]+?)(?:\s+상태)?(?:으로|로)\b",
+        _plain(text),
+    )
+    return {(_normalize(start), _normalize(end)) for start, end in pairs if end not in {"자동", "수동"}}
+
+
 def _matches(original, candidate, *, strict=False):
     # Capture roles before normalization strips 로 and the fallback skips unmatched words.
-    def directions(text):
-        pairs = re.findall(
-            r"([\w:.-]+)(?:\s+상태)?에서\s+([\w:.-]+?)(?:\s+상태)?(?:으로|로)\b",
-            _plain(text),
-        )
-        return {(_normalize(start), _normalize(end)) for start, end in pairs if end not in {"자동", "수동"}}
-
     original = _source_text(original)
-    expected = directions(original)
-    if expected and not expected <= directions(candidate):
+    expected = _directions(original)
+    if expected and not expected <= _directions(candidate):
         return False
     if re.search(r"\b(?:문의자|사용자|고객)[는이가]", original) and re.search(
             r"(?:담당자|관리자|작업자|운영자|시스템)[는은이가]", candidate):
@@ -365,6 +446,10 @@ def _matches(original, candidate, *, strict=False):
     controls = _control_polarities(original)
     if controls and controls != _control_polarities(candidate):
         return False
+    result = _dated_result(original)
+    other = _dated_result(candidate)
+    if result or other:
+        return result == other
     original, candidate = _normalize(original), _normalize(candidate)
     if _key(original) == _key(candidate):
         return True
@@ -466,11 +551,13 @@ def _covered(sentence, present):
     return False
 
 
-def _check_context(sentences, present):
+def _check_context(sentences, present, *, review=False):
     # A condition in a heading governs the instruction immediately below it.
     for heading, instruction in zip(sentences, sentences[1:]):
         branch = re.fullmatch(r"(.+?[이가]) (있|없)는 경우", heading)
         if not branch or INTERNAL_MATERIAL.search(instruction):
+            continue
+        if review and not any(len(_anchors(instruction) & _anchors(s)) >= 3 for s in present):
             continue
         prefix = re.compile(rf"^{re.escape(branch[1])} {branch[2]}(?:다면|으면|고|는 경우)[, ]+")
         if not any((match := prefix.match(other)) and _matches(instruction, other[match.end():], strict=True)
@@ -478,7 +565,8 @@ def _check_context(sentences, present):
             raise Incomplete("missing", "condition")
 
     # A dated record may omit the subject named alongside a private ID in the preceding claim.
-    for claim, record in zip(sentences, sentences[1:]):
+    covered = set()
+    for index, (claim, record) in enumerate(zip(sentences, sentences[1:]), start=1):
         subject = re.match(r"^([가-힣]+) `[A-Za-z]+\d[\w-]{6,}`[은는이가] ", claim)
         if not subject or not _measures(record) or INTERNAL_MATERIAL.search(record):
             continue
@@ -492,21 +580,97 @@ def _check_context(sentences, present):
         if len(noun) >= 6 and any(noun[-2:] + "서" in line for line in sentences):
             names.add(noun[:-1] + "서")
         name = re.compile(rf"\b(?:{'|'.join(names)})(?:은|는|이|가|을|를)?\b")
-        if not any(name.search(other) and _matches(record, other) for other in present):
+        if review and not any(_dated_result(s) for s in present):
+            continue
+        result = _dated_result(record)
+        if result and not result.subject:
+            expected = {result._replace(subject=alias) for alias in names}
+            if not any(_dated_result(line) in expected for line in present):
+                raise Incomplete("missing", _topic(record))
+            covered.add(index)
+        elif not any(name.search(other) and _matches(record, other) for other in present):
             raise Incomplete("missing", _topic(record))
+    return covered
 
 
-def _cover(parts, assertions, facts, source):
+def _validated_facts(facts):
     if not isinstance(facts, list) or sum(len(f) for f in facts if isinstance(f, str)) > 5000:
         raise Incomplete("invalid")
-    present = [s for value in assertions for s in _statements(value)]
-    missing = []
     for fact in facts:
         fact = _line(fact)
         if PRIVATE.search(fact):
             raise Incomplete("unsafe", _topic(fact))
         if not re.search(r"(?:니다|세요|요)[.。]?$", fact) or len(list(_statements(fact))) != 1:
             raise Incomplete("invalid", _topic(fact))
+        yield fact
+
+
+def _review_changes(original, candidate):
+    if _conflict(original, candidate):
+        return True
+    if any((end, start) in _directions(candidate) for start, end in _directions(original) if start != end):
+        return True
+    left, right = _normalize(original), _normalize(candidate)
+    common = _anchors(left) & _anchors(right)
+    if not common:
+        return False
+    if _conflict(left, right):
+        return True
+    if len(common) >= 2:
+        if UNKNOWN.search(original) and not UNKNOWN.search(candidate) and not candidate.endswith("주세요."):
+            if any(word in right for word in _terms(left) if word.endswith("됐는지")):
+                return True
+            if re.search(r"됐습니다|되었습니다|확인됐습니다", candidate):
+                return True
+        for pattern in (r"(\w+)[이가] (있|없)(?:다면|으면|고|는 경우)", r"(\w+) (전|후)\b"):
+            if _terms(left)[-2:] == _terms(right)[-2:] and any(
+                    a == b and x != y for a, x in re.findall(pattern, left) for b, y in re.findall(pattern, right)):
+                return True
+        if "할 수 없" in original and "할 수 있" in candidate:
+            return True
+        if "할 수 있" in original and "할 수 없" in candidate:
+            return True
+        numbers = set(re.findall(r"(?<!\w)\d+", left))
+        values = set(re.findall(r"(?<!\w)\d+", right))
+        if numbers and values and numbers.isdisjoint(values):
+            return True
+    return False
+
+
+def _check_review(titles, assertions, facts, source):
+    # A missing item can mask a later conflict or unsafe field in the regular renderer.
+    lines = [*assertions, *_validated_facts(facts)]
+    for line in [*titles, *lines]:
+        if PRIVATE.search(line) or INFORMAL.search(QUOTED.sub("", line)) or "[확인 필요]" in line:
+            raise Incomplete("unsafe", _topic(line))
+    # Headings for mutually exclusive branches are labels, not contradictory assertions.
+    sentences = list(_statements(source))
+    previous = [s for s in sentences if not s.endswith("는 경우") and not INTERNAL_MATERIAL.search(s)]
+    claims = [title for title in titles if MEASURE.search(title) or title.endswith(("니다", "니다.", "요", "요."))]
+    present = list(dict.fromkeys(s for line in [*lines, *claims] for s in _statements(line)))
+    for sentence in present:
+        if any(_review_changes(other, sentence) for other in previous if other != sentence):
+            raise Incomplete("conflict", _topic(sentence))
+        previous.append(sentence)
+    _check_context(sentences, present, review=True)
+    for original in sentences:
+        if INTERNAL_MATERIAL.search(original):
+            continue
+        if _dated_result(original) and _dated_result(original).subject:
+            if any(_dated_result(s) and _dated_result(s).subject == _dated_result(original).subject
+                     for s in present) and not _covered(original, present):
+                raise Incomplete("conflict", "timing")
+        if LIMIT.search(_plain(original)) or (_control_polarities(original) and _important(original)):
+            anchors = _anchors(_normalize(original))
+            if not _covered(original, present) and any(
+                    len(anchors & _anchors(_normalize(s))) >= 2 for s in present):
+                raise Incomplete("conflict", _topic(original))
+
+
+def _cover(parts, assertions, facts, source):
+    present = [s for value in assertions for s in _statements(value)]
+    missing = []
+    for fact in _validated_facts(facts):
         if any(_conflict(fact, other) for other in present):
             raise Incomplete("conflict", _topic(fact))
         if not any(_key(fact) == _key(other) for other in present):
@@ -517,9 +681,9 @@ def _cover(parts, assertions, facts, source):
             present.append(fact)
     # Only the model's explicitly public sentences can be restored, never raw investigation text.
     sentences = list(_statements(source))
-    _check_context(sentences, present)
+    covered = _check_context(sentences, present)
     for index, sentence in enumerate(sentences):
-        if (not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
+        if (index in covered or not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
                 or not re.search(r"(?:니다|세요|요)[.。]?$", sentence)):
             continue
         choices = present
@@ -541,6 +705,15 @@ def _cover(parts, assertions, facts, source):
 
 def render(raw: str, *, source: str = "", checked: bool = False) -> str:
     """Return a signed Markdown reply or reject the entire draft without echoing its contents."""
+    return _render(raw, source=source, checked=checked, review=False)
+
+
+def review_draft(raw: str, *, source: str = "") -> str:
+    """Render only supplied body text for private review, without restoring omitted claims."""
+    return _render(raw, source=source, checked=False, review=True)
+
+
+def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
     if not isinstance(raw, str):
         raise ValueError
     data = json.loads(raw, object_pairs_hook=_object)
@@ -552,6 +725,7 @@ def render(raw: str, *, source: str = "", checked: bool = False) -> str:
     facts = data.pop("required_facts", [])
     conclusion = _line(data.get("conclusion"))
     sections = _sections(data)
+    titles = []
     assertions = [conclusion]
     parts = [greeting + "\n" + _wrap(conclusion)]
     for section in sections:
@@ -562,6 +736,7 @@ def render(raw: str, *, source: str = "", checked: bool = False) -> str:
         if section.keys() != {"title", "type", field}:
             raise ValueError
         title = _line(section["title"], title=True)
+        titles.append(title)
         heading = f"**{title}**\n"
         if style == "paragraph":
             assertions.append(_line(section["body"]))
@@ -580,7 +755,11 @@ def render(raw: str, *, source: str = "", checked: bool = False) -> str:
         raise ValueError
     if checked and facts == [] and (sections or _important(conclusion) or len(list(_statements(conclusion))) > 1):
         raise Incomplete("missing", _topic(" ".join(assertions)))
-    _cover(parts, assertions, facts, source)
+    if review:
+        _check_review(titles, assertions, facts, source)
+        parts[0] = "[확인 필요]\n" + parts[0]
+    else:
+        _cover(parts, assertions, facts, source)
     text = "\n\n".join([*parts, slack_signature.SIGNATURE])
     if not safe(text):
         raise Incomplete("invalid" if len(text) > 5000 else "unsafe", _topic(" ".join(assertions)))

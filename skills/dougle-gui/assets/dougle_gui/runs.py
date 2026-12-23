@@ -7,6 +7,7 @@ one task at a time because skills write to the shared knowledge store.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -385,6 +386,7 @@ class Run:
     quotes_answer: bool = False
     structured_reply: bool = False
     coverage_checked: bool = False
+    review_required: bool = False
     reply_error: str = ""
     unattended: bool = False  # Runtime only. A user-supplied source label cannot opt into this mode.
     usage_limited: bool = False
@@ -430,6 +432,7 @@ class Run:
             "model": self.model,
             "session": self.session,
             "result": self.result,
+            "review_required": self.review_required,
             **({"reply_notice": reply.NOTICES[self.reply_error]} if self.reply_error in reply.NOTICES else {}),
             "cost": self.cost,
             "turns": self.turns,
@@ -665,6 +668,18 @@ def search_runs(runs: list[Run], q: str) -> list[Run]:
     job = {r.id: (r.root if r.root and r.root in ids else r.id) for r in runs}
     hit = {job[r.id] for r in runs if all(w in _haystack(r) for w in words)}
     return [r for r in runs if job[r.id] in hit]
+
+
+REPLY_RUN_SECONDS = 3500
+
+
+def _draft_digest(raw):
+    # Only fingerprints live across attempts. JSON serialization order is immaterial.
+    try:
+        canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError, RecursionError):
+        canonical = str(raw).strip()
+    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).digest()
 
 
 class Runner:
@@ -1058,11 +1073,11 @@ class Runner:
             raise RunError("run_not_found", 404)
         if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.session:
             raise RunError("compose_not_available", 409)
-        if parent.structured_reply and parent.coverage_checked and reply.safe(parent.result):
+        if parent.structured_reply and (parent.coverage_checked or parent.review_required) and reply.safe(parent.result):
             return parent
         # A message written before the answer was quoted in the request may hold a later answer, so it is not reused.
         earlier = [run for run in self.runs.values() if run.parent == parent.id and run.phase == "compose"
-                   and (run.status == "running" or (run.status == "done" and run.coverage_checked))
+                   and (run.status == "running" or (run.status == "done" and (run.coverage_checked or run.review_required)))
                    and run.quotes_answer and run.structured_reply]
         if earlier:
             return max(earlier, key=lambda run: run.created)
@@ -1084,6 +1099,10 @@ class Runner:
         if parent.kind != "ask" or parent.phase in ("compose", "send") or parent.status != "done" or not parent.result:
             raise RunError("send_not_available", 409)
         texts = [target["text"] for target in targets]
+        if any("[확인 필요]" in text or (parent.review_required and text.strip() == parent.result.strip())
+               for text in texts):
+            if len(targets) != 1 or not self._verified_self(targets[0]) or not reply.safe(texts[0]):
+                raise RunError("invalid_self_dm")
         if not texts or not all(map(slack_signature.signed, texts)):
             raise RunError("slack_signature_required")
         if (self_only or not raw) and not all(map(reply.safe, texts)):
@@ -1166,9 +1185,20 @@ class Runner:
         return {"key": "t1", "destination": destination, "channel": destination["target"], "thread_ts": ts,
                 "previous": previous}
 
+    def _verified_self(self, target):
+        destination = target["destination"]
+        try:
+            return bool(self.self_dm and destination.get("self") is True and destination["type"] == "user"
+                        and target["thread_ts"] is None and target["channel"] == destination["target"]
+                        and destination == self.self_dm())
+        except (RunError, DestinationError, OSError):
+            return False
+
     def _send_ask_result(self, run, target):
         text = (run.result or "").strip()
-        if run.denials or (run.structured_reply and not run.coverage_checked) or not reply.safe(text):
+        if (run.review_required or "[확인 필요]" in text) and not self._verified_self(target):
+            return "확인이 필요한 초안은 등록한 내 DM에만 보낼 수 있습니다. Slack에 보내지 않았습니다."
+        if run.denials or (run.structured_reply and not (run.coverage_checked or run.review_required)) or not reply.safe(text):
             return "필요한 권한과 서명, 본문 길이를 확인해 주세요. Slack에 보내지 않았습니다."
         try:
             if target["destination"].get("self") and self.self_dm() != target["destination"]:
@@ -1710,6 +1740,118 @@ class Runner:
                 run.emit({"kind": "stderr", "text": line.rstrip()[:500]})
 
     def _pump(self, run: Run, agent, command, targets, parent, claims) -> None:
+        ask_target = (command.interaction or {}).get("ask_target")
+        deadline = time.monotonic() + REPLY_RUN_SECONDS
+        seen = set()
+        timer = None
+        while True:
+            try:
+                code, pending_result, receipts, rejected = self._pump_turn(
+                    run, agent, command, targets, parent, ask_target, repairing=bool(seen))
+            finally:
+                if timer:
+                    timer.cancel()
+            if not rejected:
+                break
+            failure, raw, source, event = rejected
+            if run.cancel_requested:
+                break
+            if (code or not run.session or run.denials or run.slack_write_attempted
+                    or run.summary()["sends"] or (run.unattended and not run.thread_read)):
+                run.reply_error = failure.code
+                run.emit(event)
+                break
+            key = failure.code, _draft_digest(raw)
+            if key in seen or time.monotonic() >= deadline:
+                if failure.issue in {"missing", "unverified"}:
+                    try:
+                        draft = reply.review_draft(raw, source=source)
+                    except (ValueError, RecursionError):
+                        pass
+                    else:
+                        run.result = draft
+                        run.review_required = True
+                        run.outcome = "done"
+                        event.update(ok=True, text=draft)
+                        if ask_target:
+                            pending_result = event
+                        else:
+                            run.emit(event)
+                        break
+                run.reply_error = failure.code
+                run.emit(event)
+                break
+            seen.add(key)
+            try:
+                # Resume only the writing turn. Never replay the investigation, approvals or delivery.
+                command = agent.start(
+                    reply.repair_prompt(failure), session=run.session, workdir=str(self.workdirs[agent.name]),
+                    env=command.env, settings={"repair": True, "allowed": (), "model": run.model,
+                                               "system_prompt": reply.INSTRUCTION, "write_dir": str(self.write_dir)})
+                with run.cond:
+                    if run.cancel_requested:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        run.reply_error = failure.code
+                        run.emit(event)
+                        break
+                    run.argv = command.argv
+                    run.reader = None
+                    self._spawn(run, command, self.workdirs[agent.name])
+                    # qna.completed already cancels the entire automation at its original deadline.
+                    if not run.unattended:
+                        timer = threading.Timer(remaining, self.cancel, args=(run.id,))
+                        timer.daemon = True
+                        timer.start()
+                    run.stderr_thread = threading.Thread(target=self._pump_stderr, args=(run,), daemon=True)
+                    run.stderr_thread.start()
+            except (OSError, ValueError, RunError):
+                run.reply_error = failure.code
+                run.emit(event)
+                break
+            run.result = ""
+            run.outcome = None
+            del rejected, raw
+        if targets:
+            try:
+                links = self._finish_delivery(parent, run, targets, receipts, Path(claims.name))
+                run.result = json.dumps({target["key"]: links.get(target["key"]) for target in targets})
+                run.emit({"kind": "result", "text": run.result, "ok": run.outcome == "done"})
+            finally:
+                claims.cleanup()
+        if pending_result and not run.cancel_requested:
+            error = "질문 실행에 실패해 Slack에 보내지 않았습니다."
+            if run.outcome == "done" and code == 0 and not run.unattended:
+                error = self._send_ask_result(run, ask_target)
+            if error:
+                run.outcome = "failed"
+                run.result = f"{error}\n\n{run.result or ''}".strip()
+                pending_result.update(ok=False, text=run.result)
+            run.emit(pending_result)
+        if run.status == "running":
+            if run.cancel_requested:
+                run.status = "cancelled"
+            else:
+                run.status = "done" if run.outcome == "done" and code == 0 else "failed"
+        run.finished = time.time()
+        with run.cond:
+            run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
+            self.store.save(run)
+            if run.view:
+                # A very fast run may finish just before the Ask tab subscribes.
+                expiry = threading.Timer(30, setattr, args=(run, "view", None))
+                expiry.daemon = True
+                expiry.start()
+
+        with self.slot:
+            self.slot.notify_all()
+
+    def _pump_turn(self, run, agent, command, targets, parent, ask_target, *, repairing):
+        rejected = None
+        session = run.session if repairing else None
+        invalid_session = False
+        tool_used = False
         interaction = command.interaction
         assert run.process and run.process.stdout
         down: dict[str, str] = {}
@@ -1725,9 +1867,8 @@ class Runner:
         limit = ClaudeLimit() if run.unattended and agent.name == "claude" else None
         read = (ThreadRead(SLACK_READ_TOOL, slack.threads(run.title))
                 if limit and run.phase == "run" else None)
-        ask_target = (interaction or {}).get("ask_target")
         pending_result = None
-        records_sends = run.kind == "ask" and run.phase == "run"
+        records_sends = run.kind == "ask" and run.phase == "run" and not repairing
         calls: dict[str, dict] = {}
         last_text = ""
         receipts = []
@@ -1833,6 +1974,13 @@ class Runner:
             for event in normalized:
                 if run.structured_reply:
                     # Do not stream the transport payload or persist partial/invalid drafts.
+                    if repairing:
+                        if event.get("session") and event["session"] != session:
+                            invalid_session = True
+                            event["session"] = session
+                        if event["kind"] in ("tool", "tool_error"):
+                            tool_used = True
+                            continue
                     if event["kind"] in ("text", "log", "tool_error"):
                         continue
                     if event["kind"] == "tool":
@@ -1840,6 +1988,9 @@ class Runner:
                     if event["kind"] == "result":
                         for denial in event.get("denials", []):
                             denial["detail"] = ""
+                        rejected = None
+                        if repairing and (invalid_session or tool_used or event.get("denials")):
+                            event["ok"] = False
                         if not event["ok"]:
                             event["text"] = slack.SETUP if str(event["text"]).endswith(slack.SETUP) else reply.FAILED
                         else:
@@ -1853,7 +2004,7 @@ class Runner:
                                 run.coverage_checked = True
                             except (ValueError, RecursionError) as exc:
                                 failure = exc if isinstance(exc, reply.Incomplete) else reply.Incomplete("invalid")
-                                run.reply_error = failure.code
+                                rejected = failure, event["text"], source, event
                                 event.update(ok=False, text=reply.NOTICES[failure.code])
                 elif event["kind"] in ("text", "result") and records_sends and not run.unattended and not run.source:
                     text, snapshot = split_view(event["text"])
@@ -1879,13 +2030,19 @@ class Runner:
                 if event["kind"] == "result":
                     if not targets:
                         run.result = event["text"]
-                        if run.unattended:
+                        if run.unattended and not repairing:
                             run.thread_read = (read.ok and not read.pending) if read else bool((interaction or {}).get("thread_read"))
+                    if repairing:
+                        for field in ("cost", "turns"):
+                            if getattr(run, field) is not None:
+                                event[field] = getattr(run, field) + (event.get(field) or 0)
                     run.cost = event.get("cost")
                     run.turns = event.get("turns")
                     run.denials = event.get("denials") or []
                     run.session = event.get("session") or run.session
                     run.outcome = "done" if event["ok"] else "failed"
+                    if rejected:
+                        continue
                     if ask_target and event["ok"]:
                         pending_result = event
                         continue
@@ -1899,45 +2056,13 @@ class Runner:
                     self.store.save(run)
         code = run.process.wait()
         if limit is not None:
-            run.usage_limited = limit.failed and code in (0, 1) and not run.cancel_requested
-        if interaction and run.outcome == "done" and code == -signal.SIGTERM and not run.cancel_requested:
+            run.usage_limited = not repairing and limit.failed and code in (0, 1) and not run.cancel_requested
+        if interaction and (run.outcome == "done" or rejected) and code == -signal.SIGTERM and not run.cancel_requested:
             # The server stays alive after a turn completes; this signal only closes its transport.
             code = 0
         if run.stderr_thread is not None:
             run.stderr_thread.join(timeout=5)
-        if targets:
-            try:
-                links = self._finish_delivery(parent, run, targets, receipts, Path(claims.name))
-                run.result = json.dumps({target["key"]: links.get(target["key"]) for target in targets})
-                run.emit({"kind": "result", "text": run.result, "ok": run.outcome == "done"})
-            finally:
-                claims.cleanup()
-        if pending_result and not run.cancel_requested:
-            error = "질문 실행에 실패해 Slack에 보내지 않았습니다."
-            if run.outcome == "done" and code == 0 and not run.unattended:
-                error = self._send_ask_result(run, ask_target)
-            if error:
-                run.outcome = "failed"
-                run.result = f"{error}\n\n{run.result or ''}".strip()
-                pending_result.update(ok=False, text=run.result)
-            run.emit(pending_result)
-        if run.status == "running":
-            if run.cancel_requested:
-                run.status = "cancelled"
-            else:
-                run.status = "done" if run.outcome == "done" and code == 0 else "failed"
-        run.finished = time.time()
-        with run.cond:
-            run.emit({"kind": "exit", "code": code, "status": run.status, "finished": run.finished})
-            self.store.save(run)
-            if run.view:
-                # A very fast run may finish just before the Ask tab subscribes.
-                expiry = threading.Timer(30, setattr, args=(run, "view", None))
-                expiry.daemon = True
-                expiry.start()
-
-        with self.slot:
-            self.slot.notify_all()
+        return code, pending_result, receipts, rejected
 
     def _record_send(self, run: Run, outcome: dict, count: int) -> None:
         """A message the run sent by itself, recorded like the send panel's: a link, or uncertain when none came back."""
