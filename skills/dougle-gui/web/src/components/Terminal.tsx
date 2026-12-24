@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from 'react';
+import type { ToolStatus } from '../lib/toolSteps';
 
 // One line of a run's progress log. `kind` picks its colour: a tool call, an error, something skipped or refused,
 // an approval or answer, the end of the run.
 export type StepKind = 'tool' | 'err' | 'skip' | 'ok' | 'done';
-export interface Step { kind: StepKind; tag: string; text: string; at?: number; title?: string }
+export interface Step { kind: StepKind; tag: string; text: string; at?: number; title?: string; toolStatus?: ToolStatus | 'missing' }
+
+const TOOL_LABEL = {
+  running: '진행 중', error: '실패', empty: '검색 결과 없음', missing: '결과 미확인',
+};
 
 // A terminal's clock: 14:05:09 in local time.
 export function termClock(at: number): string {
@@ -154,9 +159,10 @@ export function Terminal({ steps, logRef }: { steps: Step[]; logRef?: Ref<HTMLDi
       </div>
       <div className="steps" ref={logRef} role="log" aria-live="off" aria-label="진행 과정" tabIndex={0}>
         {steps.map((s, i) => (
-          <div key={i} className={`line ${s.kind}`} title={s.title || undefined}>
+          <div key={i} className={`line ${s.kind}`} title={s.title || undefined} data-tool-status={s.toolStatus}>
             <span className="ts">{s.at ? termClock(s.at) : ''}</span><span className="ps">$</span>
             <span className="tag">{s.tag}</span>{s.text ? ` ${s.text}` : ''}
+            {s.toolStatus && s.toolStatus !== 'success' && <span className="tool-status"> {TOOL_LABEL[s.toolStatus]}</span>}
           </div>
         ))}
       </div>

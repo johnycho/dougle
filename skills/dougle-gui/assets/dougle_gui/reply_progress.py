@@ -22,90 +22,244 @@ TOOLS = {
     "query": "DB 조회", "run_query": "DB 조회", "list_tables": "DB 테이블 목록 조회",
     "describe_table": "DB 테이블 구조 조회", "get_table_info": "DB 테이블 정보 조회",
 }
-COMMANDS = {
-    "rg": "파일 검색", "grep": "내용 검색", "find": "경로 검색", "ls": "목록 조회",
-    "cat": "파일 읽기", "sed": "텍스트 처리", "head": "파일 앞부분 확인", "tail": "파일 끝부분 확인",
-    "git": "저장소 작업", "gh": "GitHub 작업", "python3": "스크립트 실행", "jq": "JSON 처리",
-    "wc": "개수 확인", "pwd": "작업 위치 확인", "curl": "네트워크 요청",
-}
+MASK = "[보호]"
+# Tool input is untrusted. Keep technical syntax, never arbitrary free-form payloads.
+SECRET = re.compile(
+    r"private|hidden[-_]|secret|password|passwd|bearer|token|api[-_]?key|credential|authorization|cookie|"
+    r"session[-_]?id|access[-_]?key|keychain|\.env\b|\.ssh\b|\.aws\b|\.pem\b|\.p12\b|"
+    r"xox[a-z]-|gh[pousr]_|github_pat_|\bsk-|AKIA[A-Z0-9]+|(?:^|/)\.(?:codex|claude)/projects|"
+    r"비밀|개인정보|토큰|비밀번호|연락처|사번|님\b|@|(?:\d[ .-]?){7}|[A-Za-z0-9_+-]{36,}|"
+    r"\b(?-i:[UCDGW][A-Z0-9]{7,})\b|\b[A-Z]+-\d{3,}\b", re.I)
+PAYLOAD = re.compile(r"message|text|prompt|body|content|payload|draft|answer|result|output|"
+                     r"headers?|user|channel|thread|email|phone|(?:^|_)id$|(?:^|_)ts$|args|input|data$", re.I)
+FILE = re.compile(r"(?:\.{1,2}/|~/)?[A-Za-z0-9_.*?/{}$,-]+")
+REF = re.compile(r"[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?")
+HOME = re.compile(r"^/(?:Users|home)/[^/\s]+(?=/|$)")
+SHELL = re.compile(r"""(?P<shell>(?:/(?:usr/)?bin/)?(?:bash|sh|zsh)\s+-l?c\s+)(?P<quote>['"])(.*)(?P=quote)""", re.S)
+LEX = re.compile(r"""(?:'[^']*'|"[^"]*"|[^\s'"|;&<>])+|[|;&<>]+""")
+CONTROL = {"&&", "||", "|", ";", "&"}
+SEARCH = {"rg", "grep", "egrep", "fgrep", "ag", "ack"}
+SAFE_ROOT = re.compile(r"^(?:~/(?:\.local/share/dougle|IdeaProjects|projects|repos|code|workspace|\.dougle)|"
+                       r"/(?:usr/(?:local/)?bin|bin|opt/homebrew/bin|dev/null))(?:/|$)", re.I)
+
+
+def clean_path(value):
+    value = HOME.sub("~", value)
+    if any(piece in value for piece in ("/Users/", "/home/", "/etc/", "/.ssh/", "/.aws/", "/.gnupg/")):
+        return MASK
+    if value.rsplit("/", 1)[-1] in ("SKILL.md", "README.md", "AGENTS.md") and SECRET.search(value):
+        return value.rsplit("/", 1)[-1]
+    if SECRET.search(value) or not FILE.fullmatch(value):
+        return MASK
+    if value.startswith(("/", "~")) and not SAFE_ROOT.match(value):
+        # Keep the repository suffix of an otherwise private absolute location.
+        match = re.search(r"/((?:src|tests?|skills|references|docs)/.+)$", value)
+        return match[1] if match else MASK
+    return value
+
+
+def symbol(value):
+    return (value if not SECRET.search(value) and len(value) <= 180
+            and re.fullmatch(r"[\w.*^$?|(){}:/+-]+", value, re.ASCII) else MASK)
+
+
+def endpoint(value):
+    path, _, query = value.partition("?")
+    # A git object id is public only in a ref/object slot, not in arbitrary URL components.
+    base, sep, oid = path.rpartition("/")
+    obj = REF.fullmatch(oid) and re.search(r"/(?:trees|blobs|commits|compare|tags)$", base)
+    if obj:
+        path = base
+    if path.startswith(("https://", "http://")):
+        if not re.fullmatch(r"https?://[\w.-]+(?:/[\w./-]*)?", path) or SECRET.search(path) or ".slack.com/" in path:
+            return MASK
+    else:
+        path = clean_path(path)
+    if obj and path != MASK:
+        path += sep + oid
+    if query:
+        params = []
+        for pair in query.split("&"):
+            key, _, arg = pair.partition("=")
+            if key in {"ref", "sha", "base", "head"} and (REF.fullmatch(arg) or symbol(arg) != MASK):
+                params.append(pair)
+            elif key in {"recursive", "page", "per_page", "limit", "offset", "depth"} and re.fullmatch(r"\d{1,5}|true|false", arg):
+                params.append(pair)
+            else:
+                params.append(MASK)
+        path += "?" + "&".join(params)
+    return path
+
+
+# Classify the option before its value: even a URL or a valid path can be a message body.
+PAYLOAD_OPTIONS = {"--body", "--body-file", "--message", "--title", "--description", "--text",
+                   "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--user",
+                   "--header", "--form", "--field", "--raw-field", "--input", "--subject", "--password"}
+
+
+def _argument(value, cmd, previous, position):
+    short = {"curl": "HduFb", "gh": "HbtfF", "git": "mF"}.get(cmd, "")
+    if (previous in PAYLOAD_OPTIONS or previous.startswith("-") and SECRET.search(previous)
+            or short and (previous in {"-" + opt for opt in short}
+                          or re.match(f"^-[{short}].+", value))):
+        return MASK
+    if re.fullmatch(r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})(?:/.*)?", value):
+        return clean_path(value)
+    if value.startswith(("http://", "https://", "repos/")):
+        return endpoint(value)
+    if cmd == "git" and REF.fullmatch(value.partition(":")[0]):
+        ref, sep, path = value.partition(":")
+        return ref + sep + (clean_path(path) if path else "")
+    if SECRET.search(value):
+        if cmd in {"cat", "head", "tail", "sed"}:
+            return clean_path(value)
+        return MASK
+    if re.fullmatch(r"-{1,2}[\w-]{0,26}", value, re.ASCII):
+        return value
+    if value.startswith("--") and "=" in value:
+        key, _, arg = value.partition("=")
+        if re.fullmatch(r"--[a-z][a-z-]*", key):
+            return key + "=" + (symbol(arg) if key in {"--type", "--glob", "--sort", "--format"} else MASK)
+    if cmd == "sed" and re.fullmatch(r"\d{1,6}(?:,(?:\d{1,6}|\$))?p", value):
+        return value
+    if cmd == "aws" and value in ("s3", "ls", "describe", "list"):
+        return value
+    if cmd in SEARCH or cmd == "git" and previous == "grep":
+        return clean_path(value) if "/" in value else symbol(value)
+    if cmd == "git" and ":" in value:
+        ref, _, path = value.partition(":")
+        return symbol(ref) + ":" + clean_path(path)
+    if cmd in {"cat", "head", "tail", "cd", "sed", "ls", "git", "gh", "wc", "find", "tree", "diff",
+               "sort", "uniq", "stat", "file", "du", "cut", "nl", "less", "fd"}:
+        return clean_path(value)
+    if "/" in value or re.search(r"\.[a-z]{1,6}$", value):
+        return clean_path(value)
+    if position == 1 and cmd in {"npm", "pnpm", "yarn", "cargo", "go", "docker", "kubectl", "aws", "make"}:
+        return symbol(value)
+    return MASK
 
 
 def command_summary(command):
-    summary = _command(command)
-    if not isinstance(command, str):
-        return summary
-    targets = re.findall(r"(?<![\w.-])(?:SKILL|README|AGENTS)\.md\b", command)
-    if "/.dougle/" in command:
-        targets.append("로컬 지식")
-    for ext in re.findall(r"\.(kt|java|tsx?|py|go|js|sql|md|json|yaml|yml|rs|sh)\b", command):
-        if ext != "md" or not targets:
-            targets.append(ext + " 파일")
-    return " · ".join([summary, *dict.fromkeys(targets)])
-
-
-def _command(command):
-    try:
-        args = shlex.split(command)
-        if len(args) == 3 and args[0].split("/")[-1] in {"zsh", "sh", "bash"} and args[1] in {"-c", "-lc"}:
-            args = shlex.split(args[2])
-    except ValueError:
+    if isinstance(command, list) and all(isinstance(arg, str) for arg in command):
+        if len(command) == 3 and command[1] in ("-lc", "-c"):
+            quote = '"' if "'" in command[2] else "'"
+            command = f"{command[0]} {command[1]} {quote}{command[2]}{quote}"
+        else:
+            command = shlex.join(command)
+    if not isinstance(command, str) or not command.strip():
         return "셸 명령 실행"
-    if not args:
-        return "셸 명령 실행"
-    prefix = ""
-    if len(args) >= 5 and args[0] == "cd" and args[2:4] == ["&&", "git"]:
-        prefix = "cd && "
-        args = args[3:]
-    if len(args) >= 4 and args[:2] == ["git", "-C"]:
-        args = ["git", *args[3:]]
-        prefix = "경로 지정 · "
-    cmd = args[0].split("/")[-1]
-    if cmd not in COMMANDS:
-        return "셸 명령 실행"
-    if len(args) > 1 and (cmd, args[1]) in {
-        ("git", "cat-file"), ("git", "ls-tree"), ("git", "rev-parse"), ("git", "show"), ("git", "log"), ("git", "status"), ("git", "diff"), ("git", "grep"),
-        ("gh", "api"), ("gh", "pr"), ("gh", "issue"),
-    }:
-        # Only known subcommands leave this function.
-        purpose = {"cat-file": "Git 객체 확인", "show": "저장소 원문 확인",
-                   "ls-tree": "파일 목록 확인", "rev-parse": "참조 확인"}.get(args[1], COMMANDS[cmd])
-        return f"{prefix}{cmd} {args[1]} · {purpose}"
-    return f"{cmd} · {COMMANDS[cmd]}"
+    wrapper = SHELL.fullmatch(command)
+    source = wrapper[3] if wrapper else command
+    source = source.replace("$HOME/", "~/").replace("${HOME}/", "~/")
+    if "<<" in source:
+        source = source.partition("<<")[0] + " " + MASK
+    if len(source) > 12000:
+        source = source[:12000].rpartition(" ")[0] + " " + MASK
+    if not source.replace("\n", "").replace("\t", "").isprintable():
+        return "셸 명령 실행 · " + MASK
+    result, previous, cmd, pos, end = [], "", "", 0, 0
+    for match in LEX.finditer(source):
+        gap = source[end:match.start()]
+        if gap.strip():
+            return "셸 명령 실행 · " + MASK
+        if "\n" in gap:
+            previous, cmd, pos = "", "", 0
+        result.append(gap)
+        end = match.end()
+        word = match[0]
+        if word in CONTROL:
+            result.append(word)
+            previous, cmd, pos = "", "", 0
+            continue
+        quote = word[0] if word[0] in "'\"" and word[0] == word[-1] else ""
+        value = word[1:-1] if quote else word
+        if not pos and re.fullmatch(r"[A-Za-z_]\w*=.+", word):
+            key, _, arg = word.partition("=")
+            quote = arg[0] if arg[0] in "'\"" and arg[-1] == arg[0] else ""
+            value = arg[1:-1] if quote else arg
+            safe = clean_path(value) if "/" in value and not SECRET.search(key) else MASK
+            result.append(f"{key}={quote}{safe}{quote}")
+            continue
+        if not pos:
+            safe = clean_path(value)
+            cmd = safe.rsplit("/", 1)[-1]
+        else:
+            safe = _argument(value, cmd, previous, pos)
+        result.append(quote + safe + quote)
+        previous, pos = value, pos + 1
+    if source[end:].strip():
+        return "셸 명령 실행 · " + MASK
+    rendered = "".join(result) + source[end:]
+    if wrapper:
+        rendered = wrapper[1] + wrapper[2] + rendered + wrapper[2]
+    return rendered[:3000] + ("…" if len(rendered) > 3000 else "")
 
 
-def describe(name, fields):
+def sql_summary(sql):
+    if not isinstance(sql, str):
+        return "DB 조회"
+    # Remove literal and comment tokens before extracting identifiers. Never echo predicates or rows.
+    sql = re.sub(r"""--[^\n]*|#[^\n]*|/\*.*?\*/|'(?:''|\\.|[^'\\])*'|"(?:""|\\.|[^"\\])*" """.strip(),
+                 " ", sql[:30000], flags=re.S)
+    if not re.match(r"\s*(?:select|with)\b", sql, re.I) or re.search(r"""['"]""", sql):
+        return "DB 조회"
+    ops = list(dict.fromkeys(op.upper() for op in re.findall(
+        r"\b(WITH|SELECT|DISTINCT|COUNT|SUM|MAX|MIN|AVG|JOIN|WHERE|GROUP BY|ORDER BY|LIMIT)\b", sql, re.I)))
+    targets = []
+    for path in re.findall(r"\b(?:from|join)\s+\x60?([\w.-]+)", sql, re.I | re.ASCII):
+        parts = path.split(".")
+        target = ".".join(parts[-2:] if "INFORMATION_SCHEMA" in path.upper() else parts[-1:])
+        targets.append(symbol(target))
+    return "/".join(ops) + ("(" + ", ".join(dict.fromkeys(targets[:8])) + ")" if targets else "")
+
+
+def safe_value(key, value):
+    if SECRET.search(key) or PAYLOAD.search(key):
+        return MASK
+    if key == "command":
+        return command_summary(value)
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, int) and key in {"limit", "offset", "line", "page", "max_results", "depth"} and 0 <= value <= 100000:
+        return value
+    if not isinstance(value, str) or not value or not value.isprintable():
+        return MASK
+    if key in {"url", "path"}:
+        return endpoint(value)
+    if key in {"file_path", "directory", "cwd", "file", "filename", "root", "folder"}:
+        return clean_path(value)
+    if key in {"ref", "sha", "commit"} and REF.fullmatch(value):
+        return value
+    if key in ("query", "pattern", "description") and (" " in value or key == "description"):
+        if not SECRET.search(value) and not SENSITIVE.search(value) and re.fullmatch(r"[A-Za-z가-힣 ._-]{1,96}", value):
+            return value
+        return MASK
+    if key in {"pattern", "glob", "skill", "query", "type", "method", "ref", "branch", "language",
+               "table", "dataset", "schema", "repo", "owner", "output_mode", "mode", "format", "operation"}:
+        return symbol(value)
+    return MASK
+
+
+def describe(name, fields, *, approval=False):
     fields = fields if isinstance(fields, dict) else {}
-    if name in ("Bash", "Codex Bash"):
-        command = fields.get("command")
-        return name, command_summary(command if isinstance(command, str) else "")
     tool = name.split("__")[-1].removeprefix("local_")
-    if tool in TOOLS:
-        detail = TOOLS[tool]
-        if tool == "execute_sql" and "bigquery" in name.lower():
-            detail = "BigQuery Toolbox 쿼리 실행"
-        if tool == "Skill" and fields.get("skill") in (
-                "dougle-ask", "plain-language", "i-have-adhd", "dougle-humanize-korean"):
-            detail += " · " + fields["skill"]
-        if tool in {"Glob", "Grep"}:
-            pattern = fields.get("glob") or fields.get("pattern")
-            if isinstance(pattern, str) and (ext := re.search(r"\.(kt|java|ts|tsx|py|go|js|sql|md)$", pattern)):
-                detail += f" · {ext[1]} 파일"
-        path = fields.get("file_path") or fields.get("path")
-        if tool in {"Read", "Glob", "Grep"} and isinstance(path, str):
-            if path.split("/")[-1] in {"SKILL.md", "README.md", "AGENTS.md"}:
-                detail += " · " + path.split("/")[-1]
-            elif "/.dougle/" in path:
-                detail += " · 로컬 지식"
-            elif re.search(r"\.(py|java|kt|ts|tsx|js|go)$", path):
-                detail += " · 소스 코드"
-        if tool in {"GitHub API", "dougle_github"} and fields.get("method") == "GET":
-            detail += " · GET"
-        return tool, detail
-    if re.search("sql|bigquery|database", name, re.I):
-        return "DB", "데이터베이스 도구 실행"
-    if "slack" in name.lower():
-        return "Slack", "Slack 도구 실행"
-    return "MCP" if name.startswith("mcp__") else "기타 도구", "도구 실행"
+    if tool not in TOOLS and tool not in ("Bash", "Codex Bash"):
+        tool = tool if re.fullmatch(r"[a-zA-Z][\w.-]{0,63}", tool, re.ASCII) and not SECRET.search(tool) else "MCP"
+    sql = fields.get("sql", fields.get("query"))
+    if ("sql" in fields or tool in ("execute_sql", "execute_sql_readonly")
+            or isinstance(sql, str) and re.match(r"\s*(?:select|with)\b", sql, re.I)):
+        return tool, sql_summary(sql)
+    public = {key: safe_value(key, value) for key, value in fields.items()
+              if isinstance(key, str) and re.fullmatch(r"[A-Za-z_][\w-]{0,35}", key, re.ASCII) and not SECRET.search(key)}
+    if tool in ("Bash", "Codex Bash") and "command" in public:
+        return tool, public["command"]
+    if tool.lower().startswith(("slack_", "search_mentions")):
+        public = {key: MASK if key in {"query", "pattern", "url", "description"} else value for key, value in public.items()}
+    if not approval and len(public) == 1:
+        value = next(iter(public.values()))
+        if isinstance(value, str) and value != MASK:
+            return tool, value[:3000]
+    return tool, json.dumps(public, ensure_ascii=False)[:3000] if public else TOOLS.get(tool, "도구 실행")
 
 
 # The agent can select a public investigation step, never supply display text.
@@ -216,11 +370,22 @@ def digest(value):
 QUERY_TOOLS = ("execute_sql_readonly", "execute_sql", "query", "run_query")
 
 
+def simple_search(command):
+    try:
+        wrapper = SHELL.fullmatch(command)
+        source = wrapper[3] if wrapper else command
+        parts = shlex.split(source)
+        return bool(parts and parts[0].split("/")[-1] in SEARCH and "\n" not in source
+                    and not any(m[0] in CONTROL for m in LEX.finditer(source)))
+    except ValueError:
+        return False
+
+
 class Progress:
     def __init__(self, run):
         self.run = run
         self.pending = {}
-        self.number = 0
+        self.search = set()
         self.step = None
         self.before_tool = None
         self.queries = {}
@@ -248,11 +413,18 @@ class Progress:
             self.commentary(self.before_tool)
             self.before_tool = None
         tool, detail = describe(str(name), fields)
-        self.number += 1
-        label = f"{tool} #{self.number}"
         valid = isinstance(key, str) and bool(key)
+        if valid and key in self.seen:
+            if key in self.queries or tool in QUERY_TOOLS:
+                self.ambiguous = True
+            return
+        with self.run.cond:
+            self.run.tool_seq += 1
+            seq = self.run.tool_seq
+        if valid and tool in ("Bash", "Codex Bash") and simple_search(detail):
+            self.search.add(key)
         if tool in QUERY_TOOLS:
-            if not valid or key in self.seen:
+            if not valid:
                 self.ambiguous = True
             else:
                 args = dict(fields) if isinstance(fields, dict) else {}
@@ -261,20 +433,46 @@ class Progress:
                 scope = digest([name, server, args])
                 bigquery = "bigquery" in str(server or name).lower()
                 if bigquery:
-                    detail = {"SCHEMATA": "BigQuery 데이터 세트 목록 탐색 (SCHEMATA)",
-                              "TABLES": "BigQuery 테이블 목록 탐색 (TABLES)",
-                              "COLUMNS": "BigQuery 열 목록 탐색 (COLUMNS)",
-                              "data": "BigQuery 업무 데이터 조회"}.get(shape, detail)
+                    detail = "BigQuery · " + detail
                 self.queries[key] = (digest([server, name, fields]), scope, shape, bigquery and scope in self.business_reads)
         if valid:
-            if key in self.queries and key in self.seen:
-                self.ambiguous = True
             self.seen.add(key)
-            self.pending[key] = label, detail
-        self.run.progress(label, f"{detail} 시작")
+            self.pending[key] = seq, tool, detail
+        self._emit(seq, tool, detail, "running")
+        if not valid:
+            self._emit(seq, tool, detail, "error", "호출 번호가 없어 결과를 연결하지 못했습니다.")
 
-    def finish(self, key, ok, error=None, *, receipt=True, name=None):
-        label, detail = self.pending.pop(key, ("도구", "실행")) if isinstance(key, str) else ("도구", "실행")
+    def _emit(self, seq, tool, detail, status, explanation=""):
+        event = {"kind": "tool", "name": tool, "detail": detail, "tool_seq": seq, "tool_status": status}
+        if explanation:
+            event["detail"] += " · " + explanation
+        if status == "error":
+            event.update(kind="stderr" if self.run.structured_reply else "tool_error",
+                         text=f"{tool} · {event['detail']}")
+        self.run.emit(event)
+
+    def close(self):
+        for seq, tool, detail in self.pending.values():
+            self._emit(seq, tool, detail, "error", "도구 완료 기록이 없습니다.")
+        self.pending.clear()
+
+    def finish(self, key, ok, error=None, *, receipt=True, name=None, exit_code=None):
+        valid = isinstance(key, str) and bool(key)
+        if valid and key in self.seen and key not in self.pending:
+            return
+        pair = self.pending.pop(key, None) if valid else None
+        if pair:
+            seq, label, detail = pair
+        else:
+            with self.run.cond:
+                self.run.tool_seq += 1
+                seq = self.run.tool_seq
+            label, detail = describe(str(name), {}) if name else ("도구", "실행")
+            if valid:
+                self.seen.add(key)
+        if valid and key in self.search and exit_code == 1 and not ok and not error:
+            self._emit(seq, label, detail, "empty")
+            return
         if name and describe(str(name), {})[0] in QUERY_TOOLS and (not isinstance(key, str) or key not in self.queries):
             self.ambiguous = True
             label, detail = describe(str(name), {})
@@ -292,11 +490,4 @@ class Progress:
                 optional = (backed and shape in ("SCHEMATA", "TABLES", "COLUMNS")
                             and reason(error) == ACCESS_DENIED)
                 self.failed_queries[query] = self.failed_queries.get(query, True) and optional
-        if ok:
-            self.run.progress(label, f"{detail} 성공")
-        else:
-            message = f"{detail} 실패 · {reason(error)}"
-            if self.run.structured_reply:
-                self.run.progress(label, message, failed=True)
-            else:
-                self.run.emit({"kind": "tool_error", "text": f"{label} · {message}"})
+        self._emit(seq, label, detail, "success" if ok else "error", "" if ok else reason(error))

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { api, local, token, type Err } from '../lib/api';
 import { clock, duration } from '../lib/format';
 import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/labels';
+import { ToolSteps, type ToolEvent } from '../lib/toolSteps';
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { acceptView, Investigation, type AskView } from './Investigation';
@@ -10,16 +11,13 @@ import { Terminal, type Step } from './Terminal';
 import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip } from './ui';
 
 // The events the run stream sends, as far as the box reads them.
-interface RunEvent {
+interface RunEvent extends ToolEvent {
+  seq?: number;
   structured_reply?: boolean;
   review_required?: boolean;
   summary?: string;
   scene?: unknown;
-  kind: string;
   id?: string;
-  name?: string;
-  detail?: string;
-  text?: string;
   status?: string;
   tool?: string;
   reason?: string;
@@ -27,7 +25,6 @@ interface RunEvent {
   question?: string;
   choices?: string[];
   answer?: string | null;
-  at?: number;
   turns?: number;
   cost?: number;
   finished?: number;
@@ -80,14 +77,20 @@ function ApprovalCard({ runId, event }: { runId: string; event: RunEvent }) {
 // every event updates before the box redraws, so handlers always read the latest values.
 // `stateNode` replaces the box's own state line when it is part of a job with several steps; `onReport` tells the job
 // the box's status, phase, open approvals and open questions.
-export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt = true }: {
+interface RunBoxProps {
   runId: string;
   view?: AskView;
   onFinish?: (run: Run) => void;
   onReport?: (report: RunReport) => void;
   stateNode?: ReactNode;
   showPrompt?: boolean;
-}) {
+}
+
+export function RunBox(props: RunBoxProps) {
+  return <RunStream key={props.runId} {...props} />;
+}
+
+function RunStream({ runId, view, onFinish, onReport, stateNode, showPrompt = true }: RunBoxProps) {
   const [, redraw] = useReducer((x: number) => x + 1, 0);
   const now0 = Date.now() / 1000;
   const m = useRef({
@@ -146,32 +149,38 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
     if (token()) params.set('token', token());
     if (view) params.set('view', '1');
     const source = new EventSource(local(`/api/runs/${runId}/events`) + (params.size ? '?' + params : ''));
+    const tools = new ToolSteps();
+    // Reconnecting EventSource receives the log from the beginning. The SSE
+    // sequence identifies an event, independently of a tool's call number.
+    const seen = new Set<number>();
     let at: number | undefined;
     const step = (s: Step) => { m.steps.push({ at, ...s }); };
     source.onmessage = ev => {
+      if (closed) return;
       const event: RunEvent = JSON.parse(ev.data);
+      if (event.kind !== 'view' && event.seq && Number.isSafeInteger(event.seq) && event.seq > 0) {
+        if (seen.has(event.seq)) return;
+        seen.add(event.seq);
+      }
       at = event.at;
       m.last = Date.now() / 1000;
       if (event.kind === 'view' && view) acceptView(view, event.scene);
-      else if (event.kind === 'tool') step({ kind: 'tool', tag: event.name || '도구', text: event.detail || '' });
-      else if (event.kind === 'tool_error') {
-        const text = event.text || '';
-        const skipped = /permission|denied|can't be checked|requires approval|approve only/i.test(text);
-        step(skipped ? { kind: 'skip', tag: '건너뜀', title: text, text: '허용되지 않은 도구라 건너뜀 (다른 방법으로 다시 시도합니다)' } : { kind: 'err', tag: '도구 오류', text });
-      }
+      else if (event.kind === 'tool' || event.kind === 'tool_error' || event.kind === 'stderr') tools.record(event, m.steps);
       else if (event.kind === 'connector_needed') m.connectors.push(event);
-      else if (event.kind === 'stderr') step({ kind: 'err', tag: '오류', text: event.text || '' });
       else if (event.kind === 'approval') { m.approvals.push(event); report(); refreshActive(); }
       else if (event.kind === 'approval_done') {
         // A decided card is replaced by one line in the step log.
         const card = m.approvals.find(c => c.id === event.id);
-        const target = event.structured_reply ? card?.summary : `${card?.tool || ''} ${card?.detail || ''}`;
+        // A live approval card can contain private inputs. Use the server's
+        // public description for the permanent log and never copy raw inputs to a tooltip.
+        const useSummary = card?.summary !== undefined || card?.structured_reply || event.structured_reply;
+        const target = useSummary ? card?.summary : `${card?.tool || ''} ${card?.detail || ''}`;
         m.approvals = m.approvals.filter(c => c.id !== event.id);
         const result = event.reason === 'auto' ? '자동 허용'
           : event.reason === 'timeout' ? '거부 (10분 동안 응답 없음)'
           : event.reason === 'run_ended' ? '거부 (작업 종료)'
           : ({ allow: '허용', allow_always: '허용 (같은 요청 계속 허용)', deny: '거부' } as Record<string, string>)[event.decision || ''] || event.decision;
-        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: event.structured_reply ? '' : card?.detail || '',
+        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: useSummary ? '' : card?.detail || '',
           text: target ? `${target} → ${result}` : (result || '처리 종료') });
         report(); refreshActive();
       }
@@ -187,7 +196,7 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
         report(); refreshActive();
       }
       else if (event.kind === 'approval_blocked') step({ kind: 'err', tag: '거부', text: `매거진 작업에서 허용하지 않는 도구: ${event.tool} ${event.detail}` });
-      else if (event.kind === 'approval_auto') step({ kind: 'ok', tag: '자동 허용', text: `(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}) ${event.tool} ${event.detail}` });
+      else if (event.kind === 'approval_auto') step({ kind: 'ok', tag: '자동 허용', text: `(${event.reason === 'auto' ? '승인 묻지 않기' : '이전에 계속 허용함'}) ${[event.tool, event.detail].filter(Boolean).join(' ')}` });
       else if (event.kind === 'text') { answerChanged(); m.live = { text: event.text || '', at: event.at }; }
       else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') addSend(event as SendRecord);
       else if (event.kind === 'result') {
@@ -203,6 +212,7 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
         m.meta = meta.join(', ');
         if (!event.structured_reply && event.denials?.length) m.denials = event.denials;
       } else if (event.kind === 'exit') {
+        tools.finish();
         if (event.finished) m.finished = event.finished;
         const status = event.status || '';
         m.status = status;
@@ -217,7 +227,10 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
       redraw();
     };
     source.addEventListener('end', () => {
+      if (closed) return;
       source.close();
+      tools.finish();
+      redraw();
       refreshActive();
       api<Run>(`/api/runs/${runId}`).then(run => { if (!closed) props.current.onFinish?.(run); }).catch(() => {});
     });

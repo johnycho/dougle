@@ -103,7 +103,8 @@ describe('잘림 없음', () => {
     expect(steps.innerHTML).not.toContain('private-');
     expect(steps.textContent).toContain('Bash · git log → 거부');
     expect(steps.textContent).toContain('Read 로컬 지식');
-    expect(steps.textContent).toContain('파일 읽기 성공');
+    expect(steps.textContent).toContain('$Read 파일 읽기');
+    expect(steps.textContent).not.toContain('파일 읽기 성공');
     expect(steps.textContent).toContain('답변 작성');
     expect(steps.textContent).toContain('내 DM을 보내지 않았습니다.');
   });

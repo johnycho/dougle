@@ -285,6 +285,7 @@ class CodexAdapter:
                               or item.get("exitCode") not in (None, 0)
                               or isinstance(result, dict) and (result.get("isError") or result.get("is_error") or result.get("error")))
                     yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed, "name": item.get("tool"),
+                        "exit_code": item.get("exitCode") if item.get("type") == "commandExecution" else None,
                         "receipt": bool(isinstance(result, dict) and (result.get("content") or result.get("structuredContent"))),
                         "error": (item.get("error") or item.get("aggregatedOutput") or result) if failed else None})
                 if item.get("type") == "agentMessage":

@@ -547,6 +547,10 @@ details summary:hover { color: var(--accent); }
 .steps .ps { color: #7d8590; margin-right: 6px; }
 .steps .tag { font-weight: 600; }
 .steps .tool .tag { color: #79c0ff; }
+.steps .tool-status { font-weight: 600; white-space: nowrap; }
+.steps [data-tool-status="running"] .tool-status { color: #79c0ff; }
+.steps [data-tool-status="empty"] .tool-status { color: #c9d1d9; }
+.steps [data-tool-status="missing"] .tool-status { color: #e3b341; }
 .steps .err, .steps .err .tag { color: #ff7b72; }
 .steps .skip { color: #8b949e; font-style: italic; }
 .steps .skip .tag { color: #e3b341; }

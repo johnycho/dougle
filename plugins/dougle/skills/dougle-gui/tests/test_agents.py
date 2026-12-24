@@ -509,8 +509,8 @@ def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_
     assert run.structured_reply is structured
     if structured:
         terminal = json.dumps(run.events, ensure_ascii=False)
-        assert "echo synthetic" not in terminal and "thefarmersfront" not in terminal
-        assert "GitHub 자료 조회 · GET 성공" in terminal and "intermediate-secret" not in terminal
+        assert "echo synthetic" not in terminal and "repos/thefarmersfront/inbound-service/git/ref/heads/develop" in terminal
+        assert "dougle_github" in terminal and "intermediate-secret" not in terminal
     assert (tmp_path / "args").read_text().splitlines() == [
         "api --hostname github.com --method GET repos/thefarmersfront/inbound-service/git/ref/heads/develop"]
 
@@ -1691,10 +1691,10 @@ def test_qna_explicit_gui_request_is_independent(qna_app, monkeypatch, agent, se
     assert "지시서 삭제 조건" in terminal and "지시서 삭제 조건" not in run.result
     assert "조회 제한 시간을 초과했습니다" in terminal
     if agent == "codex":
-        assert terminal.count("Bash #1") == 2 and "rg · 파일 검색 성공" in terminal
-        assert "execute_sql #2 · DB 쿼리 실행 실패" in terminal
+        assert [e["tool_status"] for e in run.events if e.get("name") == "Bash"] == ["running", "success"]
+        assert any(e.get("name") == "execute_sql" and e.get("tool_status") == "error" for e in run.events)
     else:
-        assert terminal.count("slack_read_thread #") == 2 and "Slack 원문 및 답글 조회 성공" in terminal
+        assert [e["tool_status"] for e in run.events if e.get("name") == "slack_read_thread"] == ["running", "success"]
     assert run.thread_read and run.source is None and run.engine == agent
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
     relay = QNA | {"agent": agent}
@@ -2683,7 +2683,7 @@ def test_qna_fence_and_public_progress():
         assert public_step(sentence) is None
     for unsafe in ('{"conclusion":"지시서 삭제 조건을 확인합니다."}', '담당자 김철수님 권한 확인', '토큰을 확인합니다.'):
         assert public_step("[공개 진행] " + unsafe) is None
-    assert "cd && git cat-file" in command_summary("cd /private-secret && git cat-file -e secret")
+    assert "cd [보호] && git cat-file" in command_summary("cd /private-secret && git cat-file -e secret")
     assert "private" not in command_summary("git -C /private-secret show HEAD:private")
     assert "경로" in reason("No such file or directory: private")
     assert "권한" in reason("무인 자동 Q&A에서는 추가 권한을 허용하지 않습니다.")
@@ -2909,7 +2909,7 @@ def test_catalog_evidence_and_terminal(qna_app, monkeypatch, agent, mode):
             assert "**확인이 필요한 부분**" in run.result
             assert not any(e.get("detail") == "통과했습니다." for e in run.events)
     public = json.dumps(run.events, ensure_ascii=False)
-    assert "SCHEMATA) 실패" in public and "접근할 권한" in public and "업무 데이터 조회 성공" in public
+    assert "INFORMATION_SCHEMA.SCHEMATA" in public and "접근할 권한" in public and "BigQuery · SELECT" in public
     for secret in ("SELECT ", "hidden-", "hidden_dataset", "auxiliary_catalog_only", "region-asia-"):
         assert secret not in public and secret not in (app.runner.store.root / f"{run.id}.json").read_text()
 
@@ -2992,8 +2992,8 @@ def test_progress_public_command_target_and_unconfirmed_read():
     from dougle_gui.reply_progress import Progress, command_summary
     from dougle_gui.runs import Run
 
-    assert command_summary("cat /private-secret/SKILL.md") == "cat · 파일 읽기 · SKILL.md"
-    assert command_summary("rg private-secret /Users/demo/.dougle/code.kt") == "rg · 파일 검색 · 로컬 지식 · kt 파일"
+    assert command_summary("cat /private-secret/SKILL.md") == "cat SKILL.md"
+    assert command_summary("rg private-secret /Users/demo/.dougle/code.kt") == "rg [보호] ~/.dougle/code.kt"
     for key in ("", "missing", "pending", "duplicate"):
         progress = Progress(Run(id="demo", kind="ask", phase="run", title="", argv=[], created=0))
         progress.start(key, "execute_sql", {"sql": DATA_READ}, "bigquery")
@@ -3005,3 +3005,111 @@ def test_progress_public_command_target_and_unconfirmed_read():
     orphan = Progress(Run(id="demo", kind="ask", phase="run", title="", argv=[], created=0))
     orphan.finish("unknown", True, name="execute_sql")
     assert orphan.query_incomplete and not orphan.auxiliary_only()
+
+
+def test_terminal_safe_input_preserves_shell_and_api_structure():
+    from dougle_gui.reply_progress import command_summary, describe
+
+    script = ("D=/Users/test/.local/share/dougle/0.8.136/skills/dougle-publish; cd \"$D\"; "
+              "wc -l references/* ../dougle-ask/references/{companions,host-integration,materials}.md; "
+              "find ~/.dougle/{sharing,knowledge,sources} -type f | head -80")
+    commands = [script, script.replace("; ", "\n"),
+                "/bin/zsh -lc 'cd /Users/demo/.local/share/dougle/0.8.111/skills && cat i-have-adhd/SKILL.md plain-language/SKILL.md dougle-humanize-korean/SKILL.md'",
+                """/bin/zsh -lc "cd ~/IdeaProjects/repositories/example-web && sed -n '165,260p' src/router.ts && sed -n '75,140p' src/view/user/viewmodel/UserView.vue && rg -n 'getDayWorkerRoleOptions|DAY_WORKER' src/view/user/viewmodel/UserView.vue" """.strip(),
+                "git -C ~/projects/widget show HEAD:src/feature.rs | head -n 40"]
+    for command in commands:
+        assert command_summary(command) == command.replace("/Users/demo", "~").replace("/Users/test", "~")
+    assert command_summary(["/bin/zsh", "-lc", "cat src/widget.py\nls -la docs"]) == "/bin/zsh -lc 'cat src/widget.py\nls -la docs'"
+    sha = "a1" * 20
+    for path in ("contents/src/constants.ts?ref=" + sha, "git/trees/" + sha + "?recursive=1",
+                 "contents/.github/workflows/publish-prod.yaml?ref=" + sha):
+        fields = {"method": "GET", "path": "repos/example/code/" + path}
+        assert describe("GitHub API", fields, approval=True) == ("GitHub API", json.dumps(fields))
+    for key, value in (("pattern", "WidgetFactory|buildWidget"), ("path", "src/main/java/Widget.java"),
+                       ("url", "https://example.org/docs/setup"), ("query", "widget layout"),
+                       ("skill", "sample-skill"), ("description", "Inspect public docs")):
+        assert describe("mcp__provider__find_docs", {key: value}) == ("find_docs", value)
+
+
+def test_terminal_tool_pairing_concurrency_missing_and_redaction():
+    from dougle_gui.reply_progress import Progress
+    from dougle_gui.runs import Run
+
+    run = Run("demo", "ask", "demo", "run", [], 0)
+    first, other = Progress(run), Progress(run)
+    first.start("external-id", "Bash", {"command": ["zsh", "-lc", "rg -n 'Widget|Gadget' src"]})
+    first.start("external-id", "Bash", {"command": "cat duplicate"})
+    other.start("external-id", "Read", {"file_path": "/Users/person/projects/docs/a.md"})
+    first.start("q", "execute_sql", {"sql": "SELECT COUNT(*) FROM `project.dataset.orders` JOIN items WHERE id='MASKME' -- FROM MASKME"})
+    first.finish("q", True, "MASKME")
+    other.finish("external-id", False, "No such file /Users/person/MASKME")
+    first.finish("external-id", False, exit_code=1)
+    first.finish("external-id", True)
+    first.start(None, "slack_send_message", {"channel_id": "UABC12345", "text": "MASKME"})
+    first.start("pending", "Bash", {"command": "curl -H 'Authorization: Bearer MASKME' https://example.org/path?auth=MASKME"})
+    first.close()
+    rows = [e for e in run.events if "tool_seq" in e]
+    assert [e["tool_seq"] for e in rows] == [1, 2, 3, 3, 2, 1, 4, 4, 5, 5]
+    assert [e["tool_status"] for e in rows[3:6]] == ["success", "error", "empty"]
+    assert rows[0]["detail"] == rows[5]["detail"] and "경로" in rows[4]["detail"]
+    assert all(key in rows[3]["detail"] for key in ("COUNT", "JOIN", "orders", "items"))
+    for protected in ("MASKME", "external-id", "UABC12345", "/Users/person", "project.dataset", "duplicate"):
+        assert protected not in json.dumps(rows)
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("structured", [True, False])
+def test_terminal_saved_and_streamed_pairs(qna_app, monkeypatch, agent, structured):
+    app, _, log = qna_app
+    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
+    monkeypatch.setenv("FAKE_SQL_EVENTS", json.dumps([("SELECT COUNT(*) FROM orders WHERE id='MASKME'", "")]))
+    run = start(app, "질문자용으로 정리해 주세요." if structured else "접수 조건을 조사해 주세요.")
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and not log.exists()
+    saved = json.loads((app.runner.store.root / f"{run.id}.json").read_text())["events"]
+    stream = request(app, "GET", f"/api/runs/{run.id}/events")[1].decode()
+    events = [json.loads(line[6:]) for line in stream.splitlines() if line.startswith("data: ")]
+    for output in (run.events, saved, events):
+        pair = [e for e in output if e.get("name") == "execute_sql"]
+        assert [e["tool_status"] for e in pair] == ["running", "success"]
+        assert pair[0]["tool_seq"] == pair[1]["tool_seq"] > 0
+        assert pair[0]["detail"] == pair[1]["detail"] and "orders" in pair[0]["detail"]
+        assert all(secret not in json.dumps(output) for secret in ("MASKME", "hidden-result", "SELECT COUNT(*)"))
+
+
+def test_terminal_options_and_long_heredoc_mask_only_payloads():
+    from dougle_gui.reply_progress import command_summary, describe
+    for command in ("gh pr create --title 'MASKME' --body 'https://example.org/MASKME'",
+                    "curl -d https://example.org/MASKME https://example.org/docs",
+                    "curl -H 'Authorization: Bearer MASKME' https://example.org/api?key=MASKME",
+                    "git commit -m MASKME", "export API_TOKEN=MASKME", "rg person@example.org src",
+                    "cat /Users/test/.ssh/MASKME", "rg -n '010-1234-5678' docs"):
+        result = command_summary(command)
+        assert "MASKME" not in result and "person@" not in result and "010-" not in result
+    command = "cd ~/projects/widget && python3 - <<'PY'\n" + "MASKME" * 3000
+    assert command_summary(command).startswith("cd ~/projects/widget && python3 -")
+    assert "MASKME" not in command_summary(command)
+    for tool, fields in [("slack_search", {"query": "MASKME"}), ("send_chat", {"body": "MASKME"}),
+                         ("api", {"payload": {"data": "MASKME"}, "token": "MASKME"}),
+                         ("Read", {"path": "/Users/test/.aws/MASKME"}),
+                         ("execute_sql_readonly", {"query": "SELECT x FROM foo WHERE id='MASKME'"})]:
+        assert "MASKME" not in describe(tool, fields, approval=True)[1]
+
+
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+def test_terminal_approval_preserves_technical_json(tmp_path, structured, engine):
+    from dougle_gui.runs import Run
+
+    runner = Runner(workdir=tmp_path, auto_approve=True)
+    run = Run("demo", "ask", "demo", "run", [], 0, engine=engine, secret="test", structured_reply=structured)
+    runner.runs[run.id] = run
+    api = {"method": "GET", "path": "repos/example/widget/git/trees/" + "b"*40 + "?recursive=1"}
+    for tool, fields, detail in [
+        ("GitHub API", api, json.dumps(api)),
+        ("Bash", {"command": "git -C ~/projects/widget log --oneline"}, "git -C ~/projects/widget log --oneline"),
+        ("GitHub API", {**api, "body": "MASKME", "password": "MASKME"}, "recursive=1"),
+    ]:
+        assert runner.request_approval(run.id, run.secret, tool, fields, native=engine == "codex")["behavior"] == "allow"
+        event = run.events[-1]
+        assert event["kind"] == "approval_auto" and detail in event["detail"] and "MASKME" not in json.dumps(event)

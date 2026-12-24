@@ -458,6 +458,7 @@ def make_handler(app: App):
                             snapshot = None
                         if run.structured_reply:
                             event = event | {"structured_reply": True}
+                        if run.kind == "ask":
                             # Only a live permission card needs the exact command. Never persist it in the log.
                             if event["kind"] == "approval":
                                 with run.cond:

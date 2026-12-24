@@ -412,6 +412,7 @@ class Run:
     qna_key: str | None = None
     thread_read: bool = False
     reader: slack.Reader | None = None
+    tool_seq: int = 0  # Runtime only, shared across turns of this run.
     cancel_requested: bool = False
     closed: bool = False
     finished: float | None = None
@@ -1876,7 +1877,7 @@ class Runner:
         assert run.process and run.process.stderr
         for line in run.process.stderr:
             if line.strip() and not run.structured_reply and not run.unattended:
-                run.emit({"kind": "stderr", "text": line.rstrip()[:500]})
+                run.emit({"kind": "stderr", "text": reply_progress.reason(line) if run.kind == "ask" else line.rstrip()[:500]})
 
     def _publish_claude(self, run, agent, context, parent):
         """Claude prepares the snapshot. Only the GUI invokes the common writer."""
@@ -2150,7 +2151,8 @@ class Runner:
                         run.denials.append({"tool": item.data["name"], "detail": ""})
                     if item.kind == "tool_end":
                         progress.finish(item.data.get("id"), item.data["ok"], item.data.get("error"),
-                                        receipt=item.data.get("receipt", True), name=item.data.get("name"))
+                                        receipt=item.data.get("receipt", True), name=item.data.get("name"),
+                                        exit_code=item.data.get("exit_code"))
                     elif run.structured_reply and item.kind == "text" and item.data.get("phase") == "commentary":
                         progress.commentary(item.data.get("text"), codex=True)
                     elif item.kind == "tool":
@@ -2184,7 +2186,9 @@ class Runner:
                             name = str(denial.get("tool") or denial.get("tool_name") or "")
                             run.refused(name, denial.get("tool_input"))
                             detail = denial.get("detail")
-                            if detail is None:
+                            if run.kind == "ask":
+                                name, detail = reply_progress.describe(name, denial.get("tool_input"))
+                            elif detail is None:
                                 detail = _tool_summary(name, denial.get("tool_input") or {})
                             denials.append({"tool": name, "detail": detail})
                     normalized.append({"kind": "result", "ok": result.get("ok", False),
@@ -2293,6 +2297,8 @@ class Runner:
                             continue
                         last_text = text
                     event["text"] = text or last_text
+                if records_sends and event["kind"] == "log":
+                    event["text"] = reply_progress.reason(event.get("text"))
                 if event["kind"] == "connectors":
                     down = event["down"]
                     need(connectors_for_input(run.title, down))
@@ -2350,6 +2356,7 @@ class Runner:
                 # The session makes the run resumable and a result is a finished turn; other events wait for these.
                 if event["kind"] in ("session", "result"):
                     self.store.save(run)
+        progress.close()
         code = run.process.wait()
         if limit is not None:
             run.usage_limited = not repairing and limit.failed and code in (0, 1) and not run.cancel_requested
@@ -2412,7 +2419,8 @@ class Runner:
         key = json.dumps([run.engine, tool, tool_input], sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = json.dumps(tool_input, ensure_ascii=False) if native else _approval_detail(tool_input)
-        label, summary = reply_progress.describe(tool, tool_input) if run.structured_reply else (tool, detail)
+        label, summary = (reply_progress.describe(tool, tool_input, approval=True)
+                          if run.kind == "ask" else (tool, detail))
         # Register and emit under the same lock used to drain pending cards on toggle.
         with run.cond:
             if run.status != "running" or run.cancel_requested:
@@ -2424,7 +2432,7 @@ class Runner:
             approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
             run.approvals[approval_id] = approval
             event = {"kind": "approval", "id": approval_id, "tool": label, "detail": summary}
-            if run.structured_reply:
+            if run.kind == "ask":
                 event["summary"] = f"{label} · {summary}"
             run.emit(event)
             deadline = time.time() + self.approval_timeout
