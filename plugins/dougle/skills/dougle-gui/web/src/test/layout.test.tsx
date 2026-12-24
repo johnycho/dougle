@@ -68,7 +68,7 @@ describe('버튼 크기와 자리', () => {
       // A cancel button never comes after the main one.
       expect([file, /className="(primary|danger)"[^\n]*data-cancel/.test(text)]).toEqual([file, false]);
     }
-    expect(pages['../pages/Ask.tsx']).toMatch(/<div className="actions"><button type="button" id="reset"[^\n]*새 대화<\/button><button className="primary" disabled=\{busy\}>질문하기<\/button><\/div>/);
+    expect(pages['../pages/Ask.tsx']).toMatch(/<div className="actions"><button type="button" id="reset"[^\n]*새 대화<\/button><button className="primary" disabled=\{busy && !independent\}>질문하기<\/button><\/div>/);
   });
 
   it('draws the repeated tools as icon buttons named by their words', () => {

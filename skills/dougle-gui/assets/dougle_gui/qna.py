@@ -10,15 +10,17 @@ import sqlite3
 import stat
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import closing, contextmanager
 
-from . import reply, slack_signature
+from . import reply, self_receipt, slack_signature
 from .agents import slack
-from .runs import MAX_INPUT, SEND_EVENTS, Run, RunError, Runner
+from .runs import MAX_INPUT, Run, RunError, Runner
 
 QNA_RUN_SECONDS = 3500
+OPERATION = re.compile("[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
 
 # Matches the relay's positive evidence list. Generic failures may include a write attempt.
 PRE_SEND = {
@@ -71,7 +73,7 @@ def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run
 
 
 def start_gui(runner: Runner, destinations, text: str) -> Run:
-    """Share the relay claim and delivery flow while returning the live ask to the browser."""
+    """Each explicit GUI submission starts its own investigation and single delivery."""
     channel, ts = slack.qna_origin(text)
     data = {"request_id": f"{channel}:{ts}", "agent": runner.agent_selection()[0],
             "input": text, "source": "3qna 자동화"}
@@ -88,66 +90,22 @@ def start_gui(runner: Runner, destinations, text: str) -> Run:
     return started.result()
 
 
-def _legacy_failure(store, data):
-    """Every historical attempt must independently prove it stopped before delivery."""
-    records = store.load()
-    origin = slack.qna_origin(data["input"])
-    related = [row for row in records if isinstance(row.get("title"), str)
-               and slack.qna_origin(row["title"]) == origin]
-    # Before GUI automation, manual one-line asks were independent of the relay.
-    matches = [row for row in related if row.get("source") or row.get("automation_result")
-               or row["title"] == data["input"]]
-    if not matches or any(type(row.get("created")) not in (int, float) for row in matches):
-        return False
-    matches.sort(key=lambda row: row["created"])
-    if matches[-1].get("automation_result") != "not_sent":
-        return False
-    roots = {row["id"] for row in related}
-    if any(e.get("kind") in SEND_EVENTS for row in related for e in row.get("events", []) if isinstance(e, dict)):
-        return False
-    if any(row.get("parent") in roots or (row.get("root") in roots and row["id"] not in roots)
-           for row in records):
-        return False
-    for run in matches:
-        events = run.get("events")
-        if (run["title"] != data["input"] or run.get("source") != data["source"]
-                or run.get("engine") != data["agent"] or run.get("kind") != "ask" or run.get("phase") != "run"
-                or run.get("root") != run["id"] or run.get("parent") is not None
-                or run.get("structured_reply") is not True or run.get("status") not in ("done", "failed")
-                or run.get("automation_result") not in (None, "not_sent")
-                or not isinstance(events, list) or len(events) < 2
-                or any(not isinstance(e, dict) or e.get("kind") in SEND_EVENTS
-                       or e.get("name") in ("내 DM", "slack_send_message") for e in events)):
-            return False
-        if run.get("automation_result") == "not_sent":
-            if events[-1].get("kind") != "stderr" or events[-1].get("text") not in {
-                "자동화 · 추가 권한이 거부되어 내 DM을 보내지 않았습니다.",
-                "자동화 · 검증 또는 전송 준비에 실패해 내 DM을 보내지 않았습니다.",
-            }:
-                return False
-            events = events[:-1]
-        # Older records lack automation_result. A terminal denial in both the result
-        # and the saved run stopped completed() even if the CLI itself exited 0.
-        if (len(events) < 2 or events[-1].get("kind") != "exit" or events[-1].get("status") != run["status"]
-                or events[-2].get("kind") != "result"):
-            return False
-        denied = run.get("denials")
-        if not (isinstance(denied, list) and denied and events[-2].get("denials") == denied):
-            return False
-    return True
+def _ledger_key(ask, origin):
+    # Older runs shared a channel:ts claim. Never infer their operation from a newer ask.
+    if ask.qna_key is None:
+        return origin
+    if (not isinstance(ask.qna_key, str) or not ask.qna_key.startswith(("op:claude:", "op:codex:"))
+            or not OPERATION.fullmatch(ask.qna_key.split(":", 2)[2])):
+        raise RunError("qna_request_conflict", 409)
+    return ask.qna_key
 
 
 @contextmanager
-def _claim(db, request_id, fingerprint, prior, attempts):
-    # NULL state denotes legacy only. A crash with an active claim can never reuse older evidence.
+def _claim(db, request_id, fingerprint, attempts):
+    # Never reopen a delivery claim or borrow evidence from another operation.
     with db:
-        if prior:
-            changed = db.execute(
-                "UPDATE requests SET state='active' WHERE id=? AND fingerprint=? AND result IS NULL AND state IS ?",
-                (request_id, fingerprint, prior[2]))
-        else:
-            changed = db.execute("INSERT OR IGNORE INTO requests(id,fingerprint,state) VALUES (?,?,'active')",
-                                 (request_id, fingerprint))
+        changed = db.execute("INSERT OR IGNORE INTO requests(id,fingerprint,state) VALUES (?,?,'active')",
+                             (request_id, fingerprint))
         if not changed.rowcount:
             raise RunError("qna_pending_or_uncertain", 409)
     try:
@@ -160,6 +118,221 @@ def _claim(db, request_id, fingerprint, prior, attempts):
                 db.execute("UPDATE requests SET state='retryable' WHERE id=? AND state='active' AND result IS NULL",
                            (request_id,))
         raise
+
+
+def _ledger(home):
+    info = home.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise RunError("unsafe_qna_home", 503)
+    directory = home / "qna"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RunError("unsafe_qna_storage", 503)
+    return directory / "requests.sqlite3"
+
+
+def _result(ask, send, link):
+    return {"status": "sent", "agent": ask.engine, "link": link, "text": ask.result,
+            "ask_run": ask.id, "compose_run": ask.id, "send_run": send.id}
+
+
+def _pending_send(ask, send, destination, *, resend=False, manual=False):
+    records = ask.summary()["sends"]
+    if (ask.kind != "ask" or ask.phase != "run" or (ask.root or ask.id) != ask.id or ask.parent
+            or send.kind != "ask" or send.phase != "send" or send.parent != ask.id or send.root != ask.id
+            or (not manual and ask.engine != "claude") or send.engine != ask.engine or send.source != ask.source
+            or ask.status != "done" or not ask.closed or not send.closed
+            or send.status not in (("done", "failed") if manual else ("done",))
+            or ask.cancel_requested or send.cancel_requested or send.denials or send.summary()["sends"]
+            or not ask.structured_reply or not (ask.coverage_checked ^ ask.review_required)
+            or not reply.safe(ask.result) or not ask.finished or not send.finished
+            or not ask.finished <= send.created or (not resend and send.created > ask.finished + 120) or not 0 < send.finished - send.created <= 120
+            or not records or (not resend and any(not r.get("resend") for r in records[1:]))
+            or json.loads(send.result) != {"t1": None}):
+        raise RunError("delivery_uncertain", 409)
+    record = records[-1 if resend else 0]
+    if (record.get("delivery_id") != f"mcp-{send.id}-t1" or record["kind"] != "slack_send_uncertain"
+            or record.get("destination") != destination or record.get("thread_ts") is not None
+            or record.get("error") != "no_confirmed_receipt" or record.get("resend") is not resend
+            or record.get("permalink") or abs(record["at"] - send.created) > 1):
+        raise RunError("delivery_uncertain", 409)
+    return record
+
+
+def _readback(runner, destinations, ask, send, destination, timeout, *, resend=False):
+    try:
+        _pending_send(ask, send, destination, resend=resend)
+    except RunError:
+        raise RunError("delivery_uncertain", 502) from None
+    if owner(destinations) != destination:
+        raise RunError("delivery_uncertain", 502)
+    try:
+        binary = runner._codex_binary()
+    except (OSError, RunError):
+        raise RunError("delivery_uncertain", 502) from None
+    link = self_receipt.lookup(binary, runner.workdirs["codex"], destination["target"], ask.result,
+                               send.created, send.finished, timeout=timeout)
+    if not link or owner(destinations) != destination or send.cancel_requested or ask.cancel_requested:
+        raise RunError("delivery_uncertain", 502)
+    return link
+
+
+def _record_readback(runner, ask, send, destination, link, *, resend=False):
+    with ask.cond, send.cond:
+        record = _pending_send(ask, send, destination, resend=resend)
+        record.update(kind="slack_send", channel=destination["target"], parts=1, permalink=link,
+                      duplicate=False, confirmed_by="self_dm_history")
+        record.pop("error")
+        if not resend:
+            ask.automation_result = "sent"
+        ask.progress("내 DM", "본인 DM에서 같은 시각에 보낸 문안 한 건을 확인했습니다. 다시 보내지 않았습니다.")
+        send.result = json.dumps({"t1": link})
+        send.emit({"kind": "result", "ok": True, "text": send.result})
+    runner.store.save(send)
+    runner.store.save(ask)
+
+
+def _commit_receipt(db, request_id, fingerprint, result):
+    with db:
+        changed = db.execute("UPDATE requests SET result=?,state='sent' "
+                             "WHERE id=? AND fingerprint=? AND state='sending' AND result IS NULL",
+                             (json.dumps(result), request_id, fingerprint))
+        if not changed.rowcount:
+            raise RunError("qna_pending_or_uncertain", 409)
+
+
+def _fingerprint(ask, request_id):
+    # A Claude quota fallback finishes in Codex but the original request still names Claude.
+    requested = _ledger_key(ask, request_id).split(":")[1] if ask.qna_key is not None else ask.engine
+    request = {"agent": requested, "source": "3qna 자동화", "request_id": request_id, "input": ask.title}
+    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+
+
+def recover(runner, destinations, data):
+    """Read-only Slack reconciliation. No send/launch path and no caller-provided evidence."""
+    if (not isinstance(data, dict) or data.keys() != {"ask_run", "send_run"} or
+            not all(isinstance(v, str) and re.fullmatch("[0-9a-f]{12}", v) for v in data.values())):
+        raise RunError("invalid_qna_request")
+    if destinations.path is None or runner.store.root is None:
+        raise RunError("qna_storage_required", 503)
+    try:
+        with runner.qna_flow("claude"):
+            ask = runner.runs.get(data["ask_run"])
+            send = runner.runs.get(data["send_run"])
+            if not ask or not send or ask.source not in (None, "3qna 자동화") or not slack.qna_origin(ask.title):
+                raise RunError("invalid_qna_request")
+            request_id = ":".join(slack.qna_origin(ask.title))
+            fingerprint = _fingerprint(ask, request_id)
+            request_id = _ledger_key(ask, request_id)
+            destination = owner(destinations)
+            ledger = _ledger(destinations.path.parent)
+            with closing(sqlite3.connect(ledger.as_uri() + "?mode=rw", uri=True)) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                row = db.execute("SELECT state,result FROM requests WHERE id=? AND fingerprint=?",
+                                 (request_id, fingerprint)).fetchone()
+                if row and row[0] == "sent":
+                    previous = json.loads(row[1])
+                    if previous.get("ask_run") == ask.id and previous.get("send_run") == send.id:
+                        return previous
+                if row != ("sending", None) or ask.automation_result != "delivery_uncertain":
+                    raise RunError("qna_pending_or_uncertain", 409)
+                link = _readback(runner, destinations, ask, send, destination, 15)
+                result = _result(ask, send, link)
+                _commit_receipt(db, request_id, fingerprint, result)
+                _record_readback(runner, ask, send, destination, link)
+                return result
+    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError):
+        raise RunError("qna_unavailable", 503) from None
+
+
+def _deliver(runner, destinations, ask, destination, deadline, *, resend=False):
+    target = {"key": "t1", "destination": destination, "channel": destination["target"],
+              "thread_ts": None, "text": ask.result}
+    ask.progress("내 DM", "전송을 시작했습니다.")
+    try:
+        send = runner.send_slack(ask.id, [target], self_only=True, resend=resend)
+    except RunError:
+        raise RunError("delivery_uncertain", 502) from None
+    with send.cond:
+        if not send.cond.wait_for(lambda: send.closed, max(0, deadline - time.monotonic())):
+            runner.cancel(send.id)
+            raise RunError("delivery_uncertain", 502)
+    link = json.loads(send.result or "{}").get("t1")
+    recovered = False
+    if send.status == "done" and not link and send.engine == "claude":
+        ask.progress("내 DM", "전송 링크가 없어 본인 DM 기록을 조회합니다. 다시 보내지 않습니다.")
+        link = _readback(runner, destinations, ask, send, destination, min(15, deadline - time.monotonic()), resend=resend)
+        recovered = True
+    if send.status != "done" or not link:
+        raise RunError("delivery_uncertain", 502)
+    result = _result(ask, send, link)
+    if recovered:
+        _record_readback(runner, ask, send, destination, link, resend=resend)
+    return result
+
+
+def resend(runner, destinations, data):
+    """Explicit manual operation on the immutable original receipt. Never retry an open claim."""
+    if (data.keys() != {"ask_run", "request_id", "operation_id"}
+            or not all(isinstance(v, str) for v in data.values())
+            or not re.fullmatch("[0-9a-f]{12}", data["ask_run"])
+            or not OPERATION.fullmatch(data["operation_id"])):
+        raise RunError("invalid_qna_request")
+    if destinations.path is None or runner.store.root is None:
+        raise RunError("qna_storage_required", 503)
+    ask = runner.runs.get(data["ask_run"])
+    if not ask or ask.engine not in ("codex", "claude"):
+        raise RunError("run_not_found", 404)
+    origin, operation = data["request_id"], data["operation_id"]
+    request_id = _ledger_key(ask, origin)
+    try:
+        with runner.qna_flow(ask.engine, wait=False), closing(sqlite3.connect(
+                _ledger(destinations.path.parent).as_uri() + "?mode=rw", uri=True)) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            destination = owner(destinations)
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT state,result,fingerprint FROM requests WHERE id=?", (request_id,)).fetchone()
+                if not row or ":".join(slack.qna_origin(ask.title) or ()) != origin:
+                    raise RunError("qna_pending_or_uncertain", 409)
+                prior = ask.summary()["sends"]
+                if (not ask.structured_reply or not ask.closed or ask.status != "done"
+                        or not (ask.coverage_checked ^ ask.review_required) or not prior
+                        or prior[0].get("destination") != destination or prior[0].get("thread_ts") is not None
+                        or any(r.get("error") == "delivery_in_progress" for r in prior)):
+                    raise RunError("qna_request_conflict", 409)
+                if row[0] == "sent" and row[1] and ask.automation_result == "sent":
+                    original = json.loads(row[1])
+                    if (original.get("ask_run") != ask.id or original.get("text") != ask.result
+                            or original.get("agent", ask.engine) != ask.engine
+                            or prior[0].get("delivery_id") != f"mcp-{original['send_run']}-t1"
+                            or prior[0].get("permalink") != original.get("link") or not original.get("link")
+                            or prior[0]["kind"] != "slack_send"):
+                        raise RunError("qna_request_conflict", 409)
+                elif row[:2] == ("sending", None) and ask.automation_result == "delivery_uncertain":
+                    match = re.fullmatch("mcp-([0-9a-f]{12})-t1", prior[0].get("delivery_id", ""))
+                    send = runner.runs.get(match[1]) if match else None
+                    if not send or row[2] != _fingerprint(ask, origin):
+                        raise RunError("qna_request_conflict", 409)
+                    _pending_send(ask, send, destination, manual=True)
+                else:
+                    raise RunError("qna_pending_or_uncertain", 409)
+                db.execute("CREATE TABLE IF NOT EXISTS resends (operation TEXT PRIMARY KEY, id TEXT, ask TEXT, result TEXT)")
+                old = db.execute("SELECT id,ask,result FROM resends WHERE operation=?", (operation,)).fetchone()
+                if old:
+                    if old[:2] != (request_id, ask.id):
+                        raise RunError("qna_request_conflict", 409)
+                    if old[2]:
+                        return json.loads(old[2])
+                    raise RunError("qna_pending_or_uncertain", 409)
+                db.execute("INSERT INTO resends VALUES (?,?,?,NULL)", (operation, request_id, ask.id))
+            result = _deliver(runner, destinations, ask, destination, time.monotonic() + QNA_RUN_SECONDS, resend=True)
+            with db:
+                db.execute("UPDATE resends SET result=? WHERE operation=?", (json.dumps(result), operation))
+            return result
+    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+        raise RunError("qna_unavailable", 503) from None
 
 
 def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
@@ -175,7 +348,8 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
     # The local caller waits 3600 seconds for the single response. Leave time for the adapter and the final record.
     deadline = time.monotonic() + QNA_RUN_SECONDS
     home = destinations.path.parent
-    request_id = data["request_id"]
+    # The origin identifies what to investigate, never whether a new submission may run.
+    request_id = f"op:{data['agent']}:{uuid.uuid4().hex}"
     origin = slack.qna_origin(data["input"])
     if origin:
         # Preserve the original two-line ledger fingerprint across GUI and relay requests.
@@ -184,38 +358,17 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
     attempts = []
     stage = "investigation"
     try:
-        info = home.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise RunError("unsafe_qna_home", 503)
-        directory = home / "qna"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise RunError("unsafe_qna_storage", 503)
-        with closing(sqlite3.connect(directory / "requests.sqlite3")) as db:
+        with closing(sqlite3.connect(_ledger(home))) as db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, fingerprint TEXT, result TEXT)")
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 if "state" not in {row[1] for row in db.execute("PRAGMA table_info(requests)")}:
                     db.execute("ALTER TABLE requests ADD COLUMN state TEXT")
-                prior = db.execute("SELECT fingerprint, result, state FROM requests WHERE id=?", (request_id,)).fetchone()
-            if prior:
-                if prior[0] != fingerprint:
-                    raise RunError("qna_request_conflict", 409)
-                if prior[1] is not None:
-                    if started is not None:
-                        raise RunError("qna_already_sent", 409)
-                    result = json.loads(prior[1])
-                    result.setdefault("agent", data["agent"])
-                    return result
-                if prior[2] != "retryable" and not (prior[2] is None and _legacy_failure(runner.store, data)):
-                    raise RunError("qna_pending_or_uncertain", 409)
-
-            if not origin or request_id != ":".join(origin):
+            if not origin or data["request_id"] != ":".join(origin):
                 raise RunError("invalid_qna_request")
             destination = owner(destinations)
-            with runner.qna_flow(data["agent"], interactive=started is not None):
+            with runner.qna_flow(data["agent"], key=request_id):
                 def launch():
                     run = runner.start("ask", data["input"], source=data["source"] if started is None else None)
                     attempts.append(run)
@@ -223,7 +376,7 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                         started.set_result(run)
                     return run
 
-                with _claim(db, request_id, fingerprint, prior, attempts):
+                with _claim(db, request_id, fingerprint, attempts):
                     ask = completed(runner, launch, deadline)
                     if _blocked(ask):
                         raise RunError("qna_permission_denied", 502)
@@ -243,8 +396,6 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                             raise RunError("invalid_qna_body")
                     elif not ask.coverage_checked:
                         raise RunError("invalid_qna_body")
-                    target = {"key": "t1", "destination": destination, "channel": destination["target"],
-                              "thread_ts": None, "text": text}
                     if time.monotonic() >= deadline:
                         raise RunError("qna_timeout", 504)
                 with db:
@@ -254,23 +405,9 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                     if not changed.rowcount:
                         raise RunError("qna_pending_or_uncertain", 409)
                 stage = "delivery"
-                ask.progress("내 DM", "전송을 시작했습니다.")
-                try:
-                    send = runner.send_slack(ask.id, [target], self_only=True)
-                except RunError:
-                    raise RunError("delivery_uncertain", 502) from None
-                with send.cond:
-                    if not send.cond.wait_for(lambda: send.closed, max(0, deadline - time.monotonic())):
-                        runner.cancel(send.id)
-                        raise RunError("delivery_uncertain", 502)
-                link = json.loads(send.result or "{}").get("t1")
-                if send.status != "done" or not link:
-                    raise RunError("delivery_uncertain", 502)
-                result = {"status": "sent", "agent": ask.engine, "link": link, "text": text,
-                          "ask_run": ask.id, "compose_run": ask.id, "send_run": send.id}
+                result = _deliver(runner, destinations, ask, destination, deadline)
                 stage = "receipt"
-                with db:
-                    db.execute("UPDATE requests SET result=?,state='sent' WHERE id=?", (json.dumps(result), request_id))
+                _commit_receipt(db, request_id, fingerprint, result)
                 stage = "sent"
                 return result
     except (sqlite3.Error, OSError, ValueError):

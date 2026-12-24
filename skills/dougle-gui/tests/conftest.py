@@ -159,11 +159,16 @@ if "--no-session-persistence" in args and ("격리 DM" in prompt or os.getenv("F
     if os.getenv("FAKE_CLAUDE_QNA"):
         with open(os.path.join(os.environ["HOME"], "deliveries"), "a") as delivery:
             print(json.dumps({{"target": given["channel_id"], "text": given["message"]}}), file=delivery)
+    if os.getenv("FAKE_POST_RECEIPT"):
+        post = json.loads(args[args.index("--settings") + 1])["hooks"]["PostToolUse"][0]["hooks"][0]
+        subprocess.run(shlex.split(post["command"]), text=True, capture_output=True, check=True,
+            input=json.dumps({{"tool_name": tool, "tool_input": given, "tool_use_id": "toolu_approved",
+                "hook_event_name": "PostToolUse", "tool_response": {{"permalink": os.getenv("FAKE_POST_RECEIPT")}}}}))
     assert json.loads(attempt(given))["hookSpecificOutput"]["permissionDecision"] == "deny"
     out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "toolu_approved",
         "name": tool, "input": given}}]}}}})
     out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "toolu_approved",
-        "content": ("https://marketkurly.slack.com/archives/DTEST001/p1700000001000002" if os.getenv("FAKE_CLAUDE_QNA")
+        "content": ("ok" if os.getenv("FAKE_NO_LINK") else "https://marketkurly.slack.com/archives/DTEST001/p1700000001000002" if os.getenv("FAKE_CLAUDE_QNA")
                     else "https://example.slack.com/archives/DTEST001/p1796370824816579")}}]}}}})
 elif "--no-session-persistence" in args:
     # A plausible final answer without a successful connector receipt cannot confirm delivery.
@@ -200,7 +205,7 @@ if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
     sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
      "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.0123, "num_turns": 3,
-     "permission_denials": [{{"tool_name": "Bash", "tool_input": {{"command": "aws s3 ls"}}}}]}})
+     "permission_denials": [] if os.getenv("FAKE_NO_LINK") else [{{"tool_name": "Bash", "tool_input": {{"command": "aws s3 ls"}}}}]}})
 if "LINGER" in prompt:
     time.sleep(1.5)
     out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "백그라운드 결과"}}]}}}})

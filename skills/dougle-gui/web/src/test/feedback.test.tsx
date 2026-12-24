@@ -41,3 +41,24 @@ it('sends a natural-language impact question unchanged and offers only correctio
   expect(ui.getByRole('button', {name:'답변 정정'})).toBeTruthy();
   expect(ui.queryByText('함께 수정')).toBeNull();
 });
+
+it('queues repeated explicit self DMs during a run, without resuming the previous session', async () => {
+  let id = 0;
+  thread.session = 'previous';
+  const calls = stubFetch({ '/api/runs': body => body ? {id: String(++id)} : [] });
+  const ui = render(<PageAsk params={new URLSearchParams()} />);
+  const input = ui.getByRole('textbox');
+  const button = ui.getByRole('button', {name:'질문하기'}) as HTMLButtonElement;
+  const ask = '아래 Slack 문의 글에 답할 내용을 조사한 뒤, 원문 글 작성자에게 Slack에서 답할 답변을 만들어 Slack DM으로 나에게 보내 주세요.\n- 원문: https://test.slack.com/archives/C1234567/p1700000000000001 (channel_id C1234567, ts 1700000000.000001).';
+  for (const text of [ask, ask, ask.replace('\n',' ')]) {
+    fireEvent.change(input, {target:{value:text}});
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    fireEvent.change(input, {target:{value:'일반 질문'}});
+    expect(button.disabled).toBe(true);
+  }
+  await waitFor(() => expect(ui.getAllByText('모의 답변')).toHaveLength(3));
+  const posts = calls.filter(c => c.method === 'POST');
+  expect(posts).toHaveLength(3);
+  for (const post of posts) expect(post.body).not.toHaveProperty('session');
+});

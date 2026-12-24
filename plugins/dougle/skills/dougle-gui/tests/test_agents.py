@@ -92,6 +92,11 @@ if setup["params"].get("ephemeral"):
             "properties": {key: {"type": "string"} for key in fields}, "required": fields[:2]}}
         if name != "slack_unknown":
             tools[prefix + name]["annotations"] = {"readOnlyHint": name not in ("slack_send_message", "slack_get_file_upload_url")}
+    if os.getenv("FAKE_SELF_HISTORY"):
+        tools[prefix+"slack_read_user_profile"] = {"name": "slack_read_user_profile", "_meta": meta,
+            "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object", "properties": {}}}
+        for key in ("oldest", "latest"):
+            tools[prefix+"slack_read_channel"]["inputSchema"]["properties"][key] = {"type": "string"}
     if prefix:
         tools["sites.get_site"] = {"name": "sites.get_site", "annotations": {"readOnlyHint": True}, "inputSchema": {}}
     respond(status, data=[{"name": server, "runtimeStatus": "connected", "tools": tools, "environmentId": "local"}])
@@ -101,6 +106,17 @@ if setup["params"].get("ephemeral"):
         params = call["params"]
         assert params["server"] == server and params["threadId"] == "isolated" and params["environmentId"] == "local"
         args = params["arguments"]
+        if os.getenv("FAKE_SELF_HISTORY") and params["tool"] == prefix + "slack_read_user_profile":
+            assert not args
+            respond(call, content=[], structuredContent={"result":"User ID: UME00001\nUsername: tester"})
+            continue
+        if os.getenv("FAKE_SELF_HISTORY") and params["tool"] == prefix + "slack_read_channel":
+            assert args["channel_id"] == "UME00001"
+            data = json.loads((Path.home() / "deliveries").read_text())
+            ts = "%.6f" % ((float(args["oldest"]) + float(args["latest"])) / 2)
+            respond(call, content=[], structuredContent={"channel_id":"DTEST001", "has_more":False,
+                "messages":[{"ts":ts, "user":data["target"], "text":data["text"]}]})
+            continue
         if params["tool"] == prefix + "slack_send_message":
             home = Path.home()
             manual = (home / "gui/manual-slack-command").exists()
@@ -875,8 +891,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     assert ask.source == QNA["source"] and send.parent == ask.id
     assert ask.phase == "run" and ask.result == response["text"] and send.phase == "send" and send.status == "done"
     assert ask.summary()["sends"][0]["permalink"] == DM_LINK and json.loads(send.result) == {"t1": DM_LINK}
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
-    assert request(app, "POST", "/api/qna", body=dict(body, input="changed"))[0] == 409
+    assert request(app, "POST", "/api/qna", body=dict(body, input="changed"))[0] == 400
     assert len(log.read_text().splitlines()) == 1
 
 
@@ -896,8 +911,6 @@ def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, failure):
     assert send.parent == ask.id and ask.unattended
     assert response["compose_run"] == ask.id
     assert app.runner.agent_selection() == ("claude", "claude-sonnet-5-5") and app.runner.qna_agent is None
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, response)
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     assert len(calls()) == 1
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": response["text"]}
 
@@ -928,11 +941,10 @@ def test_qna_missing_codex_after_limit_preserves_claim(qna_app, monkeypatch):
     monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
     body = dict(QNA, agent="claude")
     assert request(app, "POST", "/api/qna", body=body)[:2] == (503, {"error": "codex_not_found"})
-    assert request(app, "POST", "/api/qna", body=body)[0] == 409
     assert len(calls()) == 1 and app.runner.qna_thread is None and not log.exists()
 
 
-def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app, monkeypatch):
+def test_qna_legacy_receipt_preserved_across_new_investigation(qna_app, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     import sqlite3
     from contextlib import closing
@@ -943,9 +955,12 @@ def test_qna_legacy_receipt_reports_original_agent_without_rerun(qna_app, monkey
     legacy = {key: value for key, value in original.items() if key != "agent"}
     with closing(sqlite3.connect(app.home / "qna" / "requests.sqlite3")) as db:
         with db:
-            db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(legacy), body["request_id"]))
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, original)
-    assert len(calls()) == 2 and len(log.read_text().splitlines()) == 1
+            db.execute("UPDATE requests SET id=?,result=?", (body["request_id"], json.dumps(legacy)))
+    second = request(app, "POST", "/api/qna", body=body)[1]
+    assert second["ask_run"] != original["ask_run"]
+    with closing(sqlite3.connect(app.home / "qna" / "requests.sqlite3")) as db:
+        assert json.loads(db.execute("SELECT result FROM requests WHERE id=?", (body["request_id"],)).fetchone()[0]) == legacy
+    assert len(calls()) == 4 and len(log.read_text().splitlines()) == 2
 
 
 def test_qna_uncertain_delivery_after_fallback_never_retries(qna_app, monkeypatch):
@@ -954,8 +969,14 @@ def test_qna_uncertain_delivery_after_fallback_never_retries(qna_app, monkeypatc
     monkeypatch.setenv("FAKE_LINK", "You've hit your limit")
     body = dict(QNA, agent="claude")
     assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
-    assert request(app, "POST", "/api/qna", body=body)[0] == 409
     assert len(log.read_text().splitlines()) == len(calls()) == 1
+    monkeypatch.delenv("FAKE_LINK")
+    ask = next(r for r in app.runner.runs.values() if r.engine == "codex" and r.phase == "run")
+    manual = {"ask_run": ask.id, "request_id": body["request_id"], "operation_id": "123456789abc4def8123456789abcdef"}
+    status, resent, _ = request(app, "POST", "/api/qna/resend", body=manual)
+    assert status == 200 and resent["agent"] == "codex"
+    assert request(app, "POST", "/api/qna/resend", body=manual)[1] == resent
+    assert len(log.read_text().splitlines()) == 2
 
 
 @pytest.mark.parametrize("failure", ["cancel", "timeout"])
@@ -988,7 +1009,6 @@ def test_qna_limit_requires_finished_cli(qna_app, monkeypatch, failure):
     wait(run, lambda: run.closed)
     assert responses[0][0] == (504 if failure == "timeout" else 502)
     assert len(calls()) == len(app.runner.runs) == 1 and not log.exists()
-    assert request(app, "POST", "/api/qna", body=body)[0] == 409
 
 
 def test_qna_detects_only_terminal_cli_limit_errors():
@@ -1009,14 +1029,15 @@ def test_qna_detects_only_terminal_cli_limit_errors():
     assert not cli.failed
 
 
-def test_qna_local_only(qna_app):
+@pytest.mark.parametrize("path", ["/api/qna", "/api/qna/receipt", "/api/qna/resend"])
+def test_qna_local_only(qna_app, path):
     app, _, log = qna_app
     app.remote_hosts = ("mobile.ts.net",)
     for headers in ({"Host": "mobile.ts.net"}, {"X-Forwarded-For": "127.0.0.1"}, {"Tailscale-User-Login": "x"},
                     {"Origin": f"http://127.0.0.1:{app.port}"}, {"Sec-Fetch-Site": "same-origin"}):
-        assert request(app, "POST", "/api/qna", body=QNA, headers=headers)[0] == 403
+        assert request(app, "POST", path, body=QNA, headers=headers)[0] == 403
     app.token = "secret"
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 401
+    assert request(app, "POST", path, body=QNA)[0] == 401
     assert not app.runner.runs and not log.exists()
 
 
@@ -1048,7 +1069,6 @@ def test_qna_no_retry_after_bad_receipt(qna_app, monkeypatch):
     monkeypatch.setenv("FAKE_LINK", DM_LINK.replace("/D", "/C"))
     assert request(app, "POST", "/api/qna", body=QNA)[:2] == (502, {"error": "delivery_uncertain"})
     app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     assert len(log.read_text().splitlines()) == 1
     ask, send = sorted(app.runner.runs.values(), key=lambda run: run.created)
     assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain" and send.status == "failed"
@@ -1070,7 +1090,7 @@ def pending_manual(qna_app, monkeypatch):
         wait(manual, lambda: manual.closed)
 
 
-def test_qna_waits_for_manual_and_rejects_duplicate(qna_app, pending_manual, monkeypatch):
+def test_qna_waits_for_manual_and_runs_both_submissions(qna_app, pending_manual, monkeypatch):
     app, _, log = qna_app
     waiting = threading.Event()
     original = app.runner.slot.wait
@@ -1094,8 +1114,9 @@ def test_qna_waits_for_manual_and_rejects_duplicate(qna_app, pending_manual, mon
         worker.join(5)
     assert not worker.is_alive()
     assert pending_manual.status == "cancelled"
-    assert sorted([responses[0][0], duplicate[0]]) in ([200, 409], [200, 200])
-    assert len(log.read_text().splitlines()) == 1
+    assert responses[0][0] == duplicate[0] == 200
+    assert responses[0][1]["ask_run"] != duplicate[1]["ask_run"]
+    assert len(log.read_text().splitlines()) == 2
 
 
 def test_qna_manual_wait_timeout(qna_app, pending_manual, monkeypatch):
@@ -1261,7 +1282,6 @@ def test_self_dm_receipt_write_failure_keeps_claim(qna_app, monkeypatch):
     send, = [run for run in app.runner.runs.values() if run.phase == "send"]
     assert send.closed and send.status == "failed"
     app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
     assert len(log.read_text().splitlines()) == 1
 
 
@@ -1652,7 +1672,7 @@ def test_slack_probe_cache_expires_and_is_per_agent(codex_app, monkeypatch):
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 @pytest.mark.parametrize("separator", [" ", "\n"])
-def test_qna_explicit_gui_request_shares_relay_claim(qna_app, monkeypatch, agent, separator):
+def test_qna_explicit_gui_request_is_independent(qna_app, monkeypatch, agent, separator):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     app.runner.set_agent_preferences(agent, "claude-sonnet-5-5" if agent == "claude" else "test-codex")
@@ -1671,9 +1691,16 @@ def test_qna_explicit_gui_request_shares_relay_claim(qna_app, monkeypatch, agent
         assert terminal.count("slack_read_thread #") == 2 and "Slack 원문 및 답글 조회 성공" in terminal
     assert run.thread_read and run.source is None and run.engine == agent
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": QNA["input"]})[0] == 409
-    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[1]["ask_run"] == run.id
-    assert len(log.read_text().splitlines()) == 1
+    relay = QNA | {"agent": agent}
+    result = request(app, "POST", "/api/qna", body=relay)[1]
+    assert result["ask_run"] != run.id
+    again = start(app, QNA["input"].replace("\n", separator))
+    with app.runner.slot:
+        assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
+    wait(again, lambda: not again.automation_pending)
+    assert again.thread_read and again.automation_result == "sent"
+    assert len({again.id, run.id, result["ask_run"]}) == 3
+    assert len(log.read_text().splitlines()) == 3
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
@@ -1783,7 +1810,6 @@ def test_qna_dm_source_only_sends_to_saved_owner(qna_app):
     assert not app.runner.runs and not log.exists()
     status, response, _ = request(app, "POST", "/api/qna", body=data)
     assert status == 200 and response["ask_run"] == response["compose_run"]
-    assert request(app, "POST", "/api/qna", body=data)[:2] == (200, response)
     assert json.loads((app.home.parent / "reads").read_text())["channel_id"] == "D1234567"
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": response["text"]}
 
@@ -2561,14 +2587,18 @@ def test_one_line_qna_strict(qna_app):
     assert not app.runner.runs and not log.exists()
 
 
-def test_one_line_qna_uncertain_stays_blocked(qna_app, monkeypatch):
+def test_one_line_qna_ignores_uncertain_relay(qna_app, monkeypatch):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_SKIP", "1")
     assert request(app, "POST", "/api/qna", body=QNA)[0] == 503
     app.runner.set_agent_preferences("codex", "test-codex")
     body = {"kind": "ask", "input": QNA["input"].replace("\n", " ")}
-    assert request(app, "POST", "/api/runs", body=body)[:2] == (409, {"error": "qna_pending_or_uncertain"})
-    assert len(app.runner.runs) == 1 and not log.exists()
+    monkeypatch.delenv("FAKE_SKIP")
+    run = start(app, body["input"])
+    with app.runner.slot:
+        assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
+    wait(run, lambda: not run.automation_pending)
+    assert run.automation_result == "sent" and len(log.read_text().splitlines()) == 1
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
@@ -2596,7 +2626,6 @@ def test_qna_retry_proven_failure_once(qna_app, monkeypatch, agent, legacy):
     monkeypatch.setenv("FAKE_QNA_BODY", '```json\n{"conclusion": "격리 DM입니다."}\n```')
     status, sent, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and sent["status"] == "sent" and "```" not in sent["text"]
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, sent)
     assert len(log.read_text().splitlines()) == 1
     if agent == "claude":
         args = calls()[0]
@@ -2616,7 +2645,6 @@ def test_qna_sending_failure_no_receipt_stays_blocked(qna_app, monkeypatch, agen
         raise RunError("another_run_active", 409)
     monkeypatch.setattr(app.runner, "send_slack", lose_receipt)
     assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (409, {"error": "qna_pending_or_uncertain"})
     assert not log.exists()
 
 
@@ -2631,8 +2659,8 @@ def test_qna_never_uses_stale_or_conflicting_failure(qna_app, monkeypatch, state
         row = app.runner.store.load()[0]
         app.runner.store.write({**row, "id": "f" * 12, "phase": "send", "parent": row["id"]})
     monkeypatch.delenv("FAKE_QNA_DENY")
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
-    assert not log.exists()
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 200
+    assert len(log.read_text().splitlines()) == 1
 
 
 def test_qna_fence_and_public_progress():
@@ -2680,7 +2708,7 @@ def test_qna_denied_reads_only_allow_owner_confirmation(qna_app, monkeypatch, ag
     monkeypatch.setenv("FAKE_QNA_BODY", "```json\n" + json.dumps(packet) + "\n```")
     body = QNA | {"agent": agent}
     status, sent, _ = request(app, "POST", "/api/qna", body=body)
-    assert status == 200 and request(app, "POST", "/api/qna", body=body)[:2] == (200, sent)
+    assert status == 200
     run = app.runner.runs[sent["ask_run"]]
     assert run.denials and run.thread_read and run.review_required and not run.coverage_checked
     assert run.result.startswith("[확인 필요]\n") and "**확인이 필요한 부분**" in run.result
@@ -2757,3 +2785,72 @@ def test_qna_verified_thread_no_conclusion_requests_confirmation(qna_app, monkey
     run = app.runner.runs[sent["ask_run"]]
     assert run.thread_read and run.review_required and not run.coverage_checked
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_each_submission_gets_a_new_delivery(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    body = dict(QNA, agent=agent)
+    # Unconfirmed delivery belongs only to the original operation, even for a four-field client.
+    monkeypatch.setenv("FAKE_NO_LINK", "1")
+    monkeypatch.setenv("FAKE_LINK", "bad")
+    assert request(app, "POST", "/api/qna", body=body)[0] == 502
+    monkeypatch.delenv("FAKE_NO_LINK")
+    monkeypatch.delenv("FAKE_LINK")
+    old = next(r for r in app.runner.runs.values() if r.phase == "run")
+    assert old.automation_result == "delivery_uncertain"
+    fresh = [request(app, "POST", "/api/qna", body=body)[1] for _ in range(2)]
+    assert fresh[0]["ask_run"] != fresh[1]["ask_run"] and old.automation_result == "delivery_uncertain"
+    other = "codex" if agent == "claude" else "claude"
+    app.runner.set_agent_preferences(other, "test-codex" if other == "codex" else "claude-sonnet-5-5")
+    for _ in range(2):
+        run = start(app, body["input"].replace("\n", " "))
+        with app.runner.slot:
+            assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 15)
+        wait(run, lambda: not run.automation_pending)
+        assert run.thread_read and run.engine == other and run.automation_result == "sent"
+    assert request(app, "POST", "/api/qna", body=body)[0] == 200
+    changed = body | {"agent": other, "input": body["input"].replace("\n", " ")}
+    assert request(app, "POST", "/api/qna", body=changed)[0] == 200
+    asks = [r for r in app.runner.runs.values() if r.phase == "run"]
+    assert len(asks) == len({r.qna_key for r in asks}) == len(log.read_text().splitlines()) == 7
+    assert all(len(r.summary()["sends"]) == 1 for r in asks)
+    assert all(json.loads(line)["target"] == "UME00001" for line in log.read_text().splitlines())
+
+
+def test_qna_rejects_client_operation_id(qna_app):
+    app, _, log = qna_app
+    for op in ("11111111111141118111111111111111", None, "", 1, [], "0"*32, "C1234567:1700000000.000001", "1111111111114111a11111111111111A"):
+        assert request(app, "POST", "/api/qna", body=QNA | {"operation_id":op})[0] == 400
+    assert not app.runner.runs and not log.exists()
+
+
+def test_qna_gui_and_relay_wait_in_order(qna_app, monkeypatch):
+    app, _, log = qna_app
+    app.runner.set_agent_preferences("codex", "test-codex")
+    waiting = [threading.Event(), threading.Event()]
+    original = app.runner.slot.wait
+
+    def observe(*args):
+        if app.runner.qna_queue:
+            waiting[len(app.runner.qna_queue) - 1].set()
+        return original(*args)
+
+    monkeypatch.setattr(app.runner.slot, "wait", observe)
+    responses = {}
+    with app.runner.qna_flow("codex"):
+        gui = threading.Thread(target=lambda: responses.update(gui=start(app, QNA["input"])))
+        relay = threading.Thread(target=lambda: responses.update(relay=request(app, "POST", "/api/qna", body=QNA)))
+        gui.start()
+        assert waiting[0].wait(5)
+        relay.start()
+        assert waiting[1].wait(5) and not log.exists()
+    gui.join(15)
+    relay.join(15)
+    assert responses["relay"][0] == 200
+    first = responses["gui"]
+    second = app.runner.runs[responses["relay"][1]["ask_run"]]
+    assert first.automation_result == second.automation_result == "sent"
+    assert first.finished < second.created and first.qna_key != second.qna_key
+    assert not app.runner.qna_queue and len(log.read_text().splitlines()) == 2
