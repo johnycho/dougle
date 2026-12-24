@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..slack_signature import matches_read
 from .base import AgentEvent, AgentRun
-from .slack import valid_read
+from .slack import catalog_topic, valid_read
 
 BIGQUERY_READ = "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly"
 TOOLBOX_READ = "mcp__bigquery-toolbox__execute_sql"
@@ -115,6 +115,7 @@ class ThreadRead:
         self.pending = set()
         self.ok = False
         self.incomplete = False
+        self.catalog_required = False
 
     def observe(self, event):
         if event.kind not in ("assistant", "user") or event.data.get("parent_tool_use_id"):
@@ -134,6 +135,7 @@ class ThreadRead:
                 channel, ts, _ = self.threads[0]
                 if part.get("is_error", False) is not False or not valid_read(part.get("content"), channel, ts):
                     self.incomplete = True
+                self.catalog_required |= catalog_topic(part.get("content"))
                 self.ok = not self.incomplete
 
 

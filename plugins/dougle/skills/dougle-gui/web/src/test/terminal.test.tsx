@@ -267,3 +267,23 @@ describe('복사 버튼', () => {
     expect(button.dataset.state).toBe('done');
   });
 });
+
+it('keeps a private review notice outside the edited Slack body and preview', async () => {
+  const id = 'aaaaaaaaaaaa';
+  stubFetch({
+    '/api/slack/destinations': { default: 'c', destinations: [
+      { id: 'c', type: 'channel', name: '외부' }, { id: 'me', type: 'user', self: true, name: '내 DM' }] },
+    [`/api/runs/${id}/slack-compose`]: { id, status: 'done', review_required: true,
+      result: '[확인 필요]\n안녕하세요, 확인한 내용 안내드립니다.\n확인해 주세요.\n\n**✦ dougle**' },
+  });
+  await act(async () => { render(<SendPanel runId={id} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
+  expect(screen.getByText(/본인 검토용 문안은/)).toBeTruthy();
+  const input = document.querySelector('textarea')!;
+  expect(input.value.startsWith('안녕하세요')).toBe(true);
+  fireEvent.change(input, { target: { value: input.value.replace('확인해 주세요.', '다시 확인해 주세요.') } });
+  expect(document.querySelector('.slack-lines')?.textContent).not.toContain('[확인 필요]');
+  expect((document.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(document.querySelector('input[value=c]')!);
+  fireEvent.click(document.querySelector('input[value=me]')!);
+  expect((document.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(false);
+});

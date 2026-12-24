@@ -134,7 +134,8 @@ def _ledger(home):
 
 def _result(ask, send, link):
     return {"status": "sent", "agent": ask.engine, "link": link, "text": ask.result,
-            "ask_run": ask.id, "compose_run": ask.id, "send_run": send.id}
+            "ask_run": ask.id, "compose_run": ask.id, "send_run": send.id,
+            **({"review_required": True} if ask.review_required else {})}
 
 
 def _pending_send(ask, send, destination, *, resend=False, manual=False):
@@ -390,9 +391,7 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                     if not ask.structured_reply or not reply.safe(text):
                         raise RunError("invalid_qna_body")
                     if ask.review_required:
-                        marker, _, draft = text.partition("\n")
-                        if (ask.coverage_checked or marker != "[확인 필요]" or not slack_signature.signed(draft)
-                                or reply.PRIVATE.search(draft)):
+                        if ask.coverage_checked or not reply.valid_review(text):
                             raise RunError("invalid_qna_body")
                     elif not ask.coverage_checked:
                         raise RunError("invalid_qna_body")

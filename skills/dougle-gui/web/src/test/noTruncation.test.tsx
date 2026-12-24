@@ -92,10 +92,14 @@ describe('잘림 없음', () => {
       send({ kind: 'approval_done', id: 'a', decision: 'deny' });
       send({ kind: 'question', id: 'b', question: 'private-question' });
       send({ kind: 'question_done', id: 'b', answer: 'private-answer' });
+      send({ kind: 'result', text: '[확인 필요]\n안녕하세요, 확인한 내용 안내드립니다.' });
       send({ kind: 'exit', status: 'done' });
       send({ kind: 'stderr', text: '자동화 · 내 DM을 보내지 않았습니다.' });
     });
     const steps = document.querySelector('.steps')!;
+    expect(document.querySelector('.answer')?.textContent).not.toContain('[확인 필요]');
+    expect(document.querySelector('.answer')?.textContent).toContain('안녕하세요');
+    expect(document.body.textContent).toContain('본인 검토용 문안입니다.');
     expect(steps.innerHTML).not.toContain('private-');
     expect(steps.textContent).toContain('Bash · git log → 거부');
     expect(steps.textContent).toContain('Read 로컬 지식');

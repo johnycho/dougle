@@ -80,62 +80,104 @@ function closesFence(line: string, fence: string) {
 
 // Infer missing indentation only between sibling items. A final paragraph has no
 // following sibling, so it stays outside the list unless explicitly indented.
-function listBoundary(line: string) {
+function listBoundary(line: string, indented = false) {
   const text = line.trim();
   return !text || fenceStart.test(text) || signatureLine(text)
     || /^(?:>|#{1,6}\s|\d+[.)]\s|\||[-*_]{3,}$)/.test(text)
-    || /^(\*{1,2}|__|`).+\1$/.test(text);
+    || (!indented && /^(\*{1,2}|__|`).+\1$/.test(text));
 }
 
-// Slack can flatten an entire numbered list when one item contains a hard break.
-// Join an item's explanation before rendering either clipboard format or the preview.
+// Only structural pipes split cells. Code and escaped pipes are cell content.
+function tableCells(line: string) {
+  const cells: string[] = [];
+  const source = line.trim();
+  let cell = '';
+  for (const [token] of source.matchAll(/\\.|`[^`]*`|[^\\`|]+|./g)) {
+    if (token === '|') {
+      cells.push(cell.trim());
+      cell = '';
+    } else {
+      cell += token.replace(/\\\|/g, '|');
+    }
+  }
+  if (!cells.length) return null;
+  if (source.startsWith('|')) cells.shift();
+  if (cell) cells.push(cell.trim());
+  return cells;
+}
+
+function tableAt(lines: string[], start: number) {
+  if (!lines[start].includes('|') || !/^[:|\s-]+$/.test(lines[start + 1] ?? '')) return;
+  const head = tableCells(lines[start]);
+  const rule = tableCells(lines[start + 1]);
+  if (!head?.length || rule?.length !== head.length || !rule.every(c => /^:?-+:?$/.test(c))) return;
+  const rows: string[][] = [];
+  let next = start + 2;
+  while (next < lines.length && !fenceStart.test(lines[next]) && !listItem(lines[next])) {
+    const row = tableCells(lines[next]);
+    if (!row || row.length > head.length) break;
+    rows.push(row);
+    next++;
+  }
+  return { head, rule, rows, next };
+}
+
+function tableHtml({ head, rule, rows }: NonNullable<ReturnType<typeof tableAt>>) {
+  const row = (cells: string[], tag: 'th' | 'td') => '<tr>' + rule.map((marker, i) => {
+    const align = marker.endsWith(':') ? marker.startsWith(':') ? 'center' : 'right' : marker.startsWith(':') ? 'left' : '';
+    return '<' + tag + (align ? ' align="' + align + '"' : '') + '>' + inline(cells[i] ?? '') + '</' + tag + '>';
+  }).join('') + '</tr>';
+  return '<table><thead>' + row(head, 'th') + '</thead><tbody>' + rows.map(r => row(r, 'td')).join('') + '</tbody></table>';
+}
+
+// Work on display lines only. Keep the connector's Markdown untouched.
 function messageLines(text: string, widths?: Map<number, number>) {
-  const lines = text.split('\n');
-  const result: string[] = [];
+  const lines = text.split(/\r?\n/);
+  const tables = new Map<number, NonNullable<ReturnType<typeof tableAt>>>();
+  const verbatim = new Set<number>();
   for (let i = 0; i < lines.length; i++) {
     const fence = lines[i].match(fenceStart)?.[1];
     if (fence) {
-      result.push(lines[i]);
+      verbatim.add(i);
       while (++i < lines.length) {
-        result.push(lines[i]);
+        verbatim.add(i);
         if (closesFence(lines[i], fence)) break;
       }
       continue;
     }
+    const table = tableAt(lines, i);
+    if (table) {
+      tables.set(i, table);
+      for (; i < table.next; i++) verbatim.add(i);
+      i--;
+      continue;
+    }
     const item = listItem(lines[i]);
-    if (!item) { result.push(lines[i]); continue; }
+    if (!item) continue;
     const { depth, number } = item;
     if (widths && number) widths.set(depth, Math.max(widths.get(depth) ?? 0, number.length));
     let end = i + 1;
-    while (end < lines.length && !listItem(lines[end]) && !listBoundary(lines[end])) end++;
+    while (end < lines.length && !listItem(lines[end]) && !listBoundary(lines[end]) && !tableAt(lines, end)) end++;
     const next = end < lines.length ? listItem(lines[end]) : null;
-    const siblings = next?.depth === depth && Boolean(next.number) === Boolean(number);
-    let line = lines[i];
-    while (i + 1 < end && (siblings || spaces(lines[i + 1].match(/^[ \t]*/)![0]).length >= depth + 2)) {
-      line = line.trimEnd() + ' ' + lines[++i].trimStart();
+    if (next?.depth === depth && Boolean(next.number) === Boolean(number)) {
+      for (let j = i + 1; j < end; j++) {
+        if (spaces(lines[j].match(/^[ \t]*/)![0]).length < depth + 2) {
+          lines[j] = ' '.repeat(depth + 2) + lines[j].trimStart();
+        }
+      }
     }
-    result.push(line);
   }
-  return result;
+  return { lines, tables, verbatim };
 }
 
 // Markdown readers need real list markers and unescaped line breaks at list boundaries.
 // Keep hard breaks between ordinary lines so paragraphs retain their spacing.
 export function slackPasteText(text: string): string {
-  let fence = '';
-  const code: boolean[] = [];
+  const { lines: source, verbatim } = messageLines(text);
   const items = new Set<number>();
-  // Markdown children must start at least as far in as the parent's content.
   const levels: { depth: number; content: number }[] = [];
-  const lines = messageLines(text).map((line, i) => {
-    if (fence) {
-      code.push(true);
-      if (closesFence(line, fence)) fence = '';
-      return line;
-    }
-    fence = line.match(fenceStart)?.[1] ?? '';
-    code.push(!!fence);
-    if (fence) return line;
+  const lines = source.map((line, i) => {
+    if (verbatim.has(i)) return line;
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m) return m[1] ? `**${m[1].replace(/^\*\*|\*\*$/g, '')}**` : line;
     if (!items.has(i - 1)) levels.length = 0;
@@ -152,7 +194,7 @@ export function slackPasteText(text: string): string {
     const depth = spaces(line.match(/^[ \t]*/)![0]).length;
     while (levels.length && depth < levels[levels.length - 1].depth + 2) levels.pop();
     const parent = levels[levels.length - 1];
-    if (parent && !listBoundary(line)) {
+    if (parent && !listBoundary(line, true)) {
       items.add(i);
       return ' '.repeat(Math.max(depth, parent.content)) + line.trimStart();
     }
@@ -160,25 +202,26 @@ export function slackPasteText(text: string): string {
     if (m) return m[1] + m[2] + '\\' + m[3] + ' ' + m[4];
     return line;
   });
-  const blank = (i: number) => !code[i] && !lines[i].trim();
+  const blank = (i: number) => !verbatim.has(i) && !lines[i].trim();
   const quote = (i: number) => /^\s*>/.test(lines[i]);
   // A blank line between two text lines (neither code nor a quotation) becomes a hard-break line.
   const filled = lines.map((line, i) => {
     if (!blank(i)) return line;
     let a = i - 1; while (a >= 0 && blank(a)) a--;
     let b = i + 1; while (b < lines.length && blank(b)) b++;
-    if (a < 0 || b >= lines.length || items.has(a) || items.has(b) || code[a] || code[b] || quote(a) || quote(b)) return line;
+    if (a < 0 || b >= lines.length || signatureLine(lines[b]) || items.has(a) || items.has(b) || verbatim.has(a) || verbatim.has(b) || quote(a) || quote(b)) return line;
     return '\\';
   });
   return filled.map((line, i) => {
     const next = filled[i + 1];
     if (items.has(i + 1)) {
       // A list starting above one cannot interrupt a Markdown paragraph.
-      if (!items.has(i) && line.trim() && !code[i] && !quote(i) && /^\s*(?!1\.)\d+\./.test(next)) return line + '\n';
+      if (!items.has(i) && line.trim() && !verbatim.has(i) && !quote(i) && /^\s*(?!1\.)\d+\./.test(next)) return line + '\n';
       return line;
     }
-    if (items.has(i) && next?.trim() && !code[i + 1] && !quote(i + 1)) return line + '\n';
-    if (code[i] || next === undefined || !line.trim() || !next.trim() || code[i + 1] || /\\$/.test(line)
+    if (next && signatureLine(next)) return line;
+    if (items.has(i) && next?.trim() && !verbatim.has(i + 1) && !quote(i + 1)) return line + '\n';
+    if (verbatim.has(i) || next === undefined || !line.trim() || !next.trim() || verbatim.has(i + 1) || /\\$/.test(line)
       || (/^\s*>/.test(next) && !/^\s*>/.test(line))) {
       return line;
     }
@@ -187,19 +230,20 @@ export function slackPasteText(text: string): string {
 }
 
 // Preview and rich-text copy share the same nested lists and explicit numbering.
-function clipboardList(lines: string[], start: number, widths?: Map<number, number>) {
+function clipboardList(lines: string[], start: number, verbatim: Set<number>, widths?: Map<number, number>) {
   const levels: { depth: number; tag: string; next: number }[] = [];
   let html = '';
   const close = () => { html += '</li></' + levels.pop()!.tag + '>'; };
   let i = start;
-  for (; i < lines.length; i++) {
+  for (; i < lines.length && !verbatim.has(i); i++) {
     const match = listItem(lines[i]);
     const depth = match?.depth ?? spaces(lines[i].match(/^[ \t]*/)![0]).length;
     if (!match) {
-      if (depth < levels[0].depth + 2 || listBoundary(lines[i])) break;
+      if (depth < levels[0].depth + 2 || listBoundary(lines[i], true)) break;
+      const afterChild = depth < levels[levels.length - 1].depth + 2;
       while (depth < levels[levels.length - 1].depth + 2) close();
       // A parent explanation following a nested list stays after that list.
-      html += ' ' + inline(lines[i].trim());
+      html += (afterChild ? '' : '<br>') + inline(lines[i].trim());
       continue;
     }
     const tag = match.number ? 'ol' : 'ul';
@@ -218,7 +262,7 @@ function clipboardList(lines: string[], start: number, widths?: Map<number, numb
       html += '<' + tag + first + padding + '><li>';
       levels.push({ depth, tag, next: number + 1 });
     }
-    html += itemHtml(match.body);
+    html += itemHtml(match.body.trimEnd());
   }
   while (levels.length) close();
   return { html, next: i };
@@ -229,9 +273,15 @@ export const slackPasteHtml = (text: string) => messageHtml(text);
 export const slackPreviewHtml = (text: string) => messageHtml(text, new Map());
 
 function messageHtml(text: string, widths?: Map<number, number>): string {
-  const lines = messageLines(text, widths);
+  const { lines, tables, verbatim } = messageLines(text, widths);
   const parts: { html: string; block?: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
+    const table = tables.get(i);
+    if (table) {
+      parts.push({ html: tableHtml(table), block: true });
+      i = table.next - 1;
+      continue;
+    }
     const line = lines[i];
     const fence = line.match(fenceStart)?.[1];
     if (fence) {
@@ -243,7 +293,7 @@ function messageHtml(text: string, widths?: Map<number, number>): string {
     let m = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
     if (m && m[1]) { parts.push({ html: `<strong>${inline(m[1].replace(/^\*\*|\*\*$/g, ''))}</strong>` }); continue; }
     if (listItem(line)) {
-      const list = clipboardList(lines, i, widths);
+      const list = clipboardList(lines, i, verbatim, widths);
       parts.push({ html: list.html, block: true });
       i = list.next - 1;
       continue;

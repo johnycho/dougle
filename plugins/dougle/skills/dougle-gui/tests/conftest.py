@@ -189,6 +189,11 @@ if "아래 Slack 문의 글에" in prompt and "무인 자동 Q&A" in args[args.i
              "thread_ts": "1700000000.000002" if mode == "wrong" else "1700000000.000001"}}}}]}}}})
         out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "read",
              "is_error": mode == "error", "content": mode or "합성 원문과 댓글"}}]}}}})
+for i, (sql, error) in enumerate(json.loads(os.getenv("FAKE_SQL_EVENTS", "[]"))):
+    out({{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":str(i),
+        "name":"mcp__bigquery-toolbox__execute_sql","input":{{"sql":sql}}}}]}}}})
+    out({{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":str(i),
+        "is_error":bool(error),"content":error or "hidden-result"}}]}}}})
 if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
     packet = os.getenv("FAKE_QNA_BODY", json.dumps({{"conclusion": "격리 DM입니다."}}))
     out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": packet}}]}}}})

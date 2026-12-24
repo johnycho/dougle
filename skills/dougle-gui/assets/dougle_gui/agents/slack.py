@@ -382,6 +382,13 @@ def read_origin(args):
         return next(iter(threads(urls[0])), None)
 
 
+def catalog_topic(content):
+    # Keep only an intent bit for the requested thread, never its body.
+    text = json.dumps(content, ensure_ascii=False)
+    return bool(re.search(r"information[._ -]*schema|schemata|\b(?:datasets?|schemas?|tables?|columns?|metadata)\b|"
+                          r"스키마|메타\s*데이터|데이터\s*셋|데이터\s*세트|테이블|컬럼|열\s*이름|접근\s*권한", text, re.I))
+
+
 class Reader:
     """One question's live catalog. Only the GUI has access to the unrestricted MCP transport."""
 
@@ -389,6 +396,7 @@ class Reader:
         self.process = None
         self.entries = {}
         self.completed = set()
+        self.catalog_topics = set()
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
 
@@ -437,6 +445,8 @@ class Reader:
                     pages, complete = read_pages(self.process, call, spec["inputSchema"], args, origin)
                     if complete:
                         self.completed.add(origin)
+                        if catalog_topic(pages):
+                            self.catalog_topics.add(origin)
                     return {"content": [{"type": "text", "text": json.dumps(page, ensure_ascii=False)}
                                         for page in pages]}
                 result = rpc(self.process, 12, "mcpServer/tool/call", {**call, "arguments": args})

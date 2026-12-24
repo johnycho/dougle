@@ -63,6 +63,9 @@ conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. sections�
 각 문자열은 한 줄로 쓰세요.
 예시 문구를 복사하지 마세요. 인사, Markdown 제목 장식, 불릿, 번호, 서명은 GUI가 붙이므로 값에 쓰지 마세요.
 발송 안내나 JSON 밖의 설명을 넣지 마세요.
+같은 연결에서 업무 조회에 성공하고 모든 필수 근거가 확인되어 실패한 목록 조회만 부가 탐색일 때에만
+JSON에 "auxiliary_catalog_only":true를 추가하세요. 목록이 질문 대상이거나 미확인 사실이 있으면 생략하세요.
+미확인 항목은 마지막 ‘확인이 필요한 부분’ 섹션에 모으고 별도 상태 표식을 쓰지 마세요.
 다른 스킬의 완성 문안·서명 출력 지침보다 이 출력 형식을 우선하세요. 직접 전송하지 마세요.
 조사 실패 등으로 답변할 수 없으면 {"unavailable":true}만 반환하세요.
 """
@@ -116,10 +119,19 @@ def _object(pairs):
     return obj
 
 
+LEGACY_MARK = "[확인 필요]\n"
+STATUS_MARK = re.compile(r"\[\s*(?:확인\s*필요|검토\s*(?:필요|중|전용)|본인\s*검토용|초안|검증\s*완료|전송\s*완료)\s*\]")
+
+
+def valid_review(text):
+    return (text.startswith(_reply_format()[1] + "\n") and safe(text)
+            and not STATUS_MARK.search(text) and not PRIVATE.search(text))
+
+
 def _line(value, *, title=False):
     if not isinstance(value, str):
         raise ValueError
-    if INTERNAL_MATERIAL.search(value) or "✦" in value:
+    if INTERNAL_MATERIAL.search(value) or "✦" in value or STATUS_MARK.search(value):
         raise Incomplete("unsafe", _topic(value))
     if not value.isprintable():
         raise ValueError
@@ -909,6 +921,19 @@ def _packet(raw):
     return data
 
 
+def evidence_packet(raw):
+    """Separate the provider's evidence declaration from the strictly rendered message."""
+    data = _packet(raw)
+    auxiliary = data.pop("auxiliary_catalog_only", None)
+    sections = data.get("sections", [])
+    if not isinstance(sections, list):
+        raise ValueError
+    open_item = any(isinstance(section, dict) and section.get("title") == CONFIRMATION_TITLE for section in sections)
+    text = json.dumps(data, ensure_ascii=False)
+    unresolved = re.search(r"미확인|확인.{0,8}(?:필요|어렵|못|않|없|해야)|미확정|불명확|추정|확정.{0,6}어렵", text)
+    return text, open_item, bool(auxiliary is True and data.get("required_facts") and not open_item and not unresolved)
+
+
 def unavailable(raw):
     data = _packet(raw)
     return data.keys() == {"unavailable"} and data["unavailable"] is True
@@ -954,7 +979,6 @@ def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
         raise Incomplete("missing", _topic(" ".join(assertions)), missing_fact="required_facts")
     if review:
         _check_review(titles, assertions, facts, source)
-        parts[0] = "[확인 필요]\n" + parts[0]
     else:
         _cover(parts, assertions, facts, source)
     text = "\n\n".join([*parts, slack_signature.SIGNATURE])
@@ -980,22 +1004,22 @@ def confirmation_request(reason="general"):
     return private_confirmation(json.dumps(packet))
 
 
-def private_confirmation(raw):
+def private_confirmation(raw, *, source="", strict=True):
     """Require ordinary coverage plus the stricter private-review checks and a final open question."""
     data = _packet(raw)
-    text = render(raw, checked=True)
+    text = render(raw, source=source, checked=True)
     sections = data.get("sections")
-    if (not sections or sections[-1]["title"] != CONFIRMATION_TITLE or sections[-1]["type"] != "bullets"
+    if (not sections or sections[-1]["title"] != CONFIRMATION_TITLE or (strict and sections[-1]["type"] != "bullets")
             or any(item["title"] == CONFIRMATION_TITLE for item in sections[:-1])
             or "**추가 확인 사항**" in text):
         raise Incomplete("unverified")
-    for question in sections[-1]["items"]:
+    for question in sections[-1]["items"] if strict else ():
         if (not re.search(r"(?:확인해야 합니다|확인이 필요합니다|확인되지 않았습니다|알려 주세요|확인해 주세요|"
-                          r"확인할 수 없습니다|확인하기 어렵습니다|확인 부탁드립니다|알려 주시겠어요)[.?]$", question)
+                          r"확인할 수 없습니다|확인하기 어렵습니다|확인 부탁드립니다|알려 주시겠어요|확인이 필요해요|확인해 주시겠어요|확인되지 않습니다|확인할 수 있는지 알려 주세요)[.?]$", question)
                 or re.search(r"[.!?]\s|가능합니다|불가능합니다|확정됐습니다|입니다[.,]|처리됐습니다", question)):
             raise Incomplete("unverified")
-    reviewed = review_draft(raw)
-    if (reviewed != "[확인 필요]\n" + text or not safe(reviewed) or PRIVATE.search(reviewed)
+    reviewed = review_draft(raw, source=source)
+    if (reviewed != text or not safe(reviewed) or PRIVATE.search(reviewed)
             or re.search(r"비밀|토큰|비밀번호|접근 키|인증번호|[A-Za-z0-9_-]{24,}", reviewed)):
         raise Incomplete("unsafe")
     return reviewed

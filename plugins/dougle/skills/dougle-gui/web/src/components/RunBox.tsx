@@ -5,13 +5,14 @@ import { KIND_LABEL, PHASE_LABEL, STATUS_ICON, STATUS_LABEL } from '../lib/label
 import { refreshActive } from '../lib/runs';
 import type { Run, SendRecord } from '../lib/types';
 import { acceptView, Investigation, type AskView } from './Investigation';
-import { SlackBar } from './SlackSend';
+import { reviewBody, SlackBar } from './SlackSend';
 import { Terminal, type Step } from './Terminal';
 import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip } from './ui';
 
 // The events the run stream sends, as far as the box reads them.
 interface RunEvent {
   structured_reply?: boolean;
+  review_required?: boolean;
   summary?: string;
   scene?: unknown;
   kind: string;
@@ -96,7 +97,7 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
     denials: null as RunEvent['denials'] | null,
     // A run can go on for several turns (a background task starts new ones), so each finished turn's answer stays
     // as its own block and the turn in progress shows its latest text below them.
-    turns: [] as { text: string; at?: number }[], live: null as { text: string; at?: number } | null, meta: '',
+    turns: [] as { text: string; at?: number }[], live: null as { text: string; at?: number } | null, meta: '', review: false,
     answerErrors: [] as Err[], endNotice: '', cancelDisabled: false,
     // A finished ask can be sent to Slack; what was sent (from the run record and its events) shows under the answer.
     sends: [] as SendRecord[], seenSends: new Set<string>(), slackKey: 0,
@@ -191,7 +192,9 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
       else if (event.kind === 'slack_send' || event.kind === 'slack_send_uncertain') addSend(event as SendRecord);
       else if (event.kind === 'result') {
         answerChanged();
-        const text = event.text || (m.live && m.live.text) || '';
+        const original = event.text || (m.live && m.live.text) || '';
+        const text = event.structured_reply || event.review_required ? reviewBody(original) : original;
+        m.review = !!event.review_required || original !== text;
         if (text) m.turns.push({ text, at: event.at || (m.live ? m.live.at : undefined) });
         m.live = null;
         const meta: string[] = [];
@@ -288,6 +291,7 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
       <div className="denials">{m.denials ? (
         <div className="notice warn">실행하지 못한 도구가 있습니다. 다음 중 하나에 해당합니다.<ul className="hint-list"><li>승인 카드에서 거부했습니다.</li><li>공유 준비 단계라서 원격에 쓰는 명령을 막았습니다.</li><li>허용 목록에 없는 도구입니다.</li></ul>자주 쓰는 도구는 <code>dougle-gui --allow-tool &lt;규칙&gt;</code> 으로 미리 허용할 수 있습니다.<ul>{m.denials.map((d, i) => <li key={i}><code>{d.tool}</code>{` ${d.detail}`}</li>)}</ul></div>
       ) : null}</div>
+      {m.review || run?.review_required ? <p className="notice warn" role="status">확인 필요 · 본인 검토용 문안입니다.</p> : null}
       <div className="answer">
         {m.endNotice && !m.turns.length && !m.live ? <div className="notice bad">{m.endNotice}</div> : <>
           {m.turns.map((t, i) => block(t.text, t.at, '', `t${i}`))}
@@ -297,7 +301,7 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
         </>}
       </div>
       {view && <Investigation view={view} />}
-      <div className="slack-send">{slackShown ? <SlackBar snapshot={view?.latest} key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
+      <div className="slack-send">{slackShown ? <SlackBar review={m.review || run?.review_required} snapshot={view?.latest} key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
     </div>
   );
 }

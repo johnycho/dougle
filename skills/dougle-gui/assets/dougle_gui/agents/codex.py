@@ -141,11 +141,11 @@ class CodexAdapter:
                     yield AgentEvent("result", {"is_error": True})
                     return
                 elif method == "item/tool/call":
-                    if interaction.get("structured_reply"):
+                    if interaction.get("question") or interaction.get("structured_reply"):
                         yield AgentEvent("tool", {"id": f"dynamic:{request_id}", "name": params.get("tool"),
                                                   "input": params.get("arguments")})
                     reply = github.invoke(params.get("tool"), params.get("arguments"), interaction, approve)
-                    if interaction.get("structured_reply"):
+                    if interaction.get("question") or interaction.get("structured_reply"):
                         yield AgentEvent("tool_end", {"id": f"dynamic:{request_id}", "ok": reply["success"]})
                 else:
                     reply = self._interaction(method, params, approve, question, policy != "never")
@@ -283,8 +283,9 @@ class CodexAdapter:
                     result = item.get("result")
                     failed = (item.get("status") != "completed" or item.get("error")
                               or item.get("exitCode") not in (None, 0)
-                              or isinstance(result, dict) and result.get("isError"))
-                    yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed,
+                              or isinstance(result, dict) and (result.get("isError") or result.get("is_error") or result.get("error")))
+                    yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed, "name": item.get("tool"),
+                        "receipt": bool(isinstance(result, dict) and (result.get("content") or result.get("structuredContent"))),
                         "error": (item.get("error") or item.get("aggregatedOutput") or result) if failed else None})
                 if item.get("type") == "agentMessage":
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
@@ -297,7 +298,8 @@ class CodexAdapter:
                 if item.get("type") == "commandExecution":
                     yield AgentEvent("tool", {"id": item.get("id"), "name": "Bash", "input": {"command": item.get("command", "")}})
                 elif item.get("type") == "mcpToolCall":
-                    yield AgentEvent("tool", {"id": item.get("id"), "name": item.get("tool", "MCP"), "input": item.get("arguments")})
+                    yield AgentEvent("tool", {"id": item.get("id"), "name": item.get("tool", "MCP"),
+                                              "server": item.get("server"), "input": item.get("arguments")})
             elif method == "turn/completed":
                 completed = params.get("turn") or {}
                 if turn and completed.get("id") == turn:
@@ -308,6 +310,7 @@ class CodexAdapter:
                                 "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
                             return
                         interaction["thread_read"] = bool(required)
+                        interaction["catalog_required"] = bool(required.keys() & reader.catalog_topics)
                     if interaction["confirm"] and not interaction.get("published"):
                         yield AgentEvent("result", {"is_error": True, "session_id": thread,
                             "result": "승인한 브랜치와 커밋의 게시 결과를 확인하지 못했습니다. 다시 시도하기 전에 원격 상태를 확인해 주세요."})

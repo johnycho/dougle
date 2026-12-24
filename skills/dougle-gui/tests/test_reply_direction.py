@@ -267,7 +267,7 @@ def test_review_marks_missing_draft_without_restoring_unverified_facts():
     with pytest.raises(reply.Incomplete, match="unverified"):
         reply.render(raw, source=source, checked=True)
     text = reply.review_draft(raw, source=source)
-    assert text.startswith("[확인 필요]\n안녕하세요")
+    assert text.startswith("안녕하세요")
     assert reply.safe(text) and text.count("✦ dougle") == 1
     assert "예약 내역" in text and "300원" not in text and source not in text
 
@@ -296,7 +296,7 @@ def test_missing_does_not_hide_invalid_unsafe_or_conflicting_content(packet):
 ])
 def test_review_allows_missing_event_but_rejects_changed_event(source, before, after):
     raw = json.dumps({"conclusion": "추가 확인이 필요합니다."})
-    assert reply.review_draft(raw, source=source).startswith("[확인 필요]")
+    assert reply.review_draft(raw, source=source).startswith("안녕하세요")
     with pytest.raises(ValueError):
         reply.review_draft(json.dumps({"conclusion": source.replace(before, after)}), source=source)
 
