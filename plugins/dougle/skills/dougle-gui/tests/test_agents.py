@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -231,22 +232,27 @@ if ("이 대화에 다른 질문과 답변" not in prompt and ("READ_TEST" in pr
 if "무인 자동 Q&A" in prompt:
     assert "최종 문안만" in prompt
     assert setup["method"] == "thread/start" and turn["params"]["input"][1]["name"] == "dougle-ask"
-    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "필수 근거가 부족하면 unavailable" in prompt
+    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "확인할 부분은 별도로 구분하세요" in prompt
     assert "mcp_servers.dougle_gui.env" not in config["config"]
     assert policy["granular"]["sandbox_approval"] is False
     reply = ask("item/tool/requestUserInput", questions=[{"id": "x", "question": "확인해 주세요."}])
     assert reply["result"]["answers"] == {}
+    if os.getenv("FAKE_DENIED_READ"):
+        decision = ask("item/commandExecution/requestApproval", command="git -C /example show HEAD:src/example.kt", cwd=config["cwd"])
+        assert decision["result"]["decision"] == "decline"
     if os.getenv("FAKE_QNA_DENY"):
         decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
         assert decision["result"]["decision"] == "decline"
-if os.getenv("FAKE_PROGRESS"):
+if os.getenv("FAKE_PROGRESS") and setup["method"] == "thread/start":
+    send(method="item/completed", params={"threadId": thread, "turnId": "turn",
+         "item": {"type": "agentMessage", "text": "지시서 삭제 조건을 코드와 데이터에서 확인하겠습니다.", "phase": "commentary"}})
     items = [{"type": "commandExecution", "id": "private-a", "command": "/bin/zsh -lc 'rg private-secret /Users/private-me'"},
              {"type": "mcpToolCall", "id": "private-b", "tool": "execute_sql", "arguments": {"sql": "SELECT private-id"}}]
     for item in items:
         send(method="item/started", params={"threadId": thread, "turnId": "turn", "item": item})
     for item in reversed(items):
         send(method="item/completed", params={"threadId": thread, "turnId": "turn",
-             "item": dict(item, status="completed", result={"isError": item is items[1], "content": "private-result"})})
+             "item": dict(item, status="completed", result={"isError": item is items[1], "content": "private-result timed out"})})
 if "AUTO_TEST" in prompt:
     assert ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])["result"]["decision"] == "accept"
     assert ask("item/commandExecution/requestApproval", command="echo network", cwd=config["cwd"],
@@ -840,7 +846,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     assert response["ask_run"] == response["compose_run"] and len(app.runner.runs) == 2
     assert request(app, "GET", "/api/gui/instance")[1]["qna_single_ask"] is True
     assert not manual.exists()
-    assert "git fetch나 복합 셸" in reply_prompts[0] and "필수 근거가 부족하면 unavailable" in reply_prompts[0]
+    assert "git fetch나 복합 셸" in reply_prompts[0] and "확인할 부분은 별도로 구분하세요" in reply_prompts[0]
     assert response["agent"] == agent
     assert response["text"] == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
@@ -1656,6 +1662,8 @@ def test_qna_explicit_gui_request_shares_relay_claim(qna_app, monkeypatch, agent
         assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
     terminal = json.dumps(run.events, ensure_ascii=False)
     assert "private-" not in terminal and "합성 원문" not in terminal
+    assert "지시서 삭제 조건" in terminal and "지시서 삭제 조건" not in run.result
+    assert "조회 제한 시간을 초과했습니다" in terminal
     if agent == "codex":
         assert terminal.count("Bash #1") == 2 and "rg · 파일 검색 성공" in terminal
         assert "execute_sql #2 · DB 쿼리 실행 실패" in terminal
@@ -2096,7 +2104,6 @@ def test_reply_diagnostics_expose_only_the_known_codes():
 @pytest.mark.parametrize(("packet", "code"), [
     ({"conclusion": "발급 후 24시간 유효합니다.", "required_facts": ["발급 후 12시간 유효합니다."]},
      "qna_reply_conflict_duration"),
-    ({"unavailable": True}, "qna_reply_unverified_general"),
     ({"conclusion": "가능합니다.", "required_facts": ["secret_marker@example.com에 권한을 요청해 주세요."]},
      "qna_reply_unsafe_permission"),
     ({"conclusion": [], "secret_marker": "qna_reply_conflict_duration"}, "qna_reply_invalid_general"),
@@ -2562,3 +2569,191 @@ def test_one_line_qna_uncertain_stays_blocked(qna_app, monkeypatch):
     body = {"kind": "ask", "input": QNA["input"].replace("\n", " ")}
     assert request(app, "POST", "/api/runs", body=body)[:2] == (409, {"error": "qna_pending_or_uncertain"})
     assert len(app.runner.runs) == 1 and not log.exists()
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("legacy", [True, False])
+def test_qna_retry_proven_failure_once(qna_app, monkeypatch, agent, legacy):
+    app, calls, log = qna_app
+    body = QNA | {"agent": agent}
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_QNA_DENY", "1")
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "qna_permission_denied"})
+    assert not log.exists()
+    if legacy:
+        old = app.runner.store.load()[0]
+        old["events"] = [e for e in old["events"] if e.get("name") not in ("확인 요청 예시 · 미전송", "다음 조치")]
+        app.runner.store.write(old)
+        # Multiple historical attempts with a prior CLI success but a terminal permission denial.
+        for index in (1, 2):
+            key = str(index) * 12
+            app.runner.store.write({**old, "id": key, "root": key, "created": old["created"] - index,
+                "automation_result": None if index == 2 else "not_sent",
+                "events": old["events"][:-1] if index == 2 else old["events"]})
+        with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
+            db.execute("ALTER TABLE requests DROP COLUMN state")
+    monkeypatch.delenv("FAKE_QNA_DENY")
+    monkeypatch.setenv("FAKE_QNA_BODY", '```json\n{"conclusion": "격리 DM입니다."}\n```')
+    status, sent, _ = request(app, "POST", "/api/qna", body=body)
+    assert status == 200 and sent["status"] == "sent" and "```" not in sent["text"]
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (200, sent)
+    assert len(log.read_text().splitlines()) == 1
+    if agent == "claude":
+        args = calls()[0]
+        allowed = args[args.index("--allowedTools") + 1].split(",")
+        assert "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly" in allowed
+        assert "mcp__bigquery-toolbox__execute_sql" not in allowed
+        assert "git -C" in args[args.index("--append-system-prompt") + 1]
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_sending_failure_no_receipt_stays_blocked(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    body = QNA | {"agent": agent}
+    def lose_receipt(*args, **kwargs):
+        with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
+            assert db.execute("SELECT state FROM requests").fetchone() == ("sending",)
+        raise RunError("another_run_active", 409)
+    monkeypatch.setattr(app.runner, "send_slack", lose_receipt)
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
+    assert request(app, "POST", "/api/qna", body=body)[:2] == (409, {"error": "qna_pending_or_uncertain"})
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("state", ["active", None])
+def test_qna_never_uses_stale_or_conflicting_failure(qna_app, monkeypatch, state):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_DENY", "1")
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 502
+    with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
+        db.execute("UPDATE requests SET state=?", (state,))
+    if state is None:
+        row = app.runner.store.load()[0]
+        app.runner.store.write({**row, "id": "f" * 12, "phase": "send", "parent": row["id"]})
+    monkeypatch.delenv("FAKE_QNA_DENY")
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 409
+    assert not log.exists()
+
+
+def test_qna_fence_and_public_progress():
+    from dougle_gui.reply_progress import command_summary, public_step, reason
+    packet = '{"conclusion":"신청 가능합니다."}'
+    assert reply.render("```\r\n" + packet + "\r\n```") == reply.render(packet)
+    for invalid in ("본문\n```json\n" + packet + "\n```", "```json\n" + packet + "\n```\n뒤",
+                    "```json\n" + packet + "\n```\n" * 2, "```json\n본문\n```", packet + packet):
+        with pytest.raises(ValueError):
+            reply.render(invalid)
+    for sentence in ("지시서 삭제 조건을 코드와 데이터에서 확인하겠습니다.", "피킹 중 적치 가능 여부를 확인하고 있습니다.",
+                     "입하확정 이후 과입고가 가능한지 확인하고 있습니다.", "소비기한별 분할 검수 조건을 검토합니다."):
+        assert public_step("[공개 진행] " + sentence) == public_step(sentence, codex=True) == sentence
+        assert public_step(sentence) is None
+    for unsafe in ('{"conclusion":"지시서 삭제 조건을 확인합니다."}', '담당자 김철수님 권한 확인', '토큰을 확인합니다.'):
+        assert public_step("[공개 진행] " + unsafe) is None
+    assert "cd && git cat-file" in command_summary("cd /private-secret && git cat-file -e secret")
+    assert "private" not in command_summary("git -C /private-secret show HEAD:private")
+    assert "경로" in reason("No such file or directory: private")
+    assert "권한" in reason("무인 자동 Q&A에서는 추가 권한을 허용하지 않습니다.")
+
+
+def test_qna_toolbox_requires_explicit_readonly(tmp_path, monkeypatch):
+    from dougle_gui.agents.claude import readonly_toolbox
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    config = tmp_path / ".claude.json"
+    valid = {"command": "toolbox", "args": ["--prebuilt", "bigquery", "--stdio"],
+             "env": {"BIGQUERY_WRITE_MODE": "blocked"}}
+    for change in ({}, {"args": []}, {"command": "shell"}, {"env": {}}, {"env": {"BIGQUERY_WRITE_MODE": "allowed"}}):
+        config.write_text(json.dumps({"mcpServers": {"bigquery-toolbox": valid | change}}))
+        assert bool(readonly_toolbox()) == (not change)
+
+
+@pytest.mark.parametrize("agent,mode", [("codex", "git"), ("claude", "git"), ("claude", "db")])
+@pytest.mark.parametrize("detailed", [True, False])
+def test_qna_denied_reads_only_allow_owner_confirmation(qna_app, monkeypatch, agent, mode, detailed):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_DENIED_READ", mode)
+    conclusion = "지시서 삭제 방법을 문의해 주셨습니다."
+    issue = "삭제하려는 지시서의 현재 상태를 알려 주세요."
+    packet = {"conclusion": conclusion, "required_facts": [conclusion, issue], "sections": [
+        {"title": "확인이 필요한 부분", "type": "bullets", "items": [issue]}]} if detailed else {
+            "conclusion": "모두 삭제 가능합니다."}
+    monkeypatch.setenv("FAKE_QNA_BODY", "```json\n" + json.dumps(packet) + "\n```")
+    body = QNA | {"agent": agent}
+    status, sent, _ = request(app, "POST", "/api/qna", body=body)
+    assert status == 200 and request(app, "POST", "/api/qna", body=body)[:2] == (200, sent)
+    run = app.runner.runs[sent["ask_run"]]
+    assert run.denials and run.thread_read and run.review_required and not run.coverage_checked
+    assert run.result.startswith("[확인 필요]\n") and "**확인이 필요한 부분**" in run.result
+    assert "삭제 가능합니다" not in run.result and "SELECT" not in json.dumps(run.events)
+    if not detailed:
+        assert run.reply_repairs == 1
+    if detailed:
+        assert conclusion in run.result and issue in run.result
+    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_general_denial_wins_over_partial(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_DENIED_READ", "git")
+    monkeypatch.setenv("FAKE_QNA_DENY", "1")
+    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[0] == 502
+    run, = app.runner.runs.values()
+    assert not log.exists() and "확인이 필요한 부분" in json.dumps(run.events, ensure_ascii=False)
+
+
+def test_qna_denial_classifier_never_allows_writes():
+    from dougle_gui.agents.claude import TOOLBOX_READ, denied_read
+    assert not denied_read(TOOLBOX_READ, {"sql": "SELECT 1; DELETE FROM test"})
+    assert not denied_read("Bash", {"command": "cd a && git cat-file -t HEAD; git push"})
+    assert not denied_read("Write", {"file_path": "private"})
+    assert not denied_read("mcp__unknown__execute_sql", {"sql": "SELECT 1"})
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize("denied", [True, False])
+def test_qna_keeps_checked_sections_before_open_item(qna_app, monkeypatch, agent, denied):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    if denied:
+        monkeypatch.setenv("FAKE_DENIED_READ", "git")
+    conclusion = "원문에 접수 이력이 있습니다."
+    known = "A 화면에 접수 기록이 2건 표시됩니다."
+    item = "적용 시점을 확인해 주세요."
+    packet = {"required_facts": [conclusion, known, item], "conclusion": conclusion, "sections": [
+        {"title": "접수 내역", "type": "paragraph", "body": known},
+        {"title": "확인이 필요한 부분", "type": "bullets", "items": [item]}]}
+    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
+    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
+    assert status == 200 and known in sent["text"] and item in sent["text"]
+    assert json.loads(log.read_text())["text"] == sent["text"]
+
+
+def test_qna_query_error_recovery_requires_matching_read():
+    from dougle_gui.reply_progress import Progress
+    from dougle_gui.runs import Run
+    progress = Progress(Run(id="demo", kind="ask", phase="run", title="", argv=[], created=0))
+    for index, sql in enumerate(("SELECT 1", "SELECT 2", "SELECT 1")):
+        progress.start(str(index), "execute_sql", {"sql": sql})
+        progress.finish(str(index), index != 0, "private-error")
+        assert progress.query_incomplete == (index != 2)
+    assert "private-error" not in json.dumps(progress.run.events)
+
+
+def test_qna_private_confirmation_rejects_conflicting_facts():
+    packet = {"required_facts": ["발급 후 12시간 유효합니다."], "conclusion": "발급 후 24시간 유효합니다.",
+              "sections": [{"title": "확인이 필요한 부분", "type": "bullets", "items": ["적용 시점을 확인해 주세요."]}]}
+    with pytest.raises(reply.Incomplete, match="conflict"):
+        reply.private_confirmation(json.dumps(packet))
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_verified_thread_no_conclusion_requests_confirmation(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_QNA_BODY", '{"unavailable":true}')
+    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
+    assert status == 200 and sent["text"] == reply.confirmation_request()
+    run = app.runner.runs[sent["ask_run"]]
+    assert run.thread_read and run.review_required and not run.coverage_checked
+    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}

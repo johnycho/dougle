@@ -152,7 +152,8 @@ class CodexAdapter:
                     if interaction.get("qna") and method in {
                             "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
                             "item/permissions/requestApproval", "mcpServer/elicitation/request"}:
-                        yield AgentEvent("denied", {"name": "Bash" if "commandExecution" in method else "MCP"})
+                        yield AgentEvent("denied", {"name": "Bash" if "commandExecution" in method else "MCP",
+                            "input": {"command": params.get("command")} if not params.get("networkApprovalContext") else {}})
                 if reply is None:
                     send({"id": request_id, "error": {"code": -32601, "message": "Unsupported request"}})
                 else:
@@ -283,7 +284,8 @@ class CodexAdapter:
                     failed = (item.get("status") != "completed" or item.get("error")
                               or item.get("exitCode") not in (None, 0)
                               or isinstance(result, dict) and result.get("isError"))
-                    yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed})
+                    yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed,
+                        "error": (item.get("error") or item.get("aggregatedOutput") or result) if failed else None})
                 if item.get("type") == "agentMessage":
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:

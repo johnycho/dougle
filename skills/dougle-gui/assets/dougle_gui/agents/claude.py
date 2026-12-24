@@ -12,6 +12,52 @@ from ..slack_signature import matches_read
 from .base import AgentEvent, AgentRun
 from .slack import valid_read
 
+BIGQUERY_READ = "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly"
+TOOLBOX_READ = "mcp__bigquery-toolbox__execute_sql"
+
+
+def readonly_toolbox():
+    """Only trust an explicit prebuilt stdio configuration, never infer policy from a shell script."""
+    try:
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+        server = json.loads(config.read_text(encoding="utf-8"))["mcpServers"]["bigquery-toolbox"]
+        command = server["command"]
+        args = server["args"]
+        env = server["env"]
+        if (server.get("type", "stdio") != "stdio" or set(server) - {"type", "command", "args", "env"}
+                or not isinstance(command, str) or Path(command).name != "toolbox"
+                or args not in (["--prebuilt", "bigquery", "--stdio"],
+                                ["--prebuilt", "bigquery", "--stdio", "--disable-version-check"])
+                or not isinstance(env, dict) or env.get("BIGQUERY_WRITE_MODE") != "blocked"
+                or set(env) - {"BIGQUERY_WRITE_MODE", "BIGQUERY_PROJECT"}):
+            return None
+        return server
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def denied_read(name, fields):
+    """Classify a refusal for private review only. This never grants tool access."""
+    if not isinstance(fields, dict):
+        return False
+    if name in ("Read", "Grep", "Glob"):
+        return True
+    if name in (BIGQUERY_READ, TOOLBOX_READ):
+        sql = fields.get("query" if name == BIGQUERY_READ else "sql")
+        return (isinstance(sql, str) and bool(re.match(r"\s*(SELECT|WITH)\b", sql, re.I))
+                and not re.search(r";|\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|EXPORT|CALL|EXECUTE|TRUNCATE|GRANT|REVOKE)\b",
+                                  sql.strip().removesuffix(";"), re.I))
+    if name != "Bash":
+        return False
+    command = fields.get("command")
+    if not isinstance(command, str):
+        return False
+    path = r"[\w./~-]+"
+    ref = r"[\w./][\w.:/-]*"
+    return bool(re.fullmatch(
+        rf"(?:cd {path} && git|git -C {path}|git) (?:cat-file -[teps] {ref}|show {ref})"
+        rf"""(?:; git grep -n "[\w .\\|.-]+" {ref} -- '[\w./*-]+')?""", command))
+
 
 class ClaudeLimit:
     """Track only the main CLI turn. Never inspect prompts, tool output, stderr or assistant prose."""

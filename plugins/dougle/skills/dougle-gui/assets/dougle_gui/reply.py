@@ -71,7 +71,7 @@ conclusion은 필수입니다. 짧은 답은 conclusion만 쓰세요. sections�
 INTERNAL_MATERIAL = re.compile(
     r"https?://|www\.|[\w.-]+\.slack\.com/|\[\d+(?:[,– -]\d+)*\]|\bslack://|```|(?:^|\s)(?:~/|/Users/|/home/|/tmp/|src/|file:)|"
     r"\b[\w./-]+\.(?:java|kt|py|sql|md|ya?ml|tsx?|jsx?)\b|"
-    r"^\s*[#>*_\s-]*(?:원문|참고\s*자료|출처|조사\s*근거|내부\s*(?:자료|근거)|근거(?:\s|[*:：]|$)|쿼리|sources?|references?)|"
+    r"^\s*[#>*_\s-]*(?:원문(?!에(?:서|는)?\s+[가-힣])|참고\s*자료|출처|조사\s*근거|내부\s*(?:자료|근거)|근거(?:\s|[*:：]|$)|쿼리|sources?|references?)|"
     r"(?:출처|근거|쿼리|파일\s*경로|원문)\s*[:：]|"
     r"\b(?:select\b[\s\S]+?\bfrom|insert\s+into|delete\s+from|update\s+\S+\s+set)\b",
     re.IGNORECASE | re.MULTILINE,
@@ -897,12 +897,25 @@ def review_draft(raw: str, *, source: str = "") -> str:
     return _render(raw, source=source, checked=False, review=True)
 
 
-def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
+def _packet(raw):
     if not isinstance(raw, str):
         raise ValueError
+    fence = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", raw.strip(), re.I | re.S)
+    if fence:
+        raw = fence[1]
     data = json.loads(raw, object_pairs_hook=_object)
     if not isinstance(data, dict):
         raise ValueError
+    return data
+
+
+def unavailable(raw):
+    data = _packet(raw)
+    return data.keys() == {"unavailable"} and data["unavailable"] is True
+
+
+def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
+    data = _packet(raw)
     if data.keys() == {"unavailable"} and data["unavailable"] is True:
         raise Incomplete("unverified")
     _, greeting = _reply_format()
@@ -948,6 +961,44 @@ def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
     if not safe(text):
         raise Incomplete("invalid" if len(text) > 5000 else "unsafe", _topic(" ".join(assertions)))
     return text
+
+
+CONFIRMATION_TITLE = "확인이 필요한 부분"
+
+
+def confirmation_request(reason="general"):
+    """No model content enters a fallback, even when its original packet was unsafe."""
+    issue = {
+        "data": "현재 처리 상태와 적용 조건을 추가로 확인해야 합니다.",
+        "code": "해당 동작의 적용 조건을 추가로 확인해야 합니다.",
+        "thread": "문의 내용과 기존 답글을 먼저 확인해야 합니다.",
+        "conflict": "서로 다른 안내 중 어떤 기준이 적용되는지 확인해야 합니다.",
+    }.get(reason, "해당 상황에 적용되는 기준을 추가로 확인해야 합니다.")
+    conclusion = "지금은 처리 가능 여부를 확정하기 어렵습니다."
+    packet = {"required_facts": [conclusion, issue], "conclusion": conclusion, "sections": [
+        {"title": CONFIRMATION_TITLE, "type": "bullets", "items": [issue]}]}
+    return private_confirmation(json.dumps(packet))
+
+
+def private_confirmation(raw):
+    """Require ordinary coverage plus the stricter private-review checks and a final open question."""
+    data = _packet(raw)
+    text = render(raw, checked=True)
+    sections = data.get("sections")
+    if (not sections or sections[-1]["title"] != CONFIRMATION_TITLE or sections[-1]["type"] != "bullets"
+            or any(item["title"] == CONFIRMATION_TITLE for item in sections[:-1])
+            or "**추가 확인 사항**" in text):
+        raise Incomplete("unverified")
+    for question in sections[-1]["items"]:
+        if (not re.search(r"(?:확인해야 합니다|확인이 필요합니다|확인되지 않았습니다|알려 주세요|확인해 주세요|"
+                          r"확인할 수 없습니다|확인하기 어렵습니다|확인 부탁드립니다|알려 주시겠어요)[.?]$", question)
+                or re.search(r"[.!?]\s|가능합니다|불가능합니다|확정됐습니다|입니다[.,]|처리됐습니다", question)):
+            raise Incomplete("unverified")
+    reviewed = review_draft(raw)
+    if (reviewed != "[확인 필요]\n" + text or not safe(reviewed) or PRIVATE.search(reviewed)
+            or re.search(r"비밀|토큰|비밀번호|접근 키|인증번호|[A-Za-z0-9_-]{24,}", reviewed)):
+        raise Incomplete("unsafe")
+    return reviewed
 
 
 def message_hook(tools):
