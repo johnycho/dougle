@@ -244,13 +244,34 @@ def invoke(process, call, args):
     return data
 
 
+def _formatted_thread(messages, channel, ts):
+    """Validate reader headers outside quoted Slack content."""
+    header, marker, body = messages.strip().partition("=== THREAD PARENT MESSAGE ===")
+    if not marker or not re.fullmatch(rf"Channel: [^\n]+ \({re.escape(channel)}\)", header.strip()):
+        return False
+    if re.search(r"(?i)\btruncated\b|\[잘림\]|^(?:error|failed|오류):", body, re.M):
+        return False
+    parts = re.split(r"(?m)^=== THREAD REPLIES \((\d+) of (\d+) repl(?:y|ies)\) ===$", body)
+    if len(parts) not in (1, 4):
+        return False
+    parent = re.findall(r"(?m)^Message TS: (\S+)$", parts[0])
+    if parent != [ts] or not re.search(r"(?m)^>[ \t]*\S", parts[0].partition("Message TS: " + ts)[2]):
+        return False
+    if len(parts) == 4:
+        _, count, total, replies = parts
+        chunks = re.split(r"(?m)^Message TS: \d{10}\.\d{6}$", replies)[1:]
+        if count != total or str(len(chunks)) != total or not all(re.search(r"(?m)^>[ \t]*\S", c) for c in chunks):
+            return False
+    return not re.search(r"^=== THREAD REPLIES", parts[-1], re.M)
+
+
 def valid_read(data, channel, ts, *, paged=False):
     """Reject empty/error MCP payloads even when the transport reported success."""
     if isinstance(data, str):
         try:
             decoded = json.loads(data)
         except ValueError:
-            return bool(data.strip() and not re.match(
+            return bool(data.strip() and not data.lstrip().startswith(("{", "[", "Channel:")) and not re.match(
                 r"(?i)\s*(?:error|failed|unauthorized|denied|permission denied|no messages|tool error|오류|권한 없음"
                 r"|channel_not_found|thread_not_found|not_in_channel|invalid_auth|missing_scope|access denied)", data)
                 and not re.search(r'(?i)"(?:has_more|truncated)"\s*:\s*true|"next_cursor"\s*:\s*"[^"]+', data))
@@ -258,7 +279,7 @@ def valid_read(data, channel, ts, *, paged=False):
     if isinstance(data, list):
         return bool(data) and all(valid_read(item, channel, ts) for item in data)
     if (not isinstance(data, dict) or data.get("error") or data.get("ok", True) is not True
-            or data.get("success", True) is not True or data.get("isError") or data.get("truncated")):
+            or data.get("success", True) is not True or data.get("isError") or data.get("is_error") or data.get("truncated")):
         return False
     metadata = data.get("response_metadata") or {}
     if not isinstance(metadata, dict) or (not paged and (
@@ -266,6 +287,14 @@ def valid_read(data, channel, ts, *, paged=False):
         return False
     if data.get("channel_id", channel) != channel or data.get("message_ts", ts) != ts:
         return False
+    if data.get("channel", channel) != channel or any(
+            data[k] != ts for k in ("thread_ts", "ts") if k in data):
+        return False
+    if "pagination_info" in data and str(data["pagination_info"]).strip() != "There are no more messages in this thread.":
+        return False
+    if isinstance(data.get("messages"), str):
+        return ("pagination_info" in data and not data.get("has_more") and not data.get("next_cursor")
+                and not metadata.get("next_cursor") and _formatted_thread(data["messages"], channel, ts))
     if "slack_data" in data:
         return valid_read(data["slack_data"], channel, ts)
     if "messages" in data:

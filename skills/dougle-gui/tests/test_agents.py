@@ -231,13 +231,14 @@ if ("이 대화에 다른 질문과 답변" not in prompt and ("READ_TEST" in pr
 if "무인 자동 Q&A" in prompt:
     assert "최종 문안만" in prompt
     assert setup["method"] == "thread/start" and turn["params"]["input"][1]["name"] == "dougle-ask"
-    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "필요한 정보를 답변에 명시" in prompt
+    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "필수 근거가 부족하면 unavailable" in prompt
     assert "mcp_servers.dougle_gui.env" not in config["config"]
     assert policy["granular"]["sandbox_approval"] is False
     reply = ask("item/tool/requestUserInput", questions=[{"id": "x", "question": "확인해 주세요."}])
     assert reply["result"]["answers"] == {}
-    decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
-    assert decision["result"]["decision"] == "decline"
+    if os.getenv("FAKE_QNA_DENY"):
+        decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
+        assert decision["result"]["decision"] == "decline"
 if "AUTO_TEST" in prompt:
     assert ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])["result"]["decision"] == "accept"
     assert ask("item/commandExecution/requestApproval", command="echo network", cwd=config["cwd"],
@@ -825,6 +826,7 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     assert response["ask_run"] == response["compose_run"] and len(app.runner.runs) == 2
     assert request(app, "GET", "/api/gui/instance")[1]["qna_single_ask"] is True
     assert not manual.exists()
+    assert "git fetch나 복합 셸" in reply_prompts[0] and "필수 근거가 부족하면 unavailable" in reply_prompts[0]
     assert response["agent"] == agent
     assert response["text"] == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
@@ -832,6 +834,8 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     for key in ("ask_run", "compose_run"):
         run = app.runner.runs[response[key]]
         assert run.unattended and not run.questions and not run.approvals
+        assert run.summary()["automation_result"] == "sent" and not run.automation_pending
+        assert run.events[-1]["detail"] == "내 DM 전송을 확인했습니다."
         assert not any(event["kind"] == "approval_auto" for event in run.events)
     if agent == "claude":
         ask_args, send_args = calls()
@@ -1028,6 +1032,7 @@ def test_qna_no_retry_after_bad_receipt(qna_app, monkeypatch):
     assert len(log.read_text().splitlines()) == 1
     ask, send = sorted(app.runner.runs.values(), key=lambda run: run.created)
     assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain" and send.status == "failed"
+    assert ask.status == "done" and ask.summary()["automation_result"] == "delivery_uncertain"
 
 
 @pytest.fixture
@@ -2500,3 +2505,16 @@ def test_compose_tracks_missing_source_facts_across_different_drafts(qna_app, mo
     assert run.summary()["reply_repairs"] == (3 if resolve else 1)
     assert run.summary()["reply_reason"] == "수량이나 한도 정보가 답변에서 빠졌습니다."
     assert len(attempts) == run.reply_repairs + 1
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_qna_denied_after_read(qna_app, monkeypatch, agent):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_QNA_DENY", "1")
+    assert request(app, "POST", "/api/qna", body=QNA | {"agent": agent})[:2] == (502, {"error": "qna_permission_denied"})
+    run = next(iter(app.runner.runs.values()))
+    assert run.thread_read and run.denials and not run.automation_pending and not log.exists()
+    assert run.denials == [{"tool": "Bash", "detail": ""}] * (2 if agent == "claude" else 1)
+    terminal = json.dumps(run.events, ensure_ascii=False)
+    assert "echo synthetic" not in terminal and "추가 권한이 거부" in terminal
+    assert "Slack 원문과 답글" in terminal and "내 DM을 보내지 않았습니다" in terminal

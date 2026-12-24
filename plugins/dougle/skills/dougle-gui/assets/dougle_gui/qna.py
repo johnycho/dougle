@@ -40,6 +40,8 @@ def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run
                 raise RunError("qna_timeout", 504)
             if run.cancel_requested or run.slack_write_attempted or run.summary()["sends"]:
                 raise RunError(f"qna_{run.phase}_failed", 502)
+            if run.denials:
+                raise RunError("qna_permission_denied", 502)
             if run.status == "failed" and run.reply_error in reply.NOTICES:
                 raise RunError(run.reply_error, 422)
             if run.status == "done" and run.result.strip():
@@ -66,12 +68,6 @@ def start_gui(runner: Runner, destinations, text: str) -> Run:
         except Exception as exc:
             if not started.done():
                 started.set_exception(exc)
-            else:
-                ask = started.result()
-                if ask.reply_error in reply.NOTICES:
-                    return  # The result already states why no send was attempted.
-                ask.emit({"kind": "stderr", "text": "내 DM 전송을 확인하지 못했습니다. 재전송 전에 Slack을 확인해 주세요."})
-                runner.store.save(ask)
 
     threading.Thread(target=worker, daemon=True).start()
     return started.result()
@@ -92,6 +88,8 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
     home = destinations.path.parent
     request_id = data["request_id"]
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    attempts = []
+    stage = "investigation"
     try:
         info = home.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
@@ -130,12 +128,15 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
 
                 def launch():
                     run = runner.start("ask", data["input"], source=data["source"] if started is None else None)
+                    attempts.append(run)
                     if started is not None and not started.done():
                         started.set_result(run)
                     return run
 
                 ask = completed(runner, launch, deadline)
-                if not ask.thread_read or ask.denials:
+                if ask.denials:
+                    raise RunError("qna_permission_denied", 502)
+                if not ask.thread_read:
                     raise RunError("qna_read_failed", 502)
                 if owner(destinations) != destination:
                     raise RunError("qna_settings_changed", 409)
@@ -155,7 +156,14 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                           "thread_ts": None, "text": text}
                 if time.monotonic() >= deadline:
                     raise RunError("qna_timeout", 504)
-                send = runner.send_slack(ask.id, [target], self_only=True)
+                stage = "delivery"
+                ask.progress("내 DM", "전송을 시작했습니다.")
+                try:
+                    send = runner.send_slack(ask.id, [target], self_only=True)
+                except RunError as exc:
+                    if not ask.summary()["sends"] and exc.code != "delivery_uncertain":
+                        stage = "blocked"
+                    raise
                 with send.cond:
                     if not send.cond.wait_for(lambda: send.closed, max(0, deadline - time.monotonic())):
                         runner.cancel(send.id)
@@ -165,8 +173,36 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                     raise RunError("delivery_uncertain", 502)
                 result = {"status": "sent", "agent": ask.engine, "link": link, "text": text,
                           "ask_run": ask.id, "compose_run": ask.id, "send_run": send.id}
+                stage = "receipt"
                 with db:
                     db.execute("UPDATE requests SET result=? WHERE id=?", (json.dumps(result), request_id))
+                stage = "sent"
                 return result
     except (sqlite3.Error, OSError, ValueError):
         raise RunError("qna_unavailable", 503) from None
+    finally:
+        for run in attempts:
+            if stage == "sent":
+                message = "확인 필요 문안을 내 DM으로 보냈습니다." if attempts[-1].review_required else "내 DM 전송을 확인했습니다."
+            elif stage == "receipt":
+                message = "내 DM 전송 후 결과를 저장하지 못했습니다. 다시 보내지 마세요."
+            elif stage == "delivery":
+                message = "내 DM 전송을 확인하지 못했습니다. 재전송 전에 Slack을 확인해 주세요."
+            elif stage == "blocked":
+                message = "전송을 시작하지 못해 내 DM을 보내지 않았습니다."
+            elif attempts[-1].denials:
+                message = "추가 권한이 거부되어 내 DM을 보내지 않았습니다."
+            elif attempts[-1].status == "done" and not attempts[-1].thread_read:
+                message = "Slack 원문 또는 답글을 확인하지 못해 내 DM을 보내지 않았습니다."
+            else:
+                message = "검증 또는 전송 준비에 실패해 내 DM을 보내지 않았습니다."
+            with run.cond:
+                run.automation_result = {"sent": "sent", "receipt": "receipt_failed",
+                                         "delivery": "delivery_uncertain"}.get(stage, "not_sent")
+                run.progress("자동화", message, failed=stage != "sent")
+                run.automation_pending = False
+                run.cond.notify_all()
+            try:
+                runner.store.save(run, required=True)
+            except OSError:
+                run.progress("자동화", "실행 기록을 저장하지 못했습니다.", failed=True)

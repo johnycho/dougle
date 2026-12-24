@@ -78,7 +78,9 @@ class ThreadRead:
                 continue
             if event.kind == "assistant" and part.get("type") == "tool_use" and part.get("name") == self.tool:
                 call = {"tool_name": self.tool, "tool_input": part.get("input")}
-                if isinstance(part.get("id"), str) and part["id"] and matches_read(call, self.tool, self.threads):
+                if (isinstance(part.get("id"), str) and part["id"] and matches_read(call, self.tool, self.threads)
+                        and not any(part["input"].get(k) for k in
+                                    ("cursor", "oldest", "latest", "before", "after", "page", "offset"))):
                     self.pending.add(part["id"])
             elif (event.kind == "user" and part.get("type") == "tool_result"
                   and isinstance(part.get("tool_use_id"), str) and part["tool_use_id"] in self.pending):
