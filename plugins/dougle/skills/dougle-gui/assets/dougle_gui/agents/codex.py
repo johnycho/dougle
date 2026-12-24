@@ -168,11 +168,10 @@ class CodexAdapter:
                             if repair or (server != "dougle_gui" and not (reader and server == slack.READER)
                                           and (interaction["publish"] or "slack" in server.lower())):
                                 interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
-                        if repair:
+                        if repair or interaction["publish"]:
                             # Plugin-provided MCP servers are absent from config.mcp_servers.
                             for plugin in (result.get("config") or {}).get("plugins") or {}:
                                 interaction["mcp"][f"plugins.{plugin}.enabled"] = False
-                        if repair or interaction["publish"]:
                             interaction["mcp"]["features.apps"] = False
                         else:
                             interaction["mcp"]["apps.slack.enabled"] = False
