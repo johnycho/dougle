@@ -161,6 +161,20 @@ describe('Slack send button', () => {
 });
 
 describe('Slack message being written', () => {
+  it('shows the repair count and safe reason outside the draft', async () => {
+    stubFetch({
+      '/api/slack/destinations': { destinations: [] },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'running', result: 'private-packet',
+        reply_repairs: 3, reply_reason: '수량이나 한도 정보가 답변에서 빠졌습니다.' },
+      '/api/runs/ffffffffffff': { status: 'done', result: COMPOSED },
+    });
+    await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
+    expect(q('.slack-edit [data-composing]').textContent).toContain('3회차');
+    expect(q('.slack-edit [data-composing]').textContent).toContain('수량이나 한도');
+    expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('');
+    expect(document.body.textContent).not.toContain('private-packet');
+  });
+
   it('shows the turning hourglass in the middle of the empty message box', async () => {
     stubFetch({
       '/api/slack/destinations': { default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] },

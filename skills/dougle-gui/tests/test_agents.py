@@ -2208,8 +2208,10 @@ def test_repair_in_place(qna_app, monkeypatch, agent, path):
             repairs.append((kwargs["session"], prompt))
             fact = "격리 DM은 오후 3시부터 접수합니다."
             packet = {"conclusion": fact, "required_facts": [fact]}
-            if len(repairs) <= 2:
-                packet = {"conclusion": f"안내 {len(repairs)}. {fact}"}
+            if len(repairs) == 1:
+                packet = {"conclusion": "화면에서 버튼을 누르면 저장됩니다."}
+            elif len(repairs) == 2:
+                packet = {"conclusion": "세션은 3시간 동안 유지됩니다."}
             kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(packet)}
         return launch(prompt, **kwargs)
 
@@ -2228,7 +2230,10 @@ def test_repair_in_place(qna_app, monkeypatch, agent, path):
         run = start(app, "접수 시각을 질문자용으로 정리해 주세요.")
     wait(run, lambda: run.closed)
     assert run.status == "done" and run.coverage_checked and not run.review_required
-    assert repairs == [(run.session, reply.repair_prompt(reply.Incomplete("missing", "timing")))] * 3
+    assert repairs == [(run.session, reply.repair_prompt(reply.Incomplete("missing", topic)))
+                       for topic in ("timing", "screen", "duration")]
+    assert run.summary()["reply_repairs"] == 3
+    assert run.summary()["reply_reason"] == "유효 기간이나 소요 시간 정보가 답변에서 빠졌습니다."
     assert len([e for e in run.events if e["kind"] == "result"]) == 1
     assert log.exists() == (path == "qna")
     assert not run.reply_error and "required_facts" not in (runner.store.root / f"{run.id}.json").read_text()
@@ -2272,7 +2277,7 @@ def test_cancel_before_repair(qna_app, monkeypatch, agent):
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_repair_cycle_ignores_json_layout(qna_app, monkeypatch, agent):
+def test_missing_required_facts_stops_despite_rewording(qna_app, monkeypatch, agent):
     app, _, log = qna_app
     runner = app.runner
     runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
@@ -2285,15 +2290,15 @@ def test_repair_cycle_ignores_json_layout(qna_app, monkeypatch, agent):
     def cycle(prompt, **kwargs):
         if kwargs["settings"].get("repair"):
             repairs.append(prompt)
-            draft = {"conclusion": "오후 4시부터 접수합니다."} if len(repairs) == 1 else dict(reversed(packet.items()))
+            draft = {"conclusion": "오후 3시부터 접수를 받습니다."} if len(repairs) == 1 else dict(reversed(packet.items()))
             kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(draft, ensure_ascii=False, indent=2)}
         return launch(prompt, **kwargs)
 
     monkeypatch.setattr(adapter, "start", cycle)
     run = start(app, "질문자용으로 정리해 주세요.")
     wait(run, lambda: run.closed)
-    assert run.review_required and len(repairs) == 2 and not log.exists()
-    assert "오후 3시" in run.result and "오후 4시" not in str(run.events)
+    assert run.review_required and len(repairs) == 1 and not log.exists()
+    assert "접수를 받습니다" in run.result and "접수합니다" not in str(run.events)
 
 
 def test_repair_stops_at_run_deadline(qna_app, monkeypatch):
@@ -2450,3 +2455,33 @@ def test_claude_gui_uses_reviewed_writer(fake_claude, tmp_path, monkeypatch):
     wait(confirmed, lambda: confirmed.closed, timeout=20)
     assert confirmed.status == "done" and "a"*40 in confirmed.result
     assert len(calls()) == 3 and (tmp_path / "args").read_text().count("PATCH") == 1
+
+
+@pytest.mark.parametrize("resolve", [False, True])
+def test_compose_tracks_missing_source_facts_across_different_drafts(qna_app, monkeypatch, resolve):
+    app, _, log = qna_app
+    runner = app.runner
+    parent = start(app, "재고 확인을 부탁드립니다.")
+    wait(parent, lambda: parent.closed)
+    facts = ["입고는 3건입니다.", "배송은 5건입니다.", "반품은 7건입니다.", "취소는 9건입니다."]
+    parent.result += "\n" + " ".join(facts)
+    adapter = runner.adapters[parent.engine]
+    launch = adapter.start
+    attempts = []
+
+    def capture(prompt, **kwargs):
+        n = len(attempts) + 1
+        attempts.append(prompt)
+        selected = facts[:n] if resolve else facts[:1]
+        packet = {"conclusion": f"안내 {n}. " + " ".join(selected), "required_facts": selected}
+        kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(packet)}
+        return launch(prompt, **kwargs)
+
+    monkeypatch.setattr(adapter, "start", capture)
+    run = runner.compose_slack(parent.id)
+    wait(run, lambda: run.closed)
+    assert run.status == "done" and not log.exists()
+    assert run.review_required is not resolve and run.coverage_checked is resolve
+    assert run.summary()["reply_repairs"] == (3 if resolve else 1)
+    assert run.summary()["reply_reason"] == "수량이나 한도 정보가 답변에서 빠졌습니다."
+    assert len(attempts) == run.reply_repairs + 1

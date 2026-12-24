@@ -25,6 +25,8 @@ export interface Run {
   source?: string | null;
   result?: string | null;
   reply_notice?: string;
+  reply_repairs?: number;
+  reply_reason?: string;
   pending_approvals?: number;
   pending_questions?: number;
   denials?: { tool: string; detail: string }[];

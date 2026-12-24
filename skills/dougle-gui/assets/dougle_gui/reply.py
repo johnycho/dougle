@@ -1,5 +1,6 @@
 """Shared GUI reply contract. Keep model JSON private until the final result has been validated."""
 
+import hashlib
 import json
 import re
 import shlex
@@ -210,10 +211,12 @@ NOTICES = {
 class Incomplete(ValueError):
     """Only allow predefined categories across the run, history and HTTP boundaries."""
 
-    def __init__(self, issue: str, topic: str = "general"):
+    def __init__(self, issue: str, topic: str = "general", *, missing_fact: str = ""):
         self.issue = issue if issue in ISSUES else "invalid"
         self.topic = topic if topic in TOPICS else "general"
         self.code = f"qna_reply_{self.issue}_{self.topic}"
+        # Never retain investigation text in an exception or a run summary.
+        self.fact_digest = hashlib.sha256(missing_fact.encode("utf-8", "surrogatepass")).digest() if missing_fact else None
         super().__init__(self.code)
 
 
@@ -434,9 +437,38 @@ def _directions(text):
     return {(_normalize(start), _normalize(end)) for start, end in pairs if end not in {"자동", "수동"}}
 
 
+# A leading observation time qualifies the lookup, never an event in its body.
+_OBS_DATE = r"(?:\d{4}-\d{2}-\d{2}|(?:\d{4}년\s*)?\d{1,2}월\s*\d{1,2}일)"
+_OBS_TIME = r"(?:\d{1,2}:\d{2}|\d{1,2}시\s*\d{1,2}분)"
+_LOOKUP = re.compile(
+    rf"^(?:({_OBS_DATE}(?:\s+{_OBS_TIME}(?:\s*~\s*{_OBS_TIME})?)?(?:\s+KST)?)\s+(?:기준으로\s+)?)?"
+    r"([A-Z][A-Z0-9]*)(?: 조회 (?:결과|기준으로)|(?(1)에서|(?!))),?\s+(.+)$"
+)
+
+
+def _lookup_body(body):
+    return _key(re.sub(r"(?<=[가-힣])[도은는](?=\s+확인)", "", body))
+
+
+def _lookup_conflict(original, candidate):
+    left, right = _LOOKUP.match(_plain(original)), _LOOKUP.match(_plain(candidate))
+    if not left or not right:
+        return False
+    if _lookup_body(left[3]) == _lookup_body(right[3]):
+        return left[2] != right[2] or bool(left[1] and right[1] and left[1] != right[1])
+    common = _anchors(left[3]) & _anchors(right[3])
+    return bool(common and (len(common) >= 3 or _polarity(left[3]) != _polarity(right[3])
+                            or _measures(left[3]) != _measures(right[3])))
+
+
 def _matches(original, candidate, *, strict=False):
     # Capture roles before normalization strips 로 and the fallback skips unmatched words.
     original = _source_text(original)
+    lookup = _LOOKUP.match(_plain(original))
+    other_lookup = _LOOKUP.match(_plain(candidate))
+    if lookup and other_lookup:
+        return (lookup[2] == other_lookup[2] and (not lookup[1] or lookup[1] == other_lookup[1])
+                and _lookup_body(lookup[3]) == _lookup_body(other_lookup[3]))
     expected = _directions(original)
     if expected and not expected <= _directions(candidate):
         return False
@@ -505,6 +537,8 @@ def _conflict(fact, other):
     # Opposite outcomes on different screens or for different roles can both be correct.
     if _key(fact) == _key(other):
         return False
+    if _lookup_conflict(fact, other):
+        return True
     anchors = _terms(fact)
     if not anchors or anchors != _terms(other):
         return False
@@ -562,7 +596,7 @@ def _check_context(sentences, present, *, review=False):
         prefix = re.compile(rf"^{re.escape(branch[1])} {branch[2]}(?:다면|으면|고|는 경우)[, ]+")
         if not any((match := prefix.match(other)) and _matches(instruction, other[match.end():], strict=True)
                    for other in present):
-            raise Incomplete("missing", "condition")
+            raise Incomplete("missing", "condition", missing_fact=heading + "\n" + instruction)
 
     # A dated record may omit the subject named alongside a private ID in the preceding claim.
     covered = set()
@@ -586,10 +620,10 @@ def _check_context(sentences, present, *, review=False):
         if result and not result.subject:
             expected = {result._replace(subject=alias) for alias in names}
             if not any(_dated_result(line) in expected for line in present):
-                raise Incomplete("missing", _topic(record))
+                raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record)
             covered.add(index)
         elif not any(name.search(other) and _matches(record, other) for other in present):
-            raise Incomplete("missing", _topic(record))
+            raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record)
     return covered
 
 
@@ -683,7 +717,8 @@ def _cover(parts, assertions, facts, source):
     sentences = list(_statements(source))
     covered = _check_context(sentences, present)
     for index, sentence in enumerate(sentences):
-        if (index in covered or not _important(sentence) or METADATA.search(sentence) or INTERNAL_MATERIAL.search(sentence)
+        if (index in covered or not _important(sentence) or (METADATA.search(sentence) and not _LOOKUP.match(_plain(sentence)))
+                or INTERNAL_MATERIAL.search(sentence)
                 or not re.search(r"(?:니다|세요|요)[.。]?$", sentence)):
             continue
         choices = present
@@ -698,7 +733,7 @@ def _cover(parts, assertions, facts, source):
                            and (not screen or screen[1] in _plain(other))]
         if not _covered(sentence, choices):
             issue = "conflict" if any(_conflict(sentence, other) for other in present) else "missing"
-            raise Incomplete(issue, _topic(sentence))
+            raise Incomplete(issue, _topic(sentence), missing_fact=sentence if issue == "missing" else "")
     if missing:
         parts.append("**추가 확인 사항**\n" + "\n".join(missing))
 
@@ -754,7 +789,7 @@ def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
     if sum(map(len, parts)) > 5000:
         raise ValueError
     if checked and facts == [] and (sections or _important(conclusion) or len(list(_statements(conclusion))) > 1):
-        raise Incomplete("missing", _topic(" ".join(assertions)))
+        raise Incomplete("missing", _topic(" ".join(assertions)), missing_fact="required_facts")
     if review:
         _check_review(titles, assertions, facts, source)
         parts[0] = "[확인 필요]\n" + parts[0]
