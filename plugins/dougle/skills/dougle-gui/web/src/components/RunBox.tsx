@@ -11,6 +11,7 @@ import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip 
 
 // The events the run stream sends, as far as the box reads them.
 interface RunEvent {
+  structured_reply?: boolean;
   scene?: unknown;
   kind: string;
   id?: string;
@@ -161,24 +162,24 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
       else if (event.kind === 'approval') { m.approvals.push(event); report(); refreshActive(); }
       else if (event.kind === 'approval_done') {
         // A decided card is replaced by one line in the step log.
-        const card = m.approvals.find(c => c.id === event.id);
+        const card = !event.structured_reply ? m.approvals.find(c => c.id === event.id) : undefined;
         m.approvals = m.approvals.filter(c => c.id !== event.id);
         const result = event.reason === 'auto' ? '자동 허용'
           : event.reason === 'timeout' ? '거부 (10분 동안 응답 없음)'
           : event.reason === 'run_ended' ? '거부 (작업 종료)'
           : ({ allow: '허용', allow_always: '허용 (같은 요청 계속 허용)', deny: '거부' } as Record<string, string>)[event.decision || ''] || event.decision;
-        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: card?.detail || '', text: `${card?.tool || ''} ${card?.detail || ''} → ${result}` });
+        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: card?.detail || '', text: event.structured_reply ? (result || '처리 종료') : `${card?.tool || ''} ${card?.detail || ''} → ${result}` });
         report(); refreshActive();
       }
       else if (event.kind === 'question') { m.questions.push(event); report(); refreshActive(); }
       else if (event.kind === 'question_done') {
         // An answered (or unanswered) question is replaced by one line in the step log.
         const card = m.questions.find(c => c.id === event.id);
-        const question = card?.question || '';
+        const question = event.structured_reply ? '' : card?.question || '';
         m.questions = m.questions.filter(c => c.id !== event.id);
         const result = event.answer != null ? `답: ${event.answer}`
           : event.reason === 'timeout' ? '답하지 않음 (10분 동안 응답 없음)' : '답하지 않음 (작업 종료)';
-        step({ kind: event.answer != null ? 'ok' : 'skip', tag: '질문', title: question, text: `${question} → ${result}` });
+        step({ kind: event.answer != null ? 'ok' : 'skip', tag: '질문', title: question, text: event.structured_reply ? (event.answer != null ? '답변을 받았습니다.' : '응답 없음') : `${question} → ${result}` });
         report(); refreshActive();
       }
       else if (event.kind === 'approval_blocked') step({ kind: 'err', tag: '거부', text: `매거진 작업에서 허용하지 않는 도구: ${event.tool} ${event.detail}` });
@@ -194,13 +195,13 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
         if (event.turns) meta.push(`${event.turns}턴`);
         if (typeof event.cost === 'number') meta.push(`약 $${event.cost.toFixed(3)}`);
         m.meta = meta.join(', ');
-        if (event.denials && event.denials.length) m.denials = event.denials;
+        if (!event.structured_reply && event.denials?.length) m.denials = event.denials;
       } else if (event.kind === 'exit') {
         if (event.finished) m.finished = event.finished;
         const status = event.status || '';
         m.status = status;
         m.statusSet = true;
-        step({ kind: status === 'done' ? 'done' : 'err', tag: '종료', text: STATUS_LABEL[status] || status });
+        step({ kind: status === 'done' ? 'done' : 'err', tag: event.structured_reply ? '답변 작성' : '종료', text: STATUS_LABEL[status] || status });
         report();
         if (document.hidden) document.title = `${STATUS_ICON[status] || `(${STATUS_LABEL[status] || status})`} Dougle`;
         const shown = m.turns.length || (m.live && m.live.text.trim()) || m.meta || m.answerErrors.length;

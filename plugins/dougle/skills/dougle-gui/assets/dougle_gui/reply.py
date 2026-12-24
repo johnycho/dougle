@@ -211,11 +211,12 @@ NOTICES = {
 class Incomplete(ValueError):
     """Only allow predefined categories across the run, history and HTTP boundaries."""
 
-    def __init__(self, issue: str, topic: str = "general", *, missing_fact: str = ""):
+    def __init__(self, issue: str, topic: str = "general", *, missing_fact: str = "", source_index: int | None = None):
         self.issue = issue if issue in ISSUES else "invalid"
         self.topic = topic if topic in TOPICS else "general"
         self.code = f"qna_reply_{self.issue}_{self.topic}"
         # Never retain investigation text in an exception or a run summary.
+        self.source_index = source_index
         self.fact_digest = hashlib.sha256(missing_fact.encode("utf-8", "surrogatepass")).digest() if missing_fact else None
         super().__init__(self.code)
 
@@ -239,7 +240,12 @@ _REPAIR_TOPIC = {
 
 
 def repair_prompt(failure: Incomplete) -> str:
-    return f"""같은 대화의 원래 조사 결과만 토대로 직전 초안을 수정하세요.
+    location = ""
+    if type(failure.source_index) is int and failure.source_index > 0:
+        location = (f"\n원래 조사 답변의 {failure.source_index}번째 문장을 먼저 대조하세요. "
+                    "빈 줄과 출처 목록은 빼고 제목·표의 각 행은 하나씩, 한 줄의 여러 문장은 각각 셉니다. "
+                    "해당 문장의 공개 가능한 내용만 반영하고 내부 근거는 옮기지 마세요.")
+    return f"""같은 대화의 원래 조사 결과만 토대로 직전 초안을 수정하세요.{location}
 {TOPICS[failure.topic]} {ISSUES[failure.issue]}
 {_REPAIR_ISSUE[failure.issue]} {_REPAIR_TOPIC[failure.topic]}
 누락된 조건·예외가 없는지 확인하고 각 사건의 주체·동작·변경 방향·수치·단위·시각·상태·긍정과 부정을 유지하세요.
@@ -389,6 +395,8 @@ def _dated_result(text):
 
 def _normalize(text):
     text = _report_text(text)
+    text = re.sub(r"상태라면,?(?=\s)", "상태에서는", text)
+    text = re.sub(r"발급된(?=\s*시점)", "발급", text)
     text = re.sub(rf"({STATUS.pattern})(?: 상태)?(?:으로|로)", r"\1", text)
     text = re.sub(r"\b(?:누르지|누르면|누를(?:\s+때)?|눌렀을\s+때|눌러)\b", "누르기", text)
     text = re.sub(r"\b(?:바꾸려다|바꾸려|바꿀|바꾼)\b", "변경", text)
@@ -444,6 +452,95 @@ _LOOKUP = re.compile(
     rf"^(?:({_OBS_DATE}(?:\s+{_OBS_TIME}(?:\s*~\s*{_OBS_TIME})?)?(?:\s+KST)?)\s+(?:기준으로\s+)?)?"
     r"([A-Z][A-Z0-9]*)(?: 조회 (?:결과|기준으로)|(?(1)에서|(?!))),?\s+(.+)$"
 )
+
+
+# An observation timestamp can introduce an entire report. Compare only explicit
+# components, never infer a date from identifiers or from the wall clock.
+_TABLE_TIME = re.compile(
+    r"(?<!\d)(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일\s+(\d{1,2}):(\d{2})"
+    r"(?:\s*(?:\(([A-Z]{2,5})\)|([A-Z]{2,5})\b))?\s*(?=기준|조회)"
+)
+_REPORT = re.compile(r"(?:기준(?:으로)?\s+)?(?:[\w-]+\s+){0,4}조회\s+결과입니다[.]?")
+_ROW = re.compile(r"\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|")
+
+
+def _observation_text(text):
+    def clock(match):
+        period, hours, minutes = match.groups()
+        hour = int(hours)
+        if period:
+            if not 1 <= hour <= 12:
+                return match[0]
+            hour = hour % 12 + (12 if period == "오후" else 0)
+        return f"{hour:02}:{minutes.zfill(2)}"
+
+    text = re.sub(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?=\s)", r"\1년 \2월 \3일", text)
+    return re.sub(r"(?:(오전|오후)\s*)?(\d{1,2})시\s*(\d{1,2})분", clock, text)
+
+
+def _same_stamp(left, right):
+    return (tuple(map(int, left.groups()[1:5])) == tuple(map(int, right.groups()[1:5]))
+            and (not left[1] or left[1] == right[1])
+            and (left[6] or left[7] or "KST") == (right[6] or right[7] or "KST"))
+
+
+def _row_values(label, suffix, present):
+    # A quantity belongs to the adjacent label, in either order.
+    name = re.escape(label)
+    value = rf"(?<![\d.,])([\d,]+\s*(?:개|건|명|회|장|상자))\s*{re.escape(suffix)}"
+    pattern = re.compile(rf"{name}(?:은|는|이|가)?\s*{value}|{value}(?:은|는|이|가)?\s*{name}")
+    return {_key(a or b).replace(",", "") for text in present for a, b in pattern.findall(_plain(text))}
+
+
+def _check_reports(sentences, present):
+    covered = set()
+    stamps = [(s, m) for s in present for m in _TABLE_TIME.finditer(_observation_text(s))]
+    for i, line in enumerate(sentences):
+        observation = _observation_text(line)
+        stamp = _TABLE_TIME.match(observation)
+        if not stamp or not _REPORT.fullmatch(observation[stamp.end():]):
+            continue
+        rows = []
+        for row_index, row in enumerate(sentences[i + 1:], i + 2):
+            if not row.startswith("|"):
+                break
+            if pair := _ROW.fullmatch(row):
+                rows.append((row_index, *pair.groups()))
+        subjects = set()
+        for row_index, label, value in rows:
+            count = re.fullmatch(r"(\d[\d,]*\s*(?:개|건|명|회|장|상자))\s*(\w*)", value)
+            if count:
+                values = _row_values(label, count[2], present)
+                if not values:
+                    raise Incomplete("missing", "quantity", missing_fact=sentences[row_index - 1], source_index=row_index)
+                if values != {_key(count[1]).replace(",", "")}:
+                    raise Incomplete("conflict", "quantity")
+                subjects.add(label)
+            elif label.endswith("상태") and (STATUS.search(value) or value.endswith(" 중")):
+                subjects.add(value)
+                if not any(_key(value) in _key(_plain(s)) for s in present):
+                    raise Incomplete("conflict", "condition")
+        related = [m for s, m in stamps if any(_key(name) in _key(s) for name in subjects)]
+        if not stamps:
+            raise Incomplete("missing", "timing", missing_fact=line, source_index=i + 1)
+        if not any(_same_stamp(stamp, m) for m in related or [m for _, m in stamps]):
+            raise Incomplete("conflict", "timing")
+        covered.add(i)
+    return covered
+
+
+def _repeated_examples(sentences, present):
+    # Historical evidence is redundant only when the same measured action was
+    # independently covered. A table value alone cannot satisfy the action.
+    actions = [s for s in sentences if _measures(s) and not s.startswith("|")
+               and re.search(r"입력|저장|등록|변경|선택|처리", s)]
+    for i, text in enumerate(sentences):
+        if not re.search(r"(?:과거|이전|유사|동일).*(?:이력|사례|안내한 기록)", text) or CRITERION.search(text):
+            continue
+        if _polarity(text) == "positive" and any(_measures(text) == _measures(action)
+               and any(term in action for term in _terms(text)) and _covered(action, present)
+               for action in actions if text != action):
+            yield i
 
 
 def _lookup_body(body):
@@ -519,7 +616,7 @@ def _matches(original, candidate, *, strict=False):
         return Counter(terms) <= Counter(_terms(candidate))
     if not amounts:
         anchors = _anchors(original)
-        if strict or limits or controls or expected or UNKNOWN.search(original) or "상태라면" in original:
+        if strict or limits or controls or expected or UNKNOWN.search(original) or "상태에서는" in original:
             return bool(anchors and anchors <= _anchors(candidate))
         if anchors and anchors <= _anchors(candidate):
             return True
@@ -551,10 +648,39 @@ def _source_text(sentence):
     return re.sub(r"^`[A-Za-z]+\d[\w-]{6,}`[이가] 문의하신 대로 (?=\S+ 상태라면)", "", sentence.replace("**", ""))
 
 
+def _split_validation(sentence, present, *, review=False):
+    # A change can validate input without saving it. The save still requires
+    # the same explicit button press, even in a private review draft.
+    match = re.fullmatch(
+        r"(.+?) 변경하면 (?:입력값의 )?유효성만 (?:검사|확인)하고, (\w+)[을를] 눌러야 "
+        r"변경(?:값| 내용)을 (?:\w+에 )?저장합니다[.]?", _plain(sentence))
+    if not match or _measures(sentence) or _directions(sentence) or _polarity(sentence) != "positive":
+        return False
+    condition, button = match.groups()
+    action = re.compile(rf"{re.escape(button)}[을를] 눌러야 (?:합니다|변경(?:값| 내용)이 저장됩니다)[.]?$")
+    for i, line in enumerate(present):
+        line = _plain(line)
+        if (not action.search(line) or _polarity(line) != "positive" or "저장" not in line
+                or _control_polarities(line) != [("누르기", False)]):
+            continue
+        if review and "변경한 뒤" in line and _anchors(condition) <= _anchors(line):
+            return True
+        if not i or not line.startswith(("변경 내용을 저장하려면", "변경값을 저장하려면")):
+            continue
+        prior = _plain(present[i - 1])
+        first, sep, result = prior.partition(" 변경하면 ")
+        if (sep and _anchors(condition) <= _anchors(first)
+                and re.fullmatch(r"(?:입력값이 유효한지만|유효성만) (?:확인|검사)합니다[.]?", result)):
+            return True
+    return False
+
+
 def _covered(sentence, present):
     sentence = _plain(_source_text(sentence))
     present = [_plain(other) for other in present]
     if any(_matches(sentence, other) for other in present):
+        return True
+    if _split_validation(sentence, present):
         return True
     clauses = re.split(r"(?<=하며),\s+|(?<=으며),\s+|(?<=됐고),\s+", sentence)
     if len(clauses) > 1:
@@ -587,7 +713,7 @@ def _covered(sentence, present):
 
 def _check_context(sentences, present, *, review=False):
     # A condition in a heading governs the instruction immediately below it.
-    for heading, instruction in zip(sentences, sentences[1:]):
+    for index, (heading, instruction) in enumerate(zip(sentences, sentences[1:]), 1):
         branch = re.fullmatch(r"(.+?[이가]) (있|없)는 경우", heading)
         if not branch or INTERNAL_MATERIAL.search(instruction):
             continue
@@ -596,7 +722,7 @@ def _check_context(sentences, present, *, review=False):
         prefix = re.compile(rf"^{re.escape(branch[1])} {branch[2]}(?:다면|으면|고|는 경우)[, ]+")
         if not any((match := prefix.match(other)) and _matches(instruction, other[match.end():], strict=True)
                    for other in present):
-            raise Incomplete("missing", "condition", missing_fact=heading + "\n" + instruction)
+            raise Incomplete("missing", "condition", missing_fact=heading + "\n" + instruction, source_index=index)
 
     # A dated record may omit the subject named alongside a private ID in the preceding claim.
     covered = set()
@@ -620,10 +746,10 @@ def _check_context(sentences, present, *, review=False):
         if result and not result.subject:
             expected = {result._replace(subject=alias) for alias in names}
             if not any(_dated_result(line) in expected for line in present):
-                raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record)
+                raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record, source_index=index)
             covered.add(index)
         elif not any(name.search(other) and _matches(record, other) for other in present):
-            raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record)
+            raise Incomplete("missing", _topic(record), missing_fact=claim + "\n" + record, source_index=index)
     return covered
 
 
@@ -639,7 +765,12 @@ def _validated_facts(facts):
         yield fact
 
 
-def _review_changes(original, candidate):
+def _review_changes(original, candidate, *, supported_count=False):
+    if row := _ROW.fullmatch(original):
+        amount = MEASURE.match(row[2])
+        if amount:
+            values = _row_values(row[1], row[2][amount.end():].strip(), [candidate])
+            return bool(values and values != set(_measures(amount[0])))
     if _conflict(original, candidate):
         return True
     if any((end, start) in _directions(candidate) for start, end in _directions(original) if start != end):
@@ -654,7 +785,9 @@ def _review_changes(original, candidate):
         if UNKNOWN.search(original) and not UNKNOWN.search(candidate) and not candidate.endswith("주세요."):
             if any(word in right for word in _terms(left) if word.endswith("됐는지")):
                 return True
-            if re.search(r"됐습니다|되었습니다|확인됐습니다", candidate):
+            if (re.search(r"됐습니다|되었습니다|확인됐습니다", candidate)
+                    and not (supported_count and not _measures(_LOOKUP.sub(r"\3", left))
+                             and _anchors(_LOOKUP.sub(r"\3", left)) - {"부정"} - _anchors(right))):
                 return True
         for pattern in (r"(\w+)[이가] (있|없)(?:다면|으면|고|는 경우)", r"(\w+) (전|후)\b"):
             if _terms(left)[-2:] == _terms(right)[-2:] and any(
@@ -664,8 +797,14 @@ def _review_changes(original, candidate):
             return True
         if "할 수 있" in original and "할 수 없" in candidate:
             return True
-        numbers = set(re.findall(r"(?<!\w)\d+", left))
-        values = set(re.findall(r"(?<!\w)\d+", right))
+        # Compare like measurements. A screen error code, a date and a duration
+        # can all refer to the same subject without contradicting each other.
+        if (_topic(left) != _topic(right) and
+                not ({re.sub(r"[\d.,]", "", m) for m in _measures(left)}
+                     & {re.sub(r"[\d.,]", "", m) for m in _measures(right)})):
+            return False
+        numbers = set(re.findall(r"(?<!\w)\d+", _TABLE_TIME.sub("", _observation_text(left))))
+        values = set(re.findall(r"(?<!\w)\d+", _TABLE_TIME.sub("", _observation_text(right))))
         if numbers and values and numbers.isdisjoint(values):
             return True
     return False
@@ -682,8 +821,15 @@ def _check_review(titles, assertions, facts, source):
     previous = [s for s in sentences if not s.endswith("는 경우") and not INTERNAL_MATERIAL.search(s)]
     claims = [title for title in titles if MEASURE.search(title) or title.endswith(("니다", "니다.", "요", "요."))]
     present = list(dict.fromkeys(s for line in [*lines, *claims] for s in _statements(line)))
+    _check_reports(sentences, present)
     for sentence in present:
-        if any(_review_changes(other, sentence) for other in previous if other != sentence):
+        # A count independently confirmed by a table need not contradict
+        # an unknown outcome for another action on the same items.
+        supported_count = bool(_topic(sentence) == "quantity" and any(
+            _ROW.fullmatch(row) and _measures(row) and _measures(row) == _measures(sentence)
+            and _matches(row, sentence) for row in sentences))
+        if any(_review_changes(other, sentence, supported_count=supported_count)
+               for other in previous if other != sentence):
             raise Incomplete("conflict", _topic(sentence))
         previous.append(sentence)
     _check_context(sentences, present, review=True)
@@ -696,7 +842,7 @@ def _check_review(titles, assertions, facts, source):
                 raise Incomplete("conflict", "timing")
         if LIMIT.search(_plain(original)) or (_control_polarities(original) and _important(original)):
             anchors = _anchors(_normalize(original))
-            if not _covered(original, present) and any(
+            if not _covered(original, present) and not _split_validation(original, present, review=True) and any(
                     len(anchors & _anchors(_normalize(s))) >= 2 for s in present):
                 raise Incomplete("conflict", _topic(original))
 
@@ -716,6 +862,8 @@ def _cover(parts, assertions, facts, source):
     # Only the model's explicitly public sentences can be restored, never raw investigation text.
     sentences = list(_statements(source))
     covered = _check_context(sentences, present)
+    covered.update(_check_reports(sentences, present))
+    covered.update(_repeated_examples(sentences, present))
     for index, sentence in enumerate(sentences):
         if (index in covered or not _important(sentence) or (METADATA.search(sentence) and not _LOOKUP.match(_plain(sentence)))
                 or INTERNAL_MATERIAL.search(sentence)
@@ -733,7 +881,8 @@ def _cover(parts, assertions, facts, source):
                            and (not screen or screen[1] in _plain(other))]
         if not _covered(sentence, choices):
             issue = "conflict" if any(_conflict(sentence, other) for other in present) else "missing"
-            raise Incomplete(issue, _topic(sentence), missing_fact=sentence if issue == "missing" else "")
+            raise Incomplete(issue, _topic(sentence), missing_fact=sentence if issue == "missing" else "",
+                             source_index=index + 1)
     if missing:
         parts.append("**추가 확인 사항**\n" + "\n".join(missing))
 

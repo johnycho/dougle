@@ -444,10 +444,10 @@ def make_handler(app: App):
             try:
                 while True:
                     with run.cond:
-                        if index >= len(run.events) and not run.closed:
+                        if index >= len(run.events) and (not run.closed or run.automation_pending):
                             run.cond.wait(SSE_IDLE_SECONDS)
                         pending = run.events[index:]
-                        finished = run.closed
+                        finished = run.closed and not run.automation_pending
                         snapshot = run.view if show_view else None
                     for event in pending:
                         index += 1
@@ -456,6 +456,8 @@ def make_handler(app: App):
                                 continue
                             event = event | {"scene": snapshot}
                             snapshot = None
+                        if run.structured_reply:
+                            event = event | {"structured_reply": True}
                         payload = json.dumps(event | {"seq": index}, ensure_ascii=False)
                         self.wfile.write(f"id: {index}\ndata: {payload}\n\n".encode())
                     if not pending:

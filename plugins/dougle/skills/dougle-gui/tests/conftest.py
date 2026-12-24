@@ -182,7 +182,8 @@ if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
     packet = os.getenv("FAKE_QNA_BODY", json.dumps({{"conclusion": "격리 DM입니다."}}))
     out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": packet}}]}}}})
     print(packet, file=sys.stderr, flush=True)
-    out({{"type": "result", "subtype": "success", "result": packet}})
+    denied = [{{"tool_name": "Bash", "tool_input": {{"command": "echo synthetic"}}}}] * 2 if os.getenv("FAKE_QNA_DENY") else []
+    out({{"type": "result", "subtype": "success", "result": packet, "permission_denials": denied}})
     sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
      "session_id": "11111111-2222-3333-4444-555555555555", "total_cost_usd": 0.0123, "num_turns": 3,

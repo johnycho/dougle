@@ -51,8 +51,9 @@ class CodexAdapter:
                            "create(브랜치 최초 생성 때만 true)를 넣으세요. 원격 변경은 이 도구로만 합니다.")
         if kind and phase != "compose":
             prompt = prompt.replace(f"/dougle:dougle-{kind}", f"$dougle-{kind}", 1)
-            prompt = (f"${skill} 스킬({skill_path})을 읽고 적용하세요. 필요한 연결이 없으면 스킬의 동의 절차를 "
-                      "따르고 가능한 작업은 계속하세요. 다른 CLI로 대체하지 마세요.\n" + prompt)
+            connection_note = ("기존 연결만 사용하세요." if settings.get("qna") else
+                               "필요한 연결이 없으면 스킬의 동의 절차를 따르고 가능한 작업은 계속하세요.")
+            prompt = f"${skill} 스킬({skill_path})을 읽고 적용하세요. {connection_note} 다른 CLI로 대체하지 마세요.\n" + prompt
         elif phase == "compose":
             prompt = f"사용 가능한 문체 스킬은 {skill_path.parent.parent}에서만 읽으세요.\n" + prompt
         workspace = Path(workdir).expanduser().resolve()
@@ -143,6 +144,10 @@ class CodexAdapter:
                     reply = github.invoke(params.get("tool"), params.get("arguments"), interaction, approve)
                 else:
                     reply = self._interaction(method, params, approve, question, policy != "never")
+                    if interaction.get("qna") and method in {
+                            "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+                            "item/permissions/requestApproval", "mcpServer/elicitation/request"}:
+                        yield AgentEvent("denied", {"name": "Bash" if "commandExecution" in method else "MCP"})
                 if reply is None:
                     send({"id": request_id, "error": {"code": -32601, "message": "Unsupported request"}})
                 else:
@@ -268,6 +273,12 @@ class CodexAdapter:
                 turn = (params.get("turn") or {}).get("id")
             elif method == "item/completed" and params.get("turnId") == turn:
                 item = params.get("item") or {}
+                if item.get("type") in {"commandExecution", "mcpToolCall"}:
+                    result = item.get("result")
+                    failed = (item.get("status") != "completed" or item.get("error")
+                              or item.get("exitCode") not in (None, 0)
+                              or isinstance(result, dict) and result.get("isError"))
+                    yield AgentEvent("tool_end", {"ok": not failed})
                 if item.get("type") == "agentMessage":
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:

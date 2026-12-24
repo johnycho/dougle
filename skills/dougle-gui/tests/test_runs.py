@@ -589,7 +589,9 @@ def test_a_slack_message_is_written_from_its_own_answer_not_the_last_one(fake_cl
     assert repairs
     for repair in repairs:
         assert repair[repair.index("--resume") + 1] == first.session
-        assert repair[repair.index("-p") + 1] == reply.repair_prompt(reply.Incomplete("missing", "duration"))
+        prompt = repair[repair.index("-p") + 1]
+        assert "원래 조사 답변의 1번째 문장" in prompt and "기간의 시작 기준" in prompt
+        assert first.result not in prompt and latest.result not in prompt
     # A message written the old way (from "the last answer") is written again instead of being reused.
     compose.quotes_answer = False
     assert wait(runner.compose_slack(first.id)).id != compose.id
