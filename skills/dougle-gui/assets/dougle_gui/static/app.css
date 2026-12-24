@@ -554,6 +554,10 @@ details summary:hover { color: var(--accent); }
 .approval { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: var(--radius-sm); padding: 12px 15px; margin: 10px 0; }
 .approval pre { margin: 6px 0; max-height: 200px; white-space: pre-wrap; word-break: break-all; }
 .approval.question .md { margin: 6px 0; }
+.approval.question > .row > button[data-choice] {
+  min-width: 0; max-width: 100%; height: auto;
+  white-space: normal; word-break: keep-all; overflow-wrap: anywhere;
+}
 .approval .answer-form { margin-top: 8px; flex-wrap: nowrap; }
 .approval .answer-form input { flex: 1; min-width: 0; }
 .panel.follow textarea { min-height: 64px; }
@@ -909,6 +913,9 @@ table.pkg-info details ul { margin-top: 4px; }
   /* Code blocks and the question bubble wrap their long lines instead of scrolling sideways. */
   pre, .md pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .thread .q { overflow-wrap: anywhere; }
+  .approval.question > .row > button[data-choice] {
+    width: 100%; min-height: 44px; text-align: start;
+  }
   /* The terminal keeps the page's width; its corner changes the height only. */
   .term { width: 100%; }
   .term-grip { cursor: ns-resize; }
