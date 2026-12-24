@@ -100,3 +100,19 @@ describe('로고 별', () => {
     for (const text of Object.values(app)) expect(text).not.toContain('✦</span>');
   });
 });
+
+describe('공통 확인창', () => {
+  it('wraps long choices and paths without changing the direct input or permission buttons', () => {
+    const selector = '.approval.question > .row > button[data-choice]';
+    const wide = css.slice(0, css.indexOf('@media (max-width: 640px) {'));
+    const rule = wide.split(selector + ' {')[1].split('}')[0];
+    for (const declaration of ['min-width: 0;', 'max-width: 100%;', 'height: auto;', 'white-space: normal;', 'overflow-wrap: anywhere;']) {
+      expect(rule).toContain(declaration);
+    }
+    expect(rule).not.toMatch(/(?:^|\s)width: 100%;/);
+    const mobile = block('max-width: 640px').split(selector + ' {')[1].split('}')[0];
+    expect(mobile).toContain('width: 100%;');
+    expect(mobile).toContain('min-height: 44px;');
+    expect(css).toContain('.approval .answer-form input { flex: 1; min-width: 0; }');
+  });
+});
