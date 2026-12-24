@@ -326,7 +326,7 @@ it('only sends references for explicitly selected questions, even across searche
     })),
   });
   const ui = render(<PagePublish />);
-  const submit = await ui.findByText('게시 준비') as HTMLButtonElement;
+  const submit = await ui.findByText('전체 변경사항 비교') as HTMLButtonElement;
   expect(submit.disabled).toBe(true);
   fireEvent.click(ui.getByText('입고'));
   fireEvent.change(ui.getByLabelText('질문 검색'), { target: { value: '출고' } });
@@ -369,15 +369,41 @@ it('preselects safe removals, warns before sending, and respects opt-out', () =>
   expect(confirm).toHaveBeenCalledWith({selection: {add: expect.any(Array), remove: []}}, expect.any(Function));
 });
 
-it('offers deletions alone when the last question has disappeared', async () => {
+it.each([false, true])('compares the full package without a deletion-only request (explicit %s)', async explicit => {
   const calls = stubFetch({
     '/api/overview': {bindings: [{repository: 'github.com/org/knowledge', project: 'receiving'}]},
     '/api/topics': [], '/api/question-history': [],
   });
   const ui = render(<PagePublish />);
-  const button = await ui.findByText('삭제 목록 확인');
+  const button = await ui.findByText('전체 변경사항 비교');
+  if (explicit) fireEvent.click(ui.getByLabelText('패키지 전체 비교'));
   await act(async () => { fireEvent.click(button); });
-  expect(calls.find(c => c.url === '/api/runs')?.body).toMatchObject({kind: 'publish', history_refs: []});
+  const body = calls.find(c => c.url === '/api/runs')?.body;
+  expect(body).toMatchObject({kind: 'publish', input: expect.stringContaining('receiving 지식 패키지에서 패키지 전체를 비교해 주세요.')});
+  expect(body).not.toHaveProperty('history_refs');
+});
+
+it.each([false, true])('checks both inputs for a new package and respects topic selection (%s)', async selectTopic => {
+  const calls = stubFetch({
+    '/api/overview': {bindings: []}, '/api/topics': [{title: '입고', claims: 1}], '/api/question-history': [],
+  });
+  const ui = render(<PagePublish />);
+  const button = await ui.findByText('전체 변경사항 비교') as HTMLButtonElement;
+  const repo = ui.getByLabelText('대상 저장소');
+  const pkg = ui.getByLabelText('공유할 지식 패키지');
+  fireEvent.change(repo, {target: {value: 'org/team'}});
+  fireEvent.change(pkg, {target: {value: ' '}});
+  expect(button.disabled).toBe(true);
+  fireEvent.change(repo, {target: {value: ' '}});
+  fireEvent.change(pkg, {target: {value: 'center'}});
+  expect(button.disabled).toBe(true);
+  fireEvent.change(repo, {target: {value: 'org/team'}});
+  expect(button.disabled).toBe(false);
+  if (selectTopic) fireEvent.click(ui.getByText('입고'));
+  await act(async () => { fireEvent.click(button); });
+  const body = calls.find(c => c.url === '/api/runs')?.body;
+  expect(body).toEqual({kind: 'publish', input: 'org/team의 center 지식 패키지에서 ' +
+    (selectTopic ? '다음 토픽만 공유해 주세요. 입고' : '패키지 전체를 비교해 주세요.')});
 });
 
 it('keeps independent items, prunes dependants and shows the confirmed deletion count', () => {

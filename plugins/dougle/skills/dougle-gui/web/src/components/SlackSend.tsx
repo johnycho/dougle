@@ -48,9 +48,12 @@ class ReplyNotice extends Error {}
 // the same conversation (plain-language rules, no internal sources, the signature last). Unlike the relay DM it never
 // starts with the link to the question: a first line that is only that link is taken out (withoutQuestionLink).
 // The answer as it is stays available. Several destinations can be picked; each gets its own send and record.
-export async function composeSlack(runId: string): Promise<string> {
+export async function composeSlack(runId: string, onProgress?: (message: string) => void): Promise<string> {
   let run = await api<Run>(`/api/runs/${runId}/slack-compose`, { body: {} });
   while (run.status === 'running') {
+    if (run.reply_repairs && run.reply_reason) {
+      onProgress?.(`질문자용 답변을 보완하고 있습니다. (${run.reply_repairs}회차) ${run.reply_reason}`);
+    }
     await sleep(1500);
     run = await api<Run>(`/api/runs/${run.id}`);
   }
@@ -78,6 +81,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
   snapshot?: unknown;
   runId: string; sends: () => SendRecord[]; answerText: string; onClose: () => void; onFail: () => void;
 }) {
+  const [progress, setProgress] = useState(COMPOSING);
   const [image, setImage] = useState('');
   const [approved, setApproved] = useState('');
   const [state, setState] = useState<DestinationsState | null>(null);
@@ -112,9 +116,10 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
     m.busy = true;
     m.text = '';
     m.placeholder = '';
+    setProgress(COMPOSING);
     m.count = 'running';
     redraw();
-    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId))); m.busy = false; fill(m.composed); }
+    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId, setProgress))); m.busy = false; fill(m.composed); }
     catch (e) { m.busy = false; m.placeholder = ''; m.count = { error: e as Err }; redraw(); }
     return true;
   };
@@ -265,13 +270,13 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
       <div className="slack-edit" hidden={m.view === 'preview'}>
         <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder}
           onChange={ev => { setApproved(''); m.text = ev.target.value; m.count = 'count'; m.ack = false; redraw(); }} />
-        {composing ? <div className="slack-composing" data-composing=""><RunningIcon /> {COMPOSING}</div> : null}
+        {composing ? <div className="slack-composing" data-composing="" role="status"><RunningIcon /> {progress}</div> : null}
       </div>
       <div className="slack-preview" data-preview="" hidden={m.view !== 'preview'} style={{ marginTop: 0 }}>
         {previewThread ? <p className="hint" style={{ margin: '0 0 8px' }}>스레드 답글에는 첫 줄의 원문 링크를 빼고 보냅니다.</p> : null}
         <div className="slack-msg"><div className="slack-avatar" aria-hidden="true">나</div><div className="slack-body">
           <div className="slack-head"><b>내 계정</b> <span className="hint">지금</span></div>
-          <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPreviewHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {COMPOSING}</> : '보낼 내용이 없습니다.'}</p>}</div>
+          <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPreviewHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {progress}</> : '보낼 내용이 없습니다.'}</p>}</div>
           </div></div>
       </div>
       {previewBody && !valid ? <div className="notice warn" role="alert">

@@ -45,8 +45,7 @@ export function PagePublish() {
     const pkg = scope.trim();
     if (!target || !pkg) throw new Error(!target ? 'empty_repo' : 'empty_scope');
     if (refs.length) return startRun('publish', `${target}의 ${pkg} 패키지에 선택한 질문 ${refs.length}개만 공유해 주세요.`, undefined, refs);
-    if (!whole && !picked.length) return startRun('publish', `${target}의 ${pkg} 패키지에서 삭제할 항목만 비교해 주세요.`, undefined, []);
-    const chosen = whole ? '패키지 전체를 비교해 주세요.'
+    const chosen = !picked.length ? '패키지 전체를 비교해 주세요.'
       : `다음 토픽만 공유해 주세요. ${picked.join(', ')}`;
     return startRun('publish', `${target}의 ${pkg} 지식 패키지에서 ${chosen}`);
   });
@@ -84,7 +83,8 @@ export function PagePublish() {
         <label htmlFor="publish-scope">공유할 지식 패키지</label>
         <input type="text" id="publish-scope" name="scope" value={scope} onChange={ev => setScope(ev.target.value)} placeholder="지식 패키지 이름 (예: receiving)" />
         {match && <p className="hint">기존 패키지에서 바뀌는 내용만 보여드립니다.</p>}
-        <div className="actions"><button className="primary" disabled={!repo.trim() || !scope.trim() || (!match && !whole && !picked.length && !refs.length)}>{whole || picked.length || refs.length || !match ? '게시 준비' : '삭제 목록 확인'}</button></div>
+        <p className="hint">질문이나 토픽을 선택하지 않으면 패키지 전체를 비교합니다. 변경사항은 검토 후 반영할 수 있습니다.</p>
+        <div className="actions"><button className="primary" disabled={!repo.trim() || !scope.trim()}>{picked.length || refs.length ? '게시 준비' : '전체 변경사항 비교'}</button></div>
       </form>
       {out.node}
     </>

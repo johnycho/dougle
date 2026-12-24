@@ -299,3 +299,37 @@ def test_review_allows_missing_event_but_rejects_changed_event(source, before, a
     assert reply.review_draft(raw, source=source).startswith("[확인 필요]")
     with pytest.raises(ValueError):
         reply.review_draft(json.dumps({"conclusion": source.replace(before, after)}), source=source)
+
+
+LOOKUP_SOURCE = "RMS 조회 결과, 추가로 해제할 재고 할당 내역도 확인되지 않았습니다."
+LOOKUP_REPLY = "2026-12-23 10:57~10:58 RMS 조회 기준으로 추가로 해제할 재고 할당 내역은 확인되지 않았습니다."
+
+
+@pytest.mark.parametrize("prefix", [
+    "2026-12-23 10:57~10:58 RMS 조회 기준으로",
+    "2026-12-23 10:57~10:58 KST 기준으로 RMS에서",
+    "12월 23일 10시 57분~10시 58분 RMS 조회 기준으로",
+    "2026-12-23 10:57~10:58 KST RMS 조회 기준으로",
+])
+def test_lookup_time_and_particle_do_not_change_finding(prefix):
+    answer = prefix + " 추가로 해제할 재고 할당 내역은 확인되지 않았습니다."
+    raw = json.dumps({"conclusion": answer, "required_facts": [answer]})
+    assert answer in reply.render(raw, source=LOOKUP_SOURCE, checked=True)
+
+
+@pytest.mark.parametrize(("source", "changed"), [
+    (LOOKUP_SOURCE, LOOKUP_REPLY.replace("되지 않았습니다", "됐습니다")),
+    (LOOKUP_SOURCE, LOOKUP_REPLY.replace("RMS", "WMS")),
+    (LOOKUP_SOURCE, LOOKUP_REPLY.replace("재고", "주문")),
+    (LOOKUP_SOURCE, LOOKUP_REPLY.replace("해제할", "등록할")),
+    (LOOKUP_SOURCE.replace("내역도", "내역 3건도"), LOOKUP_REPLY.replace("내역은", "내역 4건은")),
+    (LOOKUP_REPLY, LOOKUP_REPLY.replace("12-23", "12-24")),
+    (LOOKUP_REPLY, LOOKUP_REPLY.replace("10:58", "10:59")),
+])
+def test_lookup_changes_block_render_and_review(source, changed):
+    raw = json.dumps({"conclusion": changed, "required_facts": [changed]})
+    assert not reply._matches(source, changed)
+    with pytest.raises(reply.Incomplete):
+        reply.render(raw, source=source, checked=True)
+    with pytest.raises(reply.Incomplete):
+        reply.review_draft(raw, source=source)

@@ -391,6 +391,8 @@ class Run:
     coverage_checked: bool = False
     review_required: bool = False
     reply_error: str = ""
+    reply_repairs: int = 0
+    reply_reason: str = ""
     unattended: bool = False  # Runtime only. A user-supplied source label cannot opt into this mode.
     usage_limited: bool = False
     slack_write_attempted: bool = False
@@ -436,6 +438,7 @@ class Run:
             "session": self.session,
             "result": self.result,
             "review_required": self.review_required,
+            **({"reply_repairs": self.reply_repairs, "reply_reason": self.reply_reason} if self.reply_repairs else {}),
             **({"reply_notice": reply.NOTICES[self.reply_error]} if self.reply_error in reply.NOTICES else {}),
             "cost": self.cost,
             "turns": self.turns,
@@ -1855,7 +1858,7 @@ class Runner:
                 run.reply_error = failure.code
                 run.emit(event)
                 break
-            key = failure.code, _draft_digest(raw)
+            key = failure.code, failure.fact_digest or _draft_digest(raw)
             if key in seen or time.monotonic() >= deadline:
                 if failure.issue in {"missing", "unverified"}:
                     try:
@@ -1893,6 +1896,8 @@ class Runner:
                     run.argv = command.argv
                     run.reader = None
                     self._spawn(run, command, self.workdirs[agent.name])
+                    run.reply_reason = f"{reply.TOPICS[failure.topic]} {reply.ISSUES[failure.issue]}"
+                    run.reply_repairs += 1
                     # qna.completed already cancels the entire automation at its original deadline.
                     if not run.unattended:
                         timer = threading.Timer(remaining, self.cancel, args=(run.id,))
