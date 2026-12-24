@@ -141,7 +141,12 @@ class CodexAdapter:
                     yield AgentEvent("result", {"is_error": True})
                     return
                 elif method == "item/tool/call":
+                    if interaction.get("structured_reply"):
+                        yield AgentEvent("tool", {"id": f"dynamic:{request_id}", "name": params.get("tool"),
+                                                  "input": params.get("arguments")})
                     reply = github.invoke(params.get("tool"), params.get("arguments"), interaction, approve)
+                    if interaction.get("structured_reply"):
+                        yield AgentEvent("tool_end", {"id": f"dynamic:{request_id}", "ok": reply["success"]})
                 else:
                     reply = self._interaction(method, params, approve, question, policy != "never")
                     if interaction.get("qna") and method in {
@@ -278,7 +283,7 @@ class CodexAdapter:
                     failed = (item.get("status") != "completed" or item.get("error")
                               or item.get("exitCode") not in (None, 0)
                               or isinstance(result, dict) and result.get("isError"))
-                    yield AgentEvent("tool_end", {"ok": not failed})
+                    yield AgentEvent("tool_end", {"id": item.get("id"), "ok": not failed})
                 if item.get("type") == "agentMessage":
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:
@@ -288,9 +293,9 @@ class CodexAdapter:
                     yield AgentEvent("result", {"is_error": True})
                     return
                 if item.get("type") == "commandExecution":
-                    yield AgentEvent("tool", {"name": "Bash", "input": {"command": item.get("command", "")}})
+                    yield AgentEvent("tool", {"id": item.get("id"), "name": "Bash", "input": {"command": item.get("command", "")}})
                 elif item.get("type") == "mcpToolCall":
-                    yield AgentEvent("tool", {"name": item.get("tool", "MCP"), "input": item.get("arguments")})
+                    yield AgentEvent("tool", {"id": item.get("id"), "name": item.get("tool", "MCP"), "input": item.get("arguments")})
             elif method == "turn/completed":
                 completed = params.get("turn") or {}
                 if turn and completed.get("id") == turn:

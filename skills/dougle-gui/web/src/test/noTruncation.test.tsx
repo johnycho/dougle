@@ -74,7 +74,7 @@ describe('잘림 없음', () => {
     expect(rules(/^\.card p \{/)[0]).not.toMatch(/overflow: hidden|-webkit-box/);
   });
 
-  it('질문자용 터미널에는 승인 결과와 자동화 결과만 남긴다', async () => {
+  it('질문자용 터미널에는 안전한 작업 요약과 처리 결과를 남긴다', async () => {
     let send: (event: object) => void;
     class Source {
       onmessage?: (ev: { data: string }) => void;
@@ -86,7 +86,9 @@ describe('잘림 없음', () => {
     stubFetch({ '/api/runs/abcdef123456': { ...RUNS[0], id: 'abcdef123456' } });
     await act(async () => { render(<RunBox runId="abcdef123456" />); });
     await act(async () => {
-      send({ kind: 'approval', id: 'a', tool: 'Bash', detail: 'private-command' });
+      send({ kind: 'approval', id: 'a', tool: 'Bash', detail: 'private-command', summary: 'Bash · git log' });
+      send({ kind: 'approval_auto', tool: 'Read', detail: '로컬 지식', reason: 'auto' });
+      send({ kind: 'tool', name: 'Read #1', detail: '파일 읽기 성공' });
       send({ kind: 'approval_done', id: 'a', decision: 'deny' });
       send({ kind: 'question', id: 'b', question: 'private-question' });
       send({ kind: 'question_done', id: 'b', answer: 'private-answer' });
@@ -95,6 +97,9 @@ describe('잘림 없음', () => {
     });
     const steps = document.querySelector('.steps')!;
     expect(steps.innerHTML).not.toContain('private-');
+    expect(steps.textContent).toContain('Bash · git log → 거부');
+    expect(steps.textContent).toContain('Read 로컬 지식');
+    expect(steps.textContent).toContain('파일 읽기 성공');
     expect(steps.textContent).toContain('답변 작성');
     expect(steps.textContent).toContain('내 DM을 보내지 않았습니다.');
   });

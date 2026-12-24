@@ -458,6 +458,12 @@ def make_handler(app: App):
                             snapshot = None
                         if run.structured_reply:
                             event = event | {"structured_reply": True}
+                            # Only a live permission card needs the exact command. Never persist it in the log.
+                            if event["kind"] == "approval":
+                                with run.cond:
+                                    card = run.approvals.get(event["id"])
+                                    if card and card["status"] == "pending":
+                                        event = event | {"tool": card["tool"], "detail": card["detail"]}
                         payload = json.dumps(event | {"seq": index}, ensure_ascii=False)
                         self.wfile.write(f"id: {index}\ndata: {payload}\n\n".encode())
                     if not pending:

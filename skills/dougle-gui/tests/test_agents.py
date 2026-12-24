@@ -239,6 +239,14 @@ if "무인 자동 Q&A" in prompt:
     if os.getenv("FAKE_QNA_DENY"):
         decision = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
         assert decision["result"]["decision"] == "decline"
+if os.getenv("FAKE_PROGRESS"):
+    items = [{"type": "commandExecution", "id": "private-a", "command": "/bin/zsh -lc 'rg private-secret /Users/private-me'"},
+             {"type": "mcpToolCall", "id": "private-b", "tool": "execute_sql", "arguments": {"sql": "SELECT private-id"}}]
+    for item in items:
+        send(method="item/started", params={"threadId": thread, "turnId": "turn", "item": item})
+    for item in reversed(items):
+        send(method="item/completed", params={"threadId": thread, "turnId": "turn",
+             "item": dict(item, status="completed", result={"isError": item is items[1], "content": "private-result"})})
 if "AUTO_TEST" in prompt:
     assert ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])["result"]["decision"] == "accept"
     assert ask("item/commandExecution/requestApproval", command="echo network", cwd=config["cwd"],
@@ -459,16 +467,22 @@ def test_agent_status_distinguishes_a_missing_cli_from_an_unknown_version(codex_
                                       "model": None, "model_label": None}
 
 
-def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_path):
+@pytest.mark.parametrize("structured", [False, True])
+def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_path, structured):
     app, _ = codex_app
     gh = tmp_path / "gh"
     gh.write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path / "args"}"\n')
     gh.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))
-    run = start(app, "AUTO_TEST")
+    run = start(app, "AUTO_TEST 질문자용 답변을 만들어 주세요." if structured else "AUTO_TEST")
     wait(run, lambda: run.closed)
     assert run.status == "done" and not run.approvals
     assert [e["tool"] for e in run.events if e["kind"] == "approval_auto"] == ["Codex Bash", "GitHub API"]
+    assert run.structured_reply is structured
+    if structured:
+        terminal = json.dumps(run.events, ensure_ascii=False)
+        assert "echo synthetic" not in terminal and "thefarmersfront" not in terminal
+        assert "GitHub 자료 조회 · GET 성공" in terminal and "intermediate-secret" not in terminal
     assert (tmp_path / "args").read_text().splitlines() == [
         "api --hostname github.com --method GET repos/thefarmersfront/inbound-service/git/ref/heads/develop"]
 
@@ -1631,13 +1645,22 @@ def test_slack_probe_cache_expires_and_is_per_agent(codex_app, monkeypatch):
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_explicit_gui_request_shares_relay_claim(qna_app, monkeypatch, agent):
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_qna_explicit_gui_request_shares_relay_claim(qna_app, monkeypatch, agent, separator):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     app.runner.set_agent_preferences(agent, "claude-sonnet-5-5" if agent == "claude" else "test-codex")
-    run = start(app, QNA["input"])
+    monkeypatch.setenv("FAKE_PROGRESS", "1")
+    run = start(app, QNA["input"].replace("\n", separator))
     with app.runner.slot:
         assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
+    terminal = json.dumps(run.events, ensure_ascii=False)
+    assert "private-" not in terminal and "합성 원문" not in terminal
+    if agent == "codex":
+        assert terminal.count("Bash #1") == 2 and "rg · 파일 검색 성공" in terminal
+        assert "execute_sql #2 · DB 쿼리 실행 실패" in terminal
+    else:
+        assert terminal.count("slack_read_thread #") == 2 and "Slack 원문 및 답글 조회 성공" in terminal
     assert run.thread_read and run.source is None and run.engine == agent
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
     assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": QNA["input"]})[0] == 409
@@ -2518,3 +2541,24 @@ def test_qna_denied_after_read(qna_app, monkeypatch, agent):
     terminal = json.dumps(run.events, ensure_ascii=False)
     assert "echo synthetic" not in terminal and "추가 권한이 거부" in terminal
     assert "Slack 원문과 답글" in terminal and "내 DM을 보내지 않았습니다" in terminal
+
+
+def test_one_line_qna_strict(qna_app):
+    app, _, log = qna_app
+    text = QNA["input"].replace("\n", " ")
+    for invalid in ("> " + text, text + " 보내지 마세요.", text.replace("나에게", "UOTHER01에게"),
+                    text.replace("channel_id C1234567", "channel_id COTHER01"), text + " " + ROOT,
+                    text.replace("ts 1700000000", "ts 1700000001"), text.replace(" - 원문", "  - 원문")):
+        assert slack.qna_origin(invalid) is None
+        assert request(app, "POST", "/api/qna", body=QNA | {"input": invalid})[0] == 400
+    assert not app.runner.runs and not log.exists()
+
+
+def test_one_line_qna_uncertain_stays_blocked(qna_app, monkeypatch):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_SKIP", "1")
+    assert request(app, "POST", "/api/qna", body=QNA)[0] == 503
+    app.runner.set_agent_preferences("codex", "test-codex")
+    body = {"kind": "ask", "input": QNA["input"].replace("\n", " ")}
+    assert request(app, "POST", "/api/runs", body=body)[:2] == (409, {"error": "qna_pending_or_uncertain"})
+    assert len(app.runner.runs) == 1 and not log.exists()
