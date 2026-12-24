@@ -670,6 +670,15 @@ table.list td.num { margin: 0; font-size: inherit; }
 .slack-lines pre, .slack-lines ul, .slack-lines ol { margin: 0; }
 /* Give bullets and numbers the same gutter, including continuation lines. */
 .slack-lines { overflow-wrap: anywhere; overflow-x: auto; }
+.slack-lines table { border-collapse: collapse; max-width: 100%; }
+.slack-lines th, .slack-lines td {
+  border: 1px solid var(--line-strong);
+  padding: 4px 8px;
+  min-width: 4em;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .slack-lines ul, .slack-lines ol {
   list-style-position: outside;
   padding-inline-start: calc(2ch + 0.85em);

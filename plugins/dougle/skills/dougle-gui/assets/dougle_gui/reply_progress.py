@@ -31,6 +31,19 @@ COMMANDS = {
 
 
 def command_summary(command):
+    summary = _command(command)
+    if not isinstance(command, str):
+        return summary
+    targets = re.findall(r"(?<![\w.-])(?:SKILL|README|AGENTS)\.md\b", command)
+    if "/.dougle/" in command:
+        targets.append("로컬 지식")
+    for ext in re.findall(r"\.(kt|java|tsx?|py|go|js|sql|md|json|yaml|yml|rs|sh)\b", command):
+        if ext != "md" or not targets:
+            targets.append(ext + " 파일")
+    return " · ".join([summary, *dict.fromkeys(targets)])
+
+
+def _command(command):
     try:
         args = shlex.split(command)
         if len(args) == 3 and args[0].split("/")[-1] in {"zsh", "sh", "bash"} and args[1] in {"-c", "-lc"}:
@@ -149,15 +162,19 @@ def public_step(text, *, codex=False):
     return text
 
 
+ACCESS_DENIED = "조회 대상에 접근할 권한이 없습니다."
+
+
 def reason(error):
     # Never interpolate stderr, tool results, command arguments or provider messages.
     text = str(error)[:4096].lower()
     for pattern, explanation in (
+        (r"missing receipt", "조회 완료 결과를 확인하지 못했습니다."),
         (r"timed out|timeout|시간 초과", "조회 제한 시간을 초과했습니다."),
         (r"no such file|path does not exist|not a directory|enoent", "지정한 파일이나 경로가 없습니다."),
         (r"permission denied|not allowed|거부|허용하지|requires approval", "실행 권한이 거부되었습니다."),
         (r"unauthenticated|invalid_grant|expired.token|로그인", "인증이 필요하거나 만료되었습니다."),
-        (r"access denied|forbidden|permission_denied", "조회 대상에 접근할 권한이 없습니다."),
+        (r"access denied|forbidden|permission_denied", ACCESS_DENIED),
         (r"unknown revision|bad object|invalid object|not a valid object", "지정한 Git 참조나 객체를 찾지 못했습니다."),
         (r"not a git repository", "지정한 경로가 Git 저장소가 아닙니다."),
         (r"rate.limit|quota exceeded", "호출 한도를 초과했습니다."),
@@ -169,6 +186,36 @@ def reason(error):
     return "도구가 오류를 반환했습니다."
 
 
+# Only a single catalog name lookup is eligible. Unknown SQL stays mandatory.
+CATALOG = re.compile(
+    r"\s*select\s+(?:distinct\s+)?(?P<field>schema_name|table_name|column_name)\s+from\s+"
+    r"`(?:[\w-]+\.){1,2}information_schema\.(?P<view>schemata|tables|columns)`"
+    r"(?:\s+where\s+(?:regexp_contains\s*\(\s*(?P=field)\s*,\s*r?'[\w.|^$%* -]+'\s*\)"
+    r"|(?P=field)\s+(?:like|=)\s+'[\w.% -]+'))?"
+    r"(?:\s+order\s+by\s+(?P=field))?(?:\s+limit\s+\d+)?\s*;?\s*", re.I)
+
+
+def classify(sql):
+    if not isinstance(sql, str) or re.search(r"--|/\*|#|;\s*\S", sql):
+        return None
+    if match := CATALOG.fullmatch(sql):
+        view = match["view"].upper()
+        if match["field"].lower() == {"SCHEMATA": "schema_name", "TABLES": "table_name", "COLUMNS": "column_name"}[view]:
+            return view
+    if re.search(r"information_schema|__tables__|\.sys\.", sql, re.I):
+        return None
+    if re.match(r"\s*select\s+[^'\";`]+?\s+from\s+`[\w-]+(?:\.[\w-]+){1,2}`", sql, re.I):
+        return "data"
+    return None
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).digest()
+
+
+QUERY_TOOLS = ("execute_sql_readonly", "execute_sql", "query", "run_query")
+
+
 class Progress:
     def __init__(self, run):
         self.run = run
@@ -177,11 +224,18 @@ class Progress:
         self.step = None
         self.before_tool = None
         self.queries = {}
-        self.failed_queries = set()
+        self.failed_queries = {}
+        self.business_reads = set()
+        self.seen = set()
+        self.ambiguous = False
+
+    def auxiliary_only(self):
+        return (not self.ambiguous and not self.queries and bool(self.failed_queries)
+                and all(self.failed_queries.values()))
 
     @property
     def query_incomplete(self):
-        return bool(self.queries or self.failed_queries)
+        return bool(self.ambiguous or self.queries or self.failed_queries)
 
     def commentary(self, text, *, codex=False):
         description = public_step(text, codex=codex)
@@ -189,29 +243,60 @@ class Progress:
             self.step = description
             self.run.progress("조사", description)
 
-    def start(self, key, name, fields):
+    def start(self, key, name, fields, server=None):
         if self.before_tool:
             self.commentary(self.before_tool)
             self.before_tool = None
         tool, detail = describe(str(name), fields)
         self.number += 1
         label = f"{tool} #{self.number}"
-        if isinstance(key, str) and key:
+        valid = isinstance(key, str) and bool(key)
+        if tool in QUERY_TOOLS:
+            if not valid or key in self.seen:
+                self.ambiguous = True
+            else:
+                args = dict(fields) if isinstance(fields, dict) else {}
+                sql = args.pop("sql", None) if "sql" in args else args.pop("query", None)
+                shape = classify(sql)
+                scope = digest([name, server, args])
+                bigquery = "bigquery" in str(server or name).lower()
+                if bigquery:
+                    detail = {"SCHEMATA": "BigQuery 데이터 세트 목록 탐색 (SCHEMATA)",
+                              "TABLES": "BigQuery 테이블 목록 탐색 (TABLES)",
+                              "COLUMNS": "BigQuery 열 목록 탐색 (COLUMNS)",
+                              "data": "BigQuery 업무 데이터 조회"}.get(shape, detail)
+                self.queries[key] = (digest([server, name, fields]), scope, shape, bigquery and scope in self.business_reads)
+        if valid:
+            if key in self.queries and key in self.seen:
+                self.ambiguous = True
+            self.seen.add(key)
             self.pending[key] = label, detail
-            if tool in ("execute_sql_readonly", "execute_sql"):
-                # A different query cannot resolve a failed read. Never store SQL in a run.
-                self.queries[key] = hashlib.sha256(json.dumps([name, fields], sort_keys=True).encode()).digest()
         self.run.progress(label, f"{detail} 시작")
 
-    def finish(self, key, ok, error=None):
+    def finish(self, key, ok, error=None, *, receipt=True, name=None):
         label, detail = self.pending.pop(key, ("도구", "실행")) if isinstance(key, str) else ("도구", "실행")
+        if name and describe(str(name), {})[0] in QUERY_TOOLS and (not isinstance(key, str) or key not in self.queries):
+            self.ambiguous = True
+            label, detail = describe(str(name), {})
+            ok, error = False, "missing receipt"
         if isinstance(key, str) and key in self.queries:
-            query = self.queries.pop(key)
+            query, scope, shape, backed = self.queries.pop(key)
+            if ok and not receipt:
+                ok, error = False, "missing receipt"
             if ok:
-                self.failed_queries.discard(query)
+                if self.failed_queries.pop(query, None) is not None:
+                    detail += " · 동일 조회 재시도"
+                if shape == "data":
+                    self.business_reads.add(scope)
             else:
-                self.failed_queries.add(query)
+                optional = (backed and shape in ("SCHEMATA", "TABLES", "COLUMNS")
+                            and reason(error) == ACCESS_DENIED)
+                self.failed_queries[query] = self.failed_queries.get(query, True) and optional
         if ok:
             self.run.progress(label, f"{detail} 성공")
         else:
-            self.run.progress(label, f"{detail} 실패 · {reason(error)}", failed=True)
+            message = f"{detail} 실패 · {reason(error)}"
+            if self.run.structured_reply:
+                self.run.progress(label, message, failed=True)
+            else:
+                self.run.emit({"kind": "tool_error", "text": f"{label} · {message}"})

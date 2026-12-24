@@ -6,6 +6,9 @@ import { signed, slackPasteHtml, slackPasteText, slackPreviewHtml, threadText, t
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, RunningIcon } from './ui';
 
+// Old receipts must keep their original bytes. Strip the legacy header only for display.
+export const reviewBody = (text: string) => text.replace(/^\[확인 필요\]\r?\n/, '');
+
 export const destKind = (d: Partial<Destination>) => d.type === 'channel' ? '채널' : d.self ? '내 DM' : 'DM';
 
 export function SendLine({ e }: { e: SendRecord }) {
@@ -24,7 +27,7 @@ export function SendLine({ e }: { e: SendRecord }) {
 
 // Under a finished ask: what was sent where, and the button that opens and closes the send panel. While the panel is
 // open the sent lines stay as they were when it opened; closing the panel draws everything again from the run record.
-export function SlackBar({ runId, sends, answerText, onRefresh, snapshot }: { snapshot?: unknown; runId: string; sends: () => SendRecord[]; answerText: string; onRefresh: () => void }) {
+export function SlackBar({ review, runId, sends, answerText, onRefresh, snapshot }: { review?: boolean; snapshot?: unknown; runId: string; sends: () => SendRecord[]; answerText: string; onRefresh: () => void }) {
   const [opened, setOpened] = useState<SendRecord[] | null>(null);
   const lines = opened || sends();
   const close = () => { setOpened(null); onRefresh(); };
@@ -36,7 +39,7 @@ export function SlackBar({ runId, sends, answerText, onRefresh, snapshot }: { sn
           onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 전송 닫기' : 'Slack으로 전송'}</button>
       </div>
       {opened ? <div className="slack-compose">
-        <SendPanel snapshot={snapshot} runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
+        <SendPanel review={review} snapshot={snapshot} runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
       </div> : null}
     </>
   );
@@ -48,7 +51,7 @@ class ReplyNotice extends Error {}
 // the same conversation (plain-language rules, no internal sources, the signature last). Unlike the relay DM it never
 // starts with the link to the question: a first line that is only that link is taken out (withoutQuestionLink).
 // The answer as it is stays available. Several destinations can be picked; each gets its own send and record.
-export async function composeSlack(runId: string, onProgress?: (message: string) => void): Promise<string> {
+export async function composeSlack(runId: string, onProgress?: (message: string) => void, onReview?: (review: boolean) => void): Promise<string> {
   let run = await api<Run>(`/api/runs/${runId}/slack-compose`, { body: {} });
   while (run.status === 'running') {
     if (run.reply_repairs && run.reply_reason) {
@@ -59,7 +62,8 @@ export async function composeSlack(runId: string, onProgress?: (message: string)
   }
   if (run.status === 'failed' && run.reply_notice) throw new ReplyNotice(run.reply_notice);
   if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
-  return withoutQuestionLink(run.result.trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim());
+  onReview?.(!!run.review_required);
+  return withoutQuestionLink(reviewBody(run.result).trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim());
 }
 async function waitRun(id: string): Promise<Run> {
   let run = await api<Run>(`/api/runs/${id}`);
@@ -77,10 +81,11 @@ const RAW_HINT = {
 };
 type Result = { d: Partial<Destination>; ok: boolean; e?: Err & { needed?: string } };
 
-export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot }: {
-  snapshot?: unknown;
+export function SendPanel({ review, runId, sends, answerText, onClose, onFail, snapshot }: {
+  review?: boolean; snapshot?: unknown;
   runId: string; sends: () => SendRecord[]; answerText: string; onClose: () => void; onFail: () => void;
 }) {
+  const [draftReview, setDraftReview] = useState(false);
   const [progress, setProgress] = useState(COMPOSING);
   const [image, setImage] = useState('');
   const [approved, setApproved] = useState('');
@@ -119,7 +124,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
     setProgress(COMPOSING);
     m.count = 'running';
     redraw();
-    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId, setProgress))); m.busy = false; fill(m.composed); }
+    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId, setProgress, setDraftReview))); m.busy = false; fill(m.composed); }
     catch (e) { m.busy = false; m.placeholder = ''; m.count = { error: e as Err }; redraw(); }
     return true;
   };
@@ -163,7 +168,8 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
   const imageChannel = (picked().length === 1 && !threadLink() && picked()[0].type === 'channel'
     ? picked()[0].target : !picked().length && threadLink().match(/^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/([CGD][A-Z0-9]+)\/p/)?.[1]) || '';
   const approval = JSON.stringify([imageChannel, threadLink(), previewBody, reply, image]);
-  const disabled = (!!image && (!imageChannel || approval !== approved || !state.image_upload)) || m.busy || !target || !valid || emptyReply || (showWarn && !m.ack) || (showDup && !m.resend);
+  const selfOnly = review || (m.mode === 'compose' && draftReview);
+  const disabled = (selfOnly && (showWarn || picked().length !== 1)) || (!!image && (!imageChannel || approval !== approved || !state.image_upload)) || m.busy || !target || !valid || emptyReply || (showWarn && !m.ack) || (showDup && !m.resend);
   const n = m.text.length;
 
   const send = async () => {
@@ -245,6 +251,7 @@ export function SendPanel({ runId, sends, answerText, onClose, onFail, snapshot 
           placeholder="Slack 메시지 링크 (예: https://….slack.com/archives/C…/p…)" autoComplete="off" style={{ marginTop: 6, width: '100%' }} />
         <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 계정으로 답글을 답니다(내 Slack 연결 사용).<br />맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다.</p>
       </div>
+      {selfOnly ? <p role="status" className="notice warn">본인 검토용 문안은 등록한 내 DM에만 보낼 수 있습니다.</p> : null}
       <label>보낼 내용</label>
       <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }} role="radiogroup">
         {[['compose', '질문자용 답변으로 정리'], ['raw', '답변 그대로']].map(([value, label]) => (

@@ -217,11 +217,11 @@ describe('Slack send panel copy', () => {
     const text = '*처리 순서*\n1. 작업을 멈춰 주세요.\n2. 담당자에게 요청해 주세요.\n이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n*✦ dougle*';
     await panel({ default: null, destinations: [] }, text);
     fireEvent.click(q('[data-view=preview]'));
-    const second = '담당자에게 요청해 주세요. 이미 시작했다면 수량도 알려 주세요.';
+    const second = '담당자에게 요청해 주세요.<br>이미 시작했다면 수량도 알려 주세요.';
     expect(q('[data-preview] ol > li:nth-child(2)').innerHTML).toBe(second);
     await act(async () => { fireEvent.click(q('[data-copy]')); });
     expect(await read(items[0]['text/html'])).toContain('<li>' + second + '</li><li>다시 만들어 주세요.</li></ol>');
-    expect(await read(items[0]['text/plain'])).toContain('2. 담당자에게 요청해 주세요. 이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n\n**✦ dougle**');
+    expect(await read(items[0]['text/plain'])).toContain('2. 담당자에게 요청해 주세요.\n   이미 시작했다면 수량도 알려 주세요.\n3. 다시 만들어 주세요.\n**✦ dougle**');
   });
 
   it('puts the Slack text on the plain clipboard and the same lines as HTML on the HTML one', async () => {
@@ -246,7 +246,7 @@ describe('Slack send panel preview lines', () => {
     expect(lists).toHaveLength(2);
     for (const list of lists) expect(list.style.paddingInlineStart).toContain('9ch');
     expect(lines.querySelector('ul ul')?.hasAttribute('style')).toBe(false);
-    expect(lines.querySelector('ol[start="3"] > li[value="123456789"]')?.innerHTML).toBe('끝 설명');
+    expect(lines.querySelector('ol[start="3"] > li[value="123456789"]')?.innerHTML).toBe('끝<br>설명');
     const css = (await import('../app.css?raw')).default;
     expect(css).toMatch(/\.slack-lines ul, \.slack-lines ol\s*\{\s*list-style-position: outside;\s*padding-inline-start:/);
     expect(css).not.toContain('list-style-position: inside');
@@ -267,7 +267,7 @@ it('keeps section spacing and wrapped list items in both the preview and the out
   const text = '안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조치**\n1. 조건이라면\n   확인해 주세요.\n2. 신청해 주세요.\n\n**✦ dougle**';
   const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, text);
   fireEvent.click(q('[data-view=preview]'));
-  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br><ol><li>조건이라면 확인해 주세요.</li><li>신청해 주세요.</li></ol>&nbsp;<br>');
+  expect(q('[data-preview] .slack-lines').innerHTML).toContain('<div>안녕하세요, 확인한 내용 안내드립니다.<br>신청 가능합니다.<br>&nbsp;<br><strong>조치</strong><br><ol><li>조건이라면<br>확인해 주세요.</li><li>신청해 주세요.</li></ol>&nbsp;<br>');
   await act(async () => { fireEvent.click(send()); });
   expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
 });
@@ -282,4 +282,18 @@ it('shows the fixed Korean reply notice without displaying the raw failed result
   expect(screen.getByRole('alert').textContent).toBe(notice);
   expect(document.body.textContent).not.toContain('private-packet');
   expect(send().disabled).toBe(true);
+});
+
+it.each(['compose', 'raw'])('previews tables and sends the unchanged editor Markdown in %s mode', async mode => {
+  const text = '**제목**\n\n1. 확인\n   세부 사항\n2. 다음\n\n| 키 | 값 |\n| --- | --- |\n| 가\\|나 | `a|b` |\n\n**✦ dougle**';
+  const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '테스트', type: 'user', target: 'U1', self: true }] }, text);
+  if (mode === 'raw') {
+    await act(async () => { fireEvent.click(q('input[data-mode=raw]')); });
+    fireEvent.change(q('textarea[name=text]'), { target: { value: text } });
+  }
+  fireEvent.click(q('[data-view=preview]'));
+  expect(q('[data-preview] table td code').textContent).toBe('a|b');
+  expect(q('[data-preview] ol li').innerHTML).toBe('확인<br>세부 사항');
+  await act(async () => { fireEvent.click(send()); });
+  expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text, mode });
 });
