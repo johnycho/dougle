@@ -14,7 +14,7 @@ from pathlib import Path
 
 FIELDS = ("id", "kind", "title", "phase", "root", "parent", "history_refs", "publish_picks", "source", "status", "session", "result", "cost", "turns",
           "denials", "events", "created", "finished", "last_activity", "quotes_answer", "structured_reply",
-          "coverage_checked", "review_required", "automation_result", "engine", "model")
+          "coverage_checked", "review_required", "automation_result", "qna_key", "engine", "model")
 RUN_ID = re.compile(r"[0-9a-f]{12}")
 
 

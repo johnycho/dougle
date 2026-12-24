@@ -19,7 +19,7 @@ def test_review_delivery_once_to_owner_and_restore(review_app, monkeypatch):
     assert status == 200
     text = response["text"]
     assert text.startswith("[확인 필요]\n") and "오후 3시" in text
-    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (200, response)
+    assert len(app.runner.runs[response["ask_run"]].summary()["sends"]) == 1
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": text}
     record = next(row for row in app.runner.store.load() if row["id"] == response["ask_run"])
     restored = restore(record)

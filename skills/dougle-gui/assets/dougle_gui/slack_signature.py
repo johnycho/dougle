@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -40,13 +41,56 @@ def matches_read(event, tool, threads):
                or (urls == [url] and not ids and not times) for channel, ts, url in threads)
 
 
-def delivery_hook(tool: str, targets: list[dict], claims: Path) -> dict:
+def delivery_hook(tool: str, targets: list[dict], claims: Path, *, capture=False) -> dict:
     approved = [{"channel": target["channel"], "thread_ts": target["thread_ts"], "body": digest(target["text"]),
                  "key": target["key"]} for target in targets]
     command = shlex.join([sys.executable, "-I", str(Path(__file__).resolve()), tool,
                           str(claims), json.dumps(approved, separators=(",", ":"))])
-    return {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": command,
+    hooks = {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": command,
                                                         "onFailure": "block"}]}]}
+    if capture:
+        hooks["PostToolUse"] = [{"matcher": f"^{tool}$", "hooks": [{"type": "command", "command": command + " post"}]}]
+    return hooks
+
+
+def capture_receipt(event, name, directory, targets):
+    """Only a completed invocation matching the single-use pre-hook claim may leave a link."""
+    if event.get("tool_name") != name or len(targets) != 1:
+        return
+    target = targets[0]
+    args = event["tool_input"]
+    if (target["thread_ts"] is not None or args.get("thread_ts") is not None
+            or args.get("channel_id") != target["channel"] or args.keys() - DELIVERY_FIELDS
+            or not matches_preview(args, target["body"])
+            or (directory / target["key"]).read_text() != event["tool_use_id"]):
+        return
+    result = event["tool_response"]
+    # Claude and MCP may wrap the structured result, or deliver a single JSON text block.
+    # Do not scan arbitrary tool prose, the sent message or assistant text for a link.
+    for _ in range(6):
+        if isinstance(result, str):
+            if re.fullmatch(r"https://marketkurly\.slack\.com/archives/D[A-Z0-9]{6,30}/p[0-9]{16}", result):
+                with (directory / (target["key"] + ".receipt")).open("x") as file:
+                    file.write(result)
+                return
+            if not result.lstrip().startswith("{"):
+                return
+            result = json.loads(result)
+        elif isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        elif isinstance(result, dict):
+            if (result.get("isError") or result.get("is_error") or result.get("error")
+                    or result.get("ok", True) is not True or result.get("success", True) is not True):
+                return
+            keys = result.keys() & {"structuredContent", "slack_data", "permalink"}
+            if len(keys) > 1:
+                return
+            if keys:
+                result = result[keys.pop()]
+            else:
+                result = result.get("text" if result.get("type") == "text" else "content")
+        else:
+            return
 
 
 def matches_preview(data: dict, approved: str) -> bool:
@@ -88,8 +132,12 @@ if __name__ == "__main__":
         if reading:
             valid = matches_read(event, sys.argv[1], json.loads(sys.argv[2]))
         else:
-            _, name, directory, targets = sys.argv
-            valid = matches_delivery(event, name, Path(directory), json.loads(targets))
+            _, name, directory, targets, *mode = sys.argv
+            if mode == ["post"] and event.get("hook_event_name") == "PostToolUse":
+                capture_receipt(event, name, Path(directory), json.loads(targets))
+                valid = True
+            else:
+                valid = not mode and matches_delivery(event, name, Path(directory), json.loads(targets))
     except (AttributeError, KeyError, ValueError, TypeError, OSError):
         valid = False
     # On a match leave the normal connector permissions in force.
