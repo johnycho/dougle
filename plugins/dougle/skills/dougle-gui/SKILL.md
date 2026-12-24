@@ -75,4 +75,4 @@ The GUI listens on `127.0.0.1` only. With `--tailscale`, Tailscale Serve forward
 
 ## 로컬 3qna 자동화
 
-같은 PC에서 `GET /api/gui/instance`의 `qna_single_ask: true`를 확인한 뒤 README.md의 두 줄 요청을 `POST /api/qna`로 보내세요. GUI 질문하기에 직접 같은 두 줄을 입력해도 같은 중복 방지 기록을 사용합니다. 지정한 Claude 또는 Codex의 Slack MCP로 원문과 댓글을 확인하고 `dougle-ask` 한 세션에서 최종 문안만 작성합니다. 질문 모델은 직접 전송하지 않습니다. GUI가 본문과 마지막 줄 `**✦ dougle**` 서명을 확인한 뒤 최종 에이전트의 Slack MCP로 등록된 내 DM 한 곳에만 보냅니다. 원문 조회가 확인되지 않으면 발송하지 않습니다. Claude 질문이 사용 한도 오류로 종료될 때만 Codex가 처음부터 한 번 다시 조사합니다. 응답의 `agent`는 최종 에이전트이고 `compose_run`은 `ask_run`과 같습니다. 전송 결과가 불확실하면 다시 보내지 마세요.
+같은 PC에서 `GET /api/gui/instance`의 `qna_single_ask: true`를 확인한 뒤 README.md의 두 줄 요청을 `POST /api/qna`로 보내세요. GUI 질문하기에 직접 같은 두 줄을 입력하거나 줄바꿈만 공백 한 칸으로 바꿔 입력해도 같은 중복 방지 기록을 사용합니다. 지정한 Claude 또는 Codex의 Slack MCP로 원문과 댓글을 확인하고 `dougle-ask` 한 세션에서 최종 문안만 작성합니다. 질문 모델은 직접 전송하지 않습니다. GUI가 본문과 마지막 줄 `**✦ dougle**` 서명을 확인한 뒤 최종 에이전트의 Slack MCP로 등록된 내 DM 한 곳에만 보냅니다. 원문 조회가 확인되지 않으면 발송하지 않습니다. Claude 질문이 사용 한도 오류로 종료될 때만 Codex가 처음부터 한 번 다시 조사합니다. 응답의 `agent`는 최종 에이전트이고 `compose_run`은 `ask_run`과 같습니다. 전송 결과가 불확실하면 다시 보내지 마세요.

@@ -27,8 +27,8 @@ QNA_INSTRUCTION = (
 
 
 def qna_origin(text):
-    """Only the complete two-line user instruction authorizes automatic delivery."""
-    match = re.fullmatch(re.escape(QNA_INSTRUCTION) + r"\n- 원문: (\S+) \(channel_id ([CGD][A-Z0-9]{6,30}), "
+    """Only the complete instruction with one space or newline authorizes automatic delivery."""
+    match = re.fullmatch(re.escape(QNA_INSTRUCTION) + r"[ \n]- 원문: (\S+) \(channel_id ([CGD][A-Z0-9]{6,30}), "
                          r"ts ([0-9]{10}\.[0-9]{6})\)\.", text)
     if not match:
         return None

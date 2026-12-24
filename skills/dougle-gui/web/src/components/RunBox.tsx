@@ -12,6 +12,7 @@ import { ConnectorNotice, ErrorBox, Markdown, RunState, RunningIcon, SourceChip 
 // The events the run stream sends, as far as the box reads them.
 interface RunEvent {
   structured_reply?: boolean;
+  summary?: string;
   scene?: unknown;
   kind: string;
   id?: string;
@@ -162,13 +163,15 @@ export function RunBox({ runId, view, onFinish, onReport, stateNode, showPrompt 
       else if (event.kind === 'approval') { m.approvals.push(event); report(); refreshActive(); }
       else if (event.kind === 'approval_done') {
         // A decided card is replaced by one line in the step log.
-        const card = !event.structured_reply ? m.approvals.find(c => c.id === event.id) : undefined;
+        const card = m.approvals.find(c => c.id === event.id);
+        const target = event.structured_reply ? card?.summary : `${card?.tool || ''} ${card?.detail || ''}`;
         m.approvals = m.approvals.filter(c => c.id !== event.id);
         const result = event.reason === 'auto' ? '자동 허용'
           : event.reason === 'timeout' ? '거부 (10분 동안 응답 없음)'
           : event.reason === 'run_ended' ? '거부 (작업 종료)'
           : ({ allow: '허용', allow_always: '허용 (같은 요청 계속 허용)', deny: '거부' } as Record<string, string>)[event.decision || ''] || event.decision;
-        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: card?.detail || '', text: event.structured_reply ? (result || '처리 종료') : `${card?.tool || ''} ${card?.detail || ''} → ${result}` });
+        step({ kind: event.decision === 'deny' || !event.decision ? 'skip' : 'ok', tag: '승인', title: event.structured_reply ? '' : card?.detail || '',
+          text: target ? `${target} → ${result}` : (result || '처리 종료') });
         report(); refreshActive();
       }
       else if (event.kind === 'question') { m.questions.push(event); report(); refreshActive(); }

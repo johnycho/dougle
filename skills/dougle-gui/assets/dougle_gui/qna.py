@@ -87,6 +87,10 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
     deadline = time.monotonic() + QNA_RUN_SECONDS
     home = destinations.path.parent
     request_id = data["request_id"]
+    origin = slack.qna_origin(data["input"])
+    if origin:
+        # Preserve the original two-line ledger fingerprint across GUI and relay requests.
+        data = {**data, "input": data["input"].replace(slack.QNA_INSTRUCTION + " ", slack.QNA_INSTRUCTION + "\n", 1)}
     fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     attempts = []
     stage = "investigation"
@@ -109,12 +113,11 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                 if prior[1] is None:
                     raise RunError("qna_pending_or_uncertain", 409)
                 if started is not None:
-                    raise RunError("already_sent", 409)
+                    raise RunError("qna_already_sent", 409)
                 result = json.loads(prior[1])
                 result.setdefault("agent", data["agent"])  # Older records predate fallback.
                 return result
 
-            origin = slack.qna_origin(data["input"])
             if not origin or request_id != ":".join(origin):
                 raise RunError("invalid_qna_request")
             destination = owner(destinations)

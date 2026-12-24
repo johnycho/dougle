@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from http.client import HTTPException
 from pathlib import Path
 
-from . import agent_settings, personal_slack, reply, slack_image, slack_signature
+from . import agent_settings, personal_slack, reply, reply_progress, slack_image, slack_signature
 from .agents import create_adapter, publication, slack
 from .agents.base import AgentEvent
 from .agents.claude import ClaudeLimit, ThreadRead
@@ -1702,6 +1702,7 @@ class Runner:
             if agent.name == "codex" and kind == "ask" and phase == "run":
                 command.interaction["question"] = question_text
                 command.interaction["ask_target"] = ask_target
+                command.interaction["structured_reply"] = structured
                 scope = ("기존에 허용된 읽기 전용 도구와 계정 범위에서 조사에 필요한 자료만 확인하세요. " if automated else
                          "링크가 없어도 계정 권한 안에서 필요한 채널·사용자·파일·다른 스레드를 찾아 확인하세요. ")
                 command.interaction["prompt"] += (
@@ -1991,6 +1992,8 @@ class Runner:
         if run.structured_reply:
             run.progress("답변 보완" if repairing else "답변 작성" if run.phase == "compose" else "조사", "시작했습니다.")
 
+        progress = reply_progress.Progress(run)
+
         def events():
             if interaction:
                 def approve(tool, fields):
@@ -2058,13 +2061,17 @@ class Runner:
                     if item.kind == "denied":
                         run.denials.append({"tool": item.data["name"], "detail": ""})
                     if item.kind == "tool_end":
-                        ok = item.data["ok"]
-                        run.progress("근거 조회", "성공했습니다." if ok else "실패했습니다.", failed=not ok)
-                    if item.kind == "user":
+                        progress.finish(item.data.get("id"), item.data["ok"])
+                    elif item.kind == "tool":
+                        progress.start(item.data.get("id"), item.data.get("name"), item.data.get("input"))
+                    elif item.kind in {"assistant", "user"}:
                         for part in (item.data.get("message") or {}).get("content") or []:
-                            if isinstance(part, dict) and part.get("type") == "tool_result":
-                                failed = bool(part.get("is_error"))
-                                run.progress("근거 조회", "실패했습니다." if failed else "성공했습니다.", failed=failed)
+                            if not isinstance(part, dict):
+                                continue
+                            if item.kind == "assistant" and part.get("type") == "tool_use":
+                                progress.start(part.get("id"), part.get("name"), part.get("input"))
+                            elif item.kind == "user" and part.get("type") == "tool_result":
+                                progress.finish(part.get("tool_use_id"), not part.get("is_error"))
                 if item.kind == "session":
                     normalized.append({"kind": "session", "session": agent.resume_session(item)})
                 elif item.kind == "text":
@@ -2118,9 +2125,6 @@ class Runner:
                         name = event["name"]
                         if run.unattended and name in SLACK_WRITE_TOOLS:
                             run.slack_write_attempted = True
-                        stage = ("Slack 조회" if "slack" in name.lower() else
-                                 "DB 조회" if re.search("sql|bigquery|database", name, re.I) else "자료 확인")
-                        run.progress(stage, "시작했습니다.")
                         continue
                     if event["kind"] == "result":
                         for denial in event.get("denials", []):
@@ -2268,20 +2272,21 @@ class Runner:
         key = json.dumps([run.engine, tool, tool_input], sort_keys=True, ensure_ascii=False)
         approval_id = uuid.uuid4().hex[:8]
         detail = json.dumps(tool_input, ensure_ascii=False) if native else _approval_detail(tool_input)
+        label, summary = reply_progress.describe(tool, tool_input) if run.structured_reply else (tool, detail)
         # Register and emit under the same lock used to drain pending cards on toggle.
         with run.cond:
             if run.status != "running" or run.cancel_requested:
                 return {"behavior": "deny"}
             reason = "auto" if self.auto_approve else "always" if key in self.always_allowed else None
             if reason:
-                if run.structured_reply:
-                    run.progress("도구 권한", "기존 설정으로 허용했습니다.")
-                else:
-                    run.emit({"kind": "approval_auto", "id": approval_id, "tool": tool, "detail": detail, "reason": reason})
+                run.emit({"kind": "approval_auto", "id": approval_id, "tool": label, "detail": summary, "reason": reason})
                 return {"behavior": "allow"}
             approval = {"id": approval_id, "tool": tool, "detail": detail, "status": "pending", "key": key}
             run.approvals[approval_id] = approval
-            run.emit({"kind": "approval", "id": approval_id, "tool": tool, "detail": detail})
+            event = {"kind": "approval", "id": approval_id, "tool": label, "detail": summary}
+            if run.structured_reply:
+                event["summary"] = f"{label} · {summary}"
+            run.emit(event)
             deadline = time.time() + self.approval_timeout
             while approval["status"] == "pending" and run.status == "running" and not run.cancel_requested:
                 remaining = deadline - time.time()
