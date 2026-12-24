@@ -142,7 +142,7 @@ if "FAIL" in prompt:
     out({{"type": "result", "subtype": "error_during_execution", "is_error": True, "result": "",
          "session_id": "11111111-2222-3333-4444-555555555555"}})
     sys.exit(1)
-if "--no-session-persistence" in args and "격리 DM" in prompt:
+if "--no-session-persistence" in args and ("격리 DM" in prompt or os.getenv("FAKE_CLAUDE_QNA")):
     tool = "mcp__claude_ai_Slack__slack_send_message"
     hook = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
     given = {{"channel_id": "UME00001", "message": "격리 DM\\n\\n**✦ dougle**", "unfurl_app_links": False}}
@@ -171,6 +171,12 @@ elif "--no-session-persistence" in args:
          '{{"t1": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}'}})
     sys.exit(0)
 if "아래 Slack 문의 글에" in prompt and "무인 자동 Q&A" in args[args.index("--append-system-prompt") + 1]:
+    if os.getenv("FAKE_PROGRESS"):
+        out({{"type": "assistant", "message": {{"content": [
+            {{"type": "text", "text": "진행 상황을 말씀드리면, 지시서 삭제 조건을 코드와 데이터에서 확인하고 있습니다."}},
+            {{"type": "tool_use", "id": "private-id", "name": "Glob", "input": {{"pattern": "private-*.kt"}}}}]}}}})
+        out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "private-id",
+             "is_error": True, "content": "timed out private-result"}}]}}}})
     mode = os.getenv("FAKE_READ")
     if mode != "missing":
         out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "read",
@@ -183,6 +189,13 @@ if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
     out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": packet}}]}}}})
     print(packet, file=sys.stderr, flush=True)
     denied = [{{"tool_name": "Bash", "tool_input": {{"command": "echo synthetic"}}}}] * 2 if os.getenv("FAKE_QNA_DENY") else []
+    if os.getenv("FAKE_DENIED_READ"):
+        denied.extend([
+            {{"tool_name": "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly", "tool_input": {{"query": "SELECT 1"}}}},
+            {{"tool_name": "mcp__bigquery-toolbox__execute_sql", "tool_input": {{"sql": "SELECT 1"}}}},
+        ])
+        if os.getenv("FAKE_DENIED_READ") == "git":
+            denied.append({{"tool_name": "Bash", "tool_input": {{"command": "cd /example && git cat-file -t HEAD"}}}})
     out({{"type": "result", "subtype": "success", "result": packet, "permission_denials": denied}})
     sys.exit(0)
 out({{"type": "result", "subtype": "success", "is_error": False, "result": "최종 답변입니다.",
