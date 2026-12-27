@@ -5,7 +5,7 @@ from dougle_gui import runs as runs_module
 from dougle_gui.runs import Runner
 from dougle_gui.runstore import RunStore
 
-from .test_runs import _plan, wait
+from .test_runs import wait
 
 
 def saved(root, run_id, timeout=10):
@@ -30,7 +30,14 @@ def test_runs_survive_a_restart(fake_claude, tmp_path):
     record = saved(root, ask.id)
     assert record["source"] == "3qna 자동화" and record["result"] == "최종 답변입니다."
     assert "argv" not in record and "secret" not in record
-    runner.plan_path(prepare.id).write_text(json.dumps(_plan()))
+    from .test_agents import make_reviewed_copy, publish_context
+    folder = tmp_path / f".dougle-preflight-{prepare.id}"
+    spec = make_reviewed_copy(folder)
+    folder.chmod(0o700)
+    items = publish_context(tmp_path, spec)["add_items"]
+    runner.plan_path(prepare.id).write_text(json.dumps(dict(
+        format="dougle-publish-plan/v1", repository="demo/test", branch="main", package="knowledge/demo",
+        remote_commit=spec["parent"], add=items, preflight=spec)))
     saved(root, prepare.id)
     assert not list(root.glob("*.tmp"))
     again = Runner(claude_bin=str(binary), workdir=tmp_path, store=RunStore(root), plan_dir=tmp_path / "plans")
@@ -38,7 +45,11 @@ def test_runs_survive_a_restart(fake_claude, tmp_path):
     assert loaded.summary() | {"events": 0} == ask.summary() | {"events": 0}
     assert loaded.events == ask.events and loaded.closed
     # A finished preparation can still be confirmed after the restart: it resumes the same session.
-    confirm = wait(again.confirm_publish(prepare.id, {"add": ["S001/C01"]}))
+    assert not any(item["hold"] for item in again.plan(prepare.id)["add"])
+    folder.rename(tmp_path / "unavailable")
+    assert all(item["structural"] for item in again.plan(prepare.id)["add"])
+    (tmp_path / "unavailable").rename(folder)
+    confirm = wait(again.confirm_publish(prepare.id, {"add": ["S001/C01", "S001"]}))
     assert confirm.summary()["root"] == prepare.id and saved(root, confirm.id)["parent"] == prepare.id
 
 

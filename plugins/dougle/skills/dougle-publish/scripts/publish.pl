@@ -47,7 +47,7 @@ sub snapshot {
         my $name=substr($p,length($dir)+1);
         PublicationTransport::safe_path($name);
         $files{$name}=read_bytes($p);
-        save("$stage/$name",$files{$name});
+        save("$stage/$name",$files{$name}) if defined $stage;
     }},$dir);
     fail('missing_manifest') unless exists $files{'manifest.md'};
     return \%files;
@@ -60,6 +60,9 @@ sub main {
     fail('usage') unless $mode eq '--check' || $mode eq '--send';
     my $request=$json->decode(do { local $/; <STDIN> });
     my ($scope,$spec)=@$request{qw(scope spec)};
+    my $preflight=$scope->{preflight};
+    fail('preflight_only') if exists $scope->{preflight}
+        && ($mode ne '--check' || !JSON::PP::is_bool($preflight) || !$preflight);
     my $folder=$spec->{directory};
     fail('unreviewed') unless JSON::PP::is_bool($spec->{reviewed}) && $spec->{reviewed};
     fail('folder') unless $folder =~ m{\A/} && -d $folder && !-l $folder;
@@ -84,11 +87,13 @@ sub main {
         && $scope->{package} eq "knowledge/$f->{project}";
     my @resolve=sort map { $_->{id} } grep { ($_->{change}//'') eq 'resolution' } @{$scope->{add}};
     if (@resolve) {
-        my $data=read_bytes("$folder/approval.json");
-        my @ids=sort map { $_->{id} } @{$json->decode($data)->{approved}};
+        my ($filename,$entries,$flag)=$preflight
+            ? ('proposal.json','proposed','--propose') : ('approval.json','approved','--resolve');
+        my $data=read_bytes("$folder/$filename");
+        my @ids=sort map { $_->{id} } @{$json->decode($data)->{$entries}};
         fail('approval') unless PublicationScope::equal(\@ids,\@resolve);
-        save("$temp/approval.json",$data);
-        push @args,'--resolve',"$temp/approval.json";
+        save("$temp/$filename",$data);
+        push @args,$flag,"$temp/$filename";
     }
     if (@{$scope->{remove}}) {
         save("$temp/remove.json",$json->encode({%$scope,only=>@{$scope->{add}}?0:1}));
@@ -102,7 +107,17 @@ sub main {
     my $ledger=checked($^X,"$FindBin::Bin/check-publication.pl",@args);
     fail('ledger') unless $ledger eq ($files->{'publication-ledger.md'}//'');
     my $allowed=PublicationScope::check($scope,$l,$r,$f);
-    PublicationScope::verify_remote($r,$f,{},$files,$allowed) unless keys %{$r->{files}};
+    # Offline checks use only the pinned package, never B or the staged copy.
+    # The transport independently reads and verifies the actual parent before writing.
+    if ($mode eq '--check') {
+        my $dir="$folder/remote";
+        my $present=-e $dir || -l $dir;
+        fail('remote_snapshot_missing') if !$present && keys %{$r->{files}};
+        my $old=$present ? snapshot($dir,undef) : {};
+        PublicationScope::verify_remote($r,$f,$old,$files,$allowed);
+    } elsif (!keys %{$r->{files}}) {
+        PublicationScope::verify_remote($r,$f,{},$files,$allowed);
+    }
     my $scan=$json->decode(checked('/bin/sh',"$FindBin::Bin/check-sensitive.sh",$stage));
     my $digest=sha256_hex(join('',map { "$_\t".sha256_hex($files->{$_})."\n" } sort keys %$files));
     fail('digest') unless $scan->{status} eq 'PASS' && $scan->{filesChecked} == keys %$files
@@ -116,6 +131,9 @@ umask 0077;
 my $result=eval { main() };
 if ($@) {
     my ($code)=$@ =~ /\Apublication(?:_scope|_transport)?: ([a-z_]+)\n\z/;
+    my $item=$PublicationScope::failed_item;
+    print STDERR "publication_item: $item\n" if $ARGV[0] eq '--check' && defined $item
+        && $item =~ m{\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}/C[0-9]{1,12}\z};
     fail($code//'invalid_input');
 }
 print $json->encode($result),"\n";

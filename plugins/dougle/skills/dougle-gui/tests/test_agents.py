@@ -331,8 +331,14 @@ elif publishing:
     if setup["method"] == "thread/start":
         assert not ask("item/tool/call", tool="dougle_github", arguments=body)["result"]["success"]
         report = {"format": "dougle-publish-plan/v1", "repository": "github.com/demo/test", "branch": "main",
-                  "package":"knowledge/demo","remote_commit":"b"*40,"add":[{"id":"S001/C01","statement":"검수 완료","requires":["S001"],"sha256":os.environ["CLAIM_HASH"]},
+                  "package":"knowledge/demo","remote_commit":"b"*40,"preflight":json.loads(os.environ["FAKE_PUBLISH_SPEC"]),"add":[{"id":"S001/C01","statement":"검수 완료","requires":["S001"],"sha256":os.environ["CLAIM_HASH"]},
                       {"id":"S001","kind":"source","statement":"검수 자료","sha256":os.environ["SOURCE_HASH"]}]}
+        import re, shutil
+        source = report["preflight"]["directory"]
+        target = os.path.join(os.path.dirname(source), re.search(r"\.dougle-preflight-[0-9a-f]{12}", prompt)[0])
+        shutil.copytree(source, target)
+        os.chmod(target, 0o700)
+        report["preflight"]["directory"] = target
         assert ask("item/tool/call", tool="dougle_report", arguments={"report": report})["result"]["success"]
     else:
         assert "dynamicTools" not in config
@@ -2198,13 +2204,21 @@ def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path
     removed = [dict(item, removed_at="2026-12-22T00:00:00Z", reason="source removed") for item in items]
     body = "# Dougle removals\n\n```json\n" + json.dumps(removed, sort_keys=True, separators=(",", ":")) + "\n```\n"
     (stage / "removed.md").write_text(body)
+    remote = folder / "remote"
+    for name in ("manifest.md", "sources/S001.md", "topics/receiving.md"):
+        (remote / name).parent.mkdir(parents=True, exist_ok=True)
+        (remote / name).write_bytes((stage / name).read_bytes())
+    (remote / "sources/S003.md").write_bytes(b"C")
+    (remote / "topics/receiving.md").write_bytes((stage / "topics/receiving.md").read_bytes()
+                                                + "## S003/C01\n검수 완료\n".encode())
     original = json.loads((folder / "F.json").read_text())
     claims = [json.loads(json.dumps(original["claims"][0]).replace("S001", key)) for key in ("S001", "S002", "S003")]
     paths = []
     for name in ("B", "L", "R", "F"):
         data = dict(original, claims=claims, files=dict(original["files"]))
         if name in ("B", "R"):
-            data["files"]["sources/S003.md"] = hashlib.sha256(b"C").hexdigest()
+            data["files"] = {str(f.relative_to(remote)): hashlib.sha256(f.read_bytes()).hexdigest()
+                             for f in remote.rglob("*.md")}
         else:
             data.update(claims=claims[:2] if name == "F" else [], removed=removed)
             data["files"]["removed.md"] = hashlib.sha256(body.encode()).hexdigest()
@@ -2518,10 +2532,15 @@ def test_claude_gui_uses_reviewed_writer(fake_claude, tmp_path, monkeypatch):
     prepared = runner.start("publish", "합성 자료")
     wait(prepared, lambda: prepared.closed)
     plan = {"format": "dougle-publish-plan/v1", "repository": "demo/test", "branch": "main",
-            "package": "knowledge/demo/", "remote_commit": spec["parent"], "add": context["add_items"]}
+            "package": "knowledge/demo/", "remote_commit": spec["parent"], "add": context["add_items"], "preflight": spec}
     for i in plan["add"]:
         if i["kind"] == "claim":
             i["requires"] = ["S001"]
+    import shutil
+    target = tmp_path / f".dougle-preflight-{prepared.id}"
+    shutil.copytree(spec["directory"], target)
+    target.chmod(0o700)
+    plan["preflight"] = dict(spec, directory=str(target))
     path = runner.plan_path(prepared.id)
     path.write_text(json.dumps(plan))
     revision = runner.plan(prepared.id)["revision"]
@@ -3113,3 +3132,79 @@ def test_terminal_approval_preserves_technical_json(tmp_path, structured, engine
         assert runner.request_approval(run.id, run.secret, tool, fields, native=engine == "codex")["behavior"] == "allow"
         event = run.events[-1]
         assert event["kind"] == "approval_auto" and detail in event["detail"] and "MASKME" not in json.dumps(event)
+
+
+def test_gui_preflight_rechecks_only_remaining_candidates_without_writing(fake_claude, tmp_path, monkeypatch):
+    binary, calls = fake_claude
+    runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans",
+                    write_dir=tmp_path / ".dougle")
+    folder = tmp_path / "copy"
+    spec = make_reviewed_copy(folder)
+    items = publish_context(tmp_path, spec)["add_items"]
+    fake_publication_api(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    prepared = runner.start("publish", "합성 비교")
+    wait(prepared, lambda: prepared.closed)
+    new_folder = tmp_path / f".dougle-preflight-{prepared.id}"
+    folder.rename(new_folder)
+    folder = new_folder
+    folder.chmod(0o700)
+    spec["directory"] = str(folder)
+    assert "publication_item" in calls()[0][calls()[0].index("-p") + 1]
+    items.extend([dict(id="other/C05", structural=True, hold="목록 본문 불명확", proposal={"action": "edit"}),
+                  dict(id="other/C06", requires=["other/C05"]), dict(id="other/C07", requires=["other/C06"])])
+    plan = {"format": "dougle-publish-plan/v1", "repository": "demo/test", "branch": "main",
+            "package": "knowledge/demo/", "remote_commit": spec["parent"], "add": items, "preflight": spec}
+    path = runner.plan_path(prepared.id)
+    path.write_text(json.dumps(plan))
+    checked = runner.plan(prepared.id)
+    from dougle_gui.runs import restore
+    restored = Runner(workdir=tmp_path, plan_dir=runner.plan_dir, write_dir=runner.write_dir)
+    restored.runs[prepared.id] = restore(vars(prepared))
+    assert restored.plan(prepared.id) == checked
+    folder.chmod(0o755)
+    assert all(i["hold"] for i in runner.plan(prepared.id)["add"])
+    folder.chmod(0o700)
+    other = tmp_path / ".dougle-preflight-other"
+    folder.rename(other)
+    folder.symlink_to(other, target_is_directory=True)
+    assert all(i["hold"] for i in runner.plan(prepared.id)["add"])
+    folder.unlink()
+    other.rename(folder)
+    path.write_text(json.dumps(dict(plan, preflight=dict(spec, directory=str(other)))))
+    assert all(i["hold"] for i in runner.plan(prepared.id)["add"])
+    path.write_text(json.dumps(plan))
+    assert "preflight" not in checked and all(not i["hold"] for i in checked["add"][:2])
+    assert all(i["hold"] and i["structural"] and "proposal" not in i for i in checked["add"][2:])
+    with pytest.raises(RunError, match="fix_selection_invalid"):
+        runner.propose_fix(prepared.id, ["other/C05"])
+    with pytest.raises(RunError, match="invalid_selection"):
+        runner.confirm_publish(prepared.id, {"add": ["other/C07"]})
+    (folder / "stage/topics/receiving.md").write_text("private-body")
+    with pytest.raises(RunError, match="invalid_selection"):
+        runner.confirm_publish(prepared.id, {"add": ["S001"], "revision": checked["revision"]})
+    assert "private-body" not in json.dumps(runner.plan(prepared.id))
+    assert len(calls()) == 1 and not (tmp_path / "args").exists()
+
+
+@pytest.mark.parametrize(("code", "reason"), [
+    ("duplicate_section", "같은 번호"), ("legacy_statement", "본문 전체"),
+    ("legacy_evidence", "출처"), ("legacy_format", "형식"), ("unmapped_old_claim", "일대일"),
+])
+def test_preflight_failure_reports_only_recognized_error_and_holds_removals(monkeypatch, tmp_path, code, reason):
+    def reject(mode, payload, context):
+        assert mode == "--check" and payload["scope"]["preflight"] is True
+        assert payload["scope"]["remove"] == [{"id": "S005", "kind": "source"}]
+        stderr = f"private\npublication_item: demo/C05\npublication: {code}\n".encode()
+        raise subprocess.CalledProcessError(1, [], stderr=stderr)
+
+    monkeypatch.setattr(publication, "invoke", reject)
+    plan = dict(repository="demo/test", branch="main", package="knowledge/demo", remote_commit="a"*40, create=False,
+                add=[dict(id="demo/C05", kind="claim", hold="", requires=[], change="changed", sha256="b"*64)],
+                remove=[dict(id="S005", kind="source", hold="")])
+    folder = tmp_path / ".dougle-preflight-abc"
+    folder.mkdir(mode=0o700)
+    publication.preflight(plan, dict(parent="a"*40, directory=str(folder), reviewed=True),
+                          tmp_path, tmp_path / ".dougle", None, "abc")
+    assert reason in plan["add"][0]["hold"] and "남은 후보" in plan["remove"][0]["hold"]
+    assert "private" not in json.dumps(plan)

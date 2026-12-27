@@ -149,6 +149,7 @@ def test_only_one_run_at_a_time_and_cancel(fake_claude, tmp_path):
     assert wait(runner.start("ask", "이제 가능")).status == "done"
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_publish_prepare_blocks_remote_writes_then_confirm_resumes(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
@@ -246,6 +247,7 @@ def test_follow_up_needs_a_gui_run_of_that_kind_in_the_session(fake_claude, tmp_
     assert len(calls()) == 1
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_publish_follow_up_stays_a_preparation_and_only_confirm_publishes(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
@@ -311,6 +313,7 @@ def _pending_removal(root):
     return notes
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_publish_preparation_writes_a_comparison_that_confirm_picks_from(fake_claude, tmp_path):
     import json
     binary, calls = fake_claude
@@ -384,6 +387,7 @@ EXCLUDE_C03 = {"id": "S001/C03", "action": "exclude", "path": "knowledge/auth.md
                "summary": "", "reason": "보안 세부를 빼면 내용이 남지 않음"}
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_held_items_carry_their_reason_apart_from_the_statement(fake_claude, tmp_path):
     import json
     binary, _ = fake_claude
@@ -433,6 +437,7 @@ def test_the_preparation_proposes_fixes_for_its_held_items_and_they_can_be_appli
     assert "홍길동 님이 보고한" not in text and "담당자가 보고한" in text and '"proposal"' in text
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_a_fix_proposal_reads_only_and_writes_its_own_file(fake_claude, tmp_path):
     import json
     binary, calls = fake_claude
@@ -531,6 +536,7 @@ def test_a_follow_up_after_a_fix_proposal_continues_the_preparation(fake_claude,
     assert err.value.code == "already_confirmed"
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_a_preparation_cannot_be_confirmed_after_another_knowledge_run(fake_claude, tmp_path):
     binary, _ = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
@@ -814,6 +820,7 @@ def test_absent_shared_rules_stop_drafting(fake_claude, tmp_path, monkeypatch):
     assert wait(runner.start("ask", "회송 조건을 확인해 주세요.")).status == "done"
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claude, tmp_path):
     from pathlib import Path
 
@@ -859,6 +866,7 @@ def test_question_selection_is_pinned_across_prepare_and_confirmation(fake_claud
     assert row["id"] in confirmed.argv[2]
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_removals_without_questions_are_scoped_and_rechecked(fake_claude, tmp_path):
     root = tmp_path / ".dougle"
     notes = _pending_removal(root)
@@ -884,6 +892,7 @@ def test_removals_without_questions_are_scoped_and_rechecked(fake_claude, tmp_pa
     assert "올리거나 바꿀 항목 0개" in result.argv[2]
 
 
+@pytest.mark.usefixtures("checked_comparison")
 def test_retry_preserves_unchanged_picks_but_requires_another_confirmation(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path, plan_dir=tmp_path / "plans")
@@ -899,3 +908,9 @@ def test_retry_preserves_unchanged_picks_but_requires_another_confirmation(fake_
     runner.plan_path(retry.id).write_text(json.dumps(plan))
     assert [i["picked"] for i in runner.plan(retry.id)["add"]] == [False, False]
     assert len(calls()) == 3
+
+
+@pytest.fixture
+def checked_comparison(monkeypatch):
+    # Selection tests use synthetic comparisons with abbreviated hashes and no staged files.
+    monkeypatch.setattr("dougle_gui.agents.publication.preflight", lambda *args: None)
