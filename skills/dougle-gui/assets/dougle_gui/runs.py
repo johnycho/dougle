@@ -99,6 +99,7 @@ DEFAULT_ALLOWED_TOOLS = (
 # lookups such as `gh repo view` and `git ls-remote` stay available.
 PUBLISH_PREPARE_BLOCKED = (
     "Bash(git push:*)",
+    "Bash(*publish.pl --send:*)",
     "Bash(git -C * push:*)",
     *(f"Bash(gh repo {action}:*)" for action in ("create", "delete", "edit", "fork", "rename", "archive", "sync")),
     "Bash(gh pr:*)",
@@ -123,6 +124,17 @@ PUBLISH_PREPARE_NOTE = (
 )
 # The preparation writes its comparison with the remote package here; the run view offers its items to pick.
 PUBLISH_PLAN_NOTE = (
+    "선택·승인·전송 없이 현재 작업 폴더 바로 아래 .dougle-preflight-{run_id} 전용 폴더를 권한 700으로 만들고 그 안에서만 비교 사본을 준비하세요. "
+    "원본과 공유 기준은 변경하지 마세요. B.json, L.json, R.json, F.json과 stage/를 준비하고 "
+    "기존 패키지는 비교 커밋의 패키지 전체를 경로와 바이트 그대로 remote/에 두세요. "
+    "목록·들여쓰기·제목·다른 토픽에서 반복하는 문단 번호를 정규화하지 말고 토픽별로 본문과 출처를 대조하세요. "
+    "기존 문단 보존·근거 대응이 불확실한 항목은 hold에 안전한 이유와 structural=true를 적고 proposal을 만들지 마세요. "
+    "보류와 그 의존 항목을 제외한 전체 add/remove로 scope.preflight=true를 설정해 publish.pl --check를 수행하세요. "
+    "정정 후보는 approval.json 대신 proposal.json(remote, local, proposed)에 담아 --propose로 검사하세요. "
+    "publication_item으로 특정된 ID만 추가 보류하고 의존 항목을 제외한 나머지 후보로 F와 stage, 원장과 검사를 다시 만드세요. "
+    "스냅샷 불일치나 원인 미확정이면 통과로 간주하지 마세요. 보류 이유에 원문·경로·오류 출력을 넣지 마세요. "
+    "통과한 사본을 확인 시까지 유지하고 계획 최상위 preflight에 spec 객체(directory 절대경로, parent 전체 SHA, "
+    "reviewed=true, packageDigest, create)를 넣으세요. 후보가 있는데 사본이 없으면 선택할 수 없습니다. "
     "원격과 비교한 결과(올리거나 바꿀 항목, 지울 항목, 지울 수 없어 남는 항목, 아직 가져오지 않은 원격 지식 수)를 "
     "공유 규칙의 비교 계획 형식(dougle-publish-plan/v1) JSON으로 다음 파일에 쓰세요: {path}"
 )
@@ -210,7 +222,7 @@ FIX_PROPOSE_TEXT = (
 # The preparation proposes a fix for each item it holds in the same run and the same file, so the comparison opens
 # with the proposals already beside the held rows; asking for one later is the fallback.
 PLAN_PROPOSAL_NOTE = (
-    "보류(hold)한 add 항목마다 같은 실행에서 수정안도 만들어 그 항목의 \"proposal\" 필드에 적으세요. 사용자가 따로 요청하지 "
+    "구조 보류(structural=true)를 제외하고 보류(hold)한 add 항목마다 같은 실행에서 수정안도 만들어 그 항목의 \"proposal\" 필드에 적으세요. 사용자가 따로 요청하지 "
     "않아도 비교 결과에서 바로 원문과 비교해 승인할 수 있게 하려는 것입니다. 수정안은 이 비교 파일에만 쓰고 노트는 바꾸지 "
     "마세요. 반영은 사용자가 항목마다 승인한 뒤에만 합니다. "
     "형식: \"proposal\":{\"action\":\"edit 또는 exclude\",\"path\":\"<~/.dougle 아래 노트의 상대 경로>\","
@@ -1117,6 +1129,8 @@ class Runner:
                     "reason": " ".join(str(item.get("reason") or "").split())[:300],
                     "hold": hold[:MAX_HOLD],
                 }
+                if item.get("structural") is True:
+                    entry.update(structural=True, hold=entry["hold"] or "기존 문단 보존 여부를 확인할 수 없습니다.")
                 if group == "add":
                     needs = item.get("requires", [])
                     digest = item.get("sha256", "")
@@ -1128,7 +1142,7 @@ class Runner:
                     raise RunError("plan_invalid", 422)
                 # The proposal the preparation made for a held item. A malformed one is left out (and marked) rather
                 # than refusing the comparison: the row then offers 고치기 to ask for one again.
-                if group == "add" and entry["hold"] and item.get("proposal") is not None:
+                if group == "add" and entry["hold"] and not entry.get("structural") and item.get("proposal") is not None:
                     proposal = _proposal(item["proposal"])
                     if proposal is None:
                         entry["proposal_invalid"] = True
@@ -1145,6 +1159,7 @@ class Runner:
         if plan["remove"]:
             if not plan["remote_commit"] or not publication.pending_removals(plan, self.write_dir):
                 raise RunError("plan_invalid", 422)
+        publication.preflight(plan, data.get("preflight"), self.workdirs.get(run.engine), self.write_dir, run.history_refs, run_id)
         previous = self.runs.get(run.parent)
         if previous and previous.phase == "confirm" and previous.status == "failed" and previous.publish_picks:
             saved = previous.publish_picks
@@ -1529,7 +1544,7 @@ class Runner:
         parent = self._open_preparation(run_id)
         if self.plan_dir is None:
             raise RunError("plan_not_found", 404)
-        held = {item["id"]: item for item in self.plan(run_id)["add"] if item["hold"]}
+        held = {item["id"]: item for item in self.plan(run_id)["add"] if item["hold"] and not item.get("structural")}
         if not isinstance(ids, list) or not ids:
             raise RunError("fix_empty")
         if len(ids) > MAX_FIX_ITEMS or not all(isinstance(i, str) and i in held for i in ids):
@@ -1584,12 +1599,13 @@ class Runner:
             raise RunError("fix_selection_invalid")
         chosen: dict[str, dict] = {}
         planned = None
-        held = {e["id"] for e in self.plan(run_id)["add"] if e["hold"]}
+        entries = self.plan(run_id)["add"]
+        held = {e["id"] for e in entries if e["hold"] and not e.get("structural")}
         for pick in picks:
             source = str(pick.get("run", "")) if isinstance(pick, dict) else ""
             if source == parent.id:
                 if planned is None:
-                    planned = [{"id": i["id"], **i["proposal"]} for i in self.plan(parent.id)["add"] if i.get("proposal")]
+                    planned = [{"id": i["id"], **i["proposal"]} for i in entries if i.get("proposal")]
                 item = next((i for i in planned if i["id"] == pick.get("id")), None)
             else:
                 fix_run = self.runs.get(source)
@@ -1621,7 +1637,7 @@ class Runner:
         plan = self.plan(run_id)
         text = self._selection_text(plan, selection)
         return self._launch("publish", parent.title, "confirm", text, session=parent.session,
-                            blocked=(*PUBLISH_PREPARE_BLOCKED, "Bash(*publish.pl --send:*)", "mcp__github__*"),
+                            blocked=(*PUBLISH_PREPARE_BLOCKED, "mcp__github__*"),
                             ask=PUBLISH_PREPARE_ASK, parent=parent, selection=selection, comparison=plan)
 
     def _selection_text(self, plan: dict, selection: dict) -> str:
@@ -1653,6 +1669,8 @@ class Runner:
             f"비교한 원격 커밋({plan['remote_commit'] or '기록 없음'}) 이후 변경이 있으면 한 번만 다시 병합하세요. "
             "새 충돌이나 선택 범위·승인 내용 변경, 두 번째 동시 변경 시 게시를 멈추고 재확인을 받으세요. "
             "명시적으로 고른 정정만 근거와 함께 반영하고 보류 항목은 포함하지 마세요. "
+            "선택 항목으로 사본을 새로 만드세요. 기존 패키지는 해당 부모 커밋 전체 패키지를 remote/에 그대로 두세요. "
+            "사전 검사는 승인이 아닙니다. preflight 없이 정정은 승인한 항목만 approval.json과 --resolve로 검사하세요. "
             "최종 공유용 사본 전체에 의미 검토, 구조 검사와 민감정보 검사를 다시 수행하세요. "
             "의심, 검사 실패나 미완료 시 승인이 있어도 전송하지 마세요."
         )
@@ -1749,7 +1767,7 @@ class Runner:
                     os.chmod(self.plan_dir, 0o700)
                 except OSError as exc:
                     raise RunError("plan_dir_unavailable", 503) from exc
-                note = PUBLISH_PLAN_NOTE.format(path=path) + f"\n{PLAN_PROPOSAL_NOTE}" if plan else FIX_FILE_NOTE.format(path=path)
+                note = PUBLISH_PLAN_NOTE.format(path=path, run_id=run_id) + f"\n{PLAN_PROPOSAL_NOTE}" if plan else FIX_FILE_NOTE.format(path=path)
                 prompt = f"{prompt}\n\n{note}"
                 # A rule path starting with // is absolute; only this run's plan or proposal file may be written there.
                 allow = (*allow, f"Write(/{path})")
@@ -1788,17 +1806,7 @@ class Runner:
                     "Slack에 직접 쓰거나 브라우저·셸 등으로 우회하지 마세요.")
             publish_context = None
             if kind == "publish" and phase == "confirm":
-                repo = comparison["repository"].removeprefix("https://").removeprefix("github.com/")
-                selected = set(selection.get("add") or [])
-                removed = set(selection.get("remove") or [])
-                publish_context = dict(
-                    repository=repo.removesuffix(".git"), branch=comparison["branch"], package=comparison["package"],
-                    remote_commit=comparison["remote_commit"], history_refs=history_refs, create=comparison["create"],
-                    cwd=str(workdir), store=str(self.write_dir), add=selected, remove=removed,
-                    add_items=[{k: i[k] for k in ("id", "kind", "sha256", "change", "requires")}
-                               for i in comparison["add"] if i["id"] in selected],
-                    removal_items=[{"id": i["id"], "kind": i["kind"]} for i in comparison["remove"] if i["id"] in removed],
-                )
+                publish_context = publication.context_for(comparison, selection, workdir, self.write_dir, history_refs)
                 if agent.name == "codex":
                     command.interaction.update(publish_context)
             elif agent.name == "codex" and kind == "publish" and (plan or fix):
@@ -1887,8 +1895,7 @@ class Runner:
 
         def resume(prompt):
             command = self._command(
-                agent, prompt, session=run.session, blocked=(*PUBLISH_PREPARE_BLOCKED, "Bash(*publish.pl --send:*)",
-                                                            "mcp__github__*"),
+                agent, prompt, session=run.session, blocked=(*PUBLISH_PREPARE_BLOCKED, "mcp__github__*"),
                 ask=PUBLISH_PREPARE_ASK, run_id=run.id, secret=run.secret, allow=(), base=None,
                 hooks=None, model=run.model, kind="publish", phase="confirm")
             with run.cond:

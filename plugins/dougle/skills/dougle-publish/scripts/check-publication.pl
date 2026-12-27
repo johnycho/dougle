@@ -90,14 +90,16 @@ if (@ARGV == 1 && $ARGV[0] eq '--check-removals') {
     approved_removals(do { local $/; <STDIN> });
     exit 0;
 }
-@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--resolve APPROVAL] [--removals SELECTION] [--questions REF ...]');
+@ARGV >= 5 or fail('usage BASE LOCAL REMOTE FINAL STAGE [--resolve APPROVAL|--propose PROPOSAL] [--removals SELECTION] [--questions REF ...]');
 my ($bp, $lp, $rp, $fp, $stage, @selection) = @ARGV;
 my @raw = map { read_bytes($_) } ($bp, $lp, $rp, $fp);
 my @snap = map { eval { $json->decode($_) } // fail('invalid_json') } @raw;
 # A separate, explicit approval is bound to the exact remote projection and the
 # proposed local claims. It must be renewed if the disputed inputs change.
 my %resolve;
-if (@selection && $selection[0] eq '--resolve') {
+my $proposal=@selection && $selection[0] eq '--propose';
+if ($proposal || (@selection && $selection[0] eq '--resolve')) {
+    my $entries=$proposal ? 'proposed' : 'approved';
     shift @selection;
     fail('resolution_required') unless @selection;
     my $bytes = read_bytes(shift @selection);
@@ -105,8 +107,9 @@ if (@selection && $selection[0] eq '--resolve') {
     fail('resolution_stale') unless object($approval)
         && ($approval->{remote}//'') eq sha256_hex($raw[2])
         && ($approval->{local}//'') eq sha256_hex($raw[1])
-        && array($approval->{approved}) && @{$approval->{approved}};
-    for my $entry (@{$approval->{approved}}) {
+        && !exists($approval->{$proposal ? 'approved' : 'proposed'})
+        && array($approval->{$entries}) && @{$approval->{$entries}};
+    for my $entry (@{$approval->{$entries}}) {
         fail('resolution_invalid') unless object($entry) && string($entry->{id})
             && string($entry->{reason}) && $entry->{reason} =~ /\S/
             && object($entry->{evidence}) && !exists $resolve{$entry->{id}};
@@ -334,7 +337,7 @@ for my $id (sort keys %ids) {
         my $event = {resolution=>$approval->{reason}, evidence=>$approval->{evidence},
                      alternatives=>$rc->{alternatives}, conflicts=>$rc->{conflicts}//[]};
         fail('resolution_history_missing') unless contains_all($fc->{history}, [$event]);
-        $decision = 'RESOLVE';
+        $decision = $proposal ? 'PROPOSE_RESOLUTION' : 'RESOLVE';
     } else {
         fail('alternative_lost') unless contains_all($fc->{alternatives}, $alternatives);
         fail('conflict_link_lost') unless contains_all($current, $links);

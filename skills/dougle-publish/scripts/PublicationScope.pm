@@ -103,37 +103,124 @@ sub check {
     return {%affected, %{$drop{claim}//{}}};
 }
 
+# These legacy topics encode the namespace in the file name. Only an exact
+# <topic>/Cnn ID can own a heading in topics/<topic>.md. Keep headings, source
+# metadata and section separators in the byte comparison for retained claims.
+our $failed_item;
+sub item_error {
+    $failed_item=$_[0];
+    fail($_[1]);
+}
+sub legacy_sources {
+    my ($id,$intro,$heading,$body,$claim,$files)=@_;
+    my @lines=($intro =~ /^Sources: ([^\r\n]+)\r?$/mg);
+    item_error($id,'legacy_evidence') unless @lines==1;
+    my %linked;
+    $lines[0] =~ s{\[(S[0-9]+)\]\(\.\./sources/\1\.md\)}{ $linked{$1}=1; '' }ge;
+    item_error($id,'legacy_evidence') if $lines[0] =~ m{\.\./sources/|\bS[0-9]+\b};
+    my %title=map { $_=>1 } ($heading =~ /\b(?:observed|reported|inferred): (S[0-9]+)(?![A-Za-z0-9_-])/g);
+    for my $ref ($heading =~ /(?<![A-Za-z0-9_-])(S[0-9]+)(?![A-Za-z0-9_-])/g) {
+        item_error($id,'legacy_evidence') unless $title{$ref};
+    }
+    # With no explicit attribution only a single unambiguous document
+    # source can supply it. A bare ID in the body is not sufficient.
+    if (!keys %title) {
+        item_error($id,'legacy_evidence') unless keys(%linked)==1
+            && $heading =~ /\((?:observed|reported|inferred)\)\z/;
+        %title=%linked;
+    }
+    item_error($id,'legacy_evidence') if grep { !$linked{$_} } keys %title;
+    my %refs=(%title,map { $_=>1 } ($body =~ /(?<![A-Za-z0-9_-])(S[0-9]+)(?![A-Za-z0-9_-])/g));
+    my %evidence=map { $_->{source}=>1 } @{$claim->{evidence}};
+    item_error($id,'legacy_evidence') unless equal(\%evidence,\%refs)
+        && !grep { !exists $files->{"sources/$_.md"} } keys %refs;
+}
+
+sub legacy_sections {
+    my ($path,$text,$map,$allowed,$seen,$files,$other,$formats)=@_;
+    return $text unless $path =~ m{\Atopics/([A-Za-z0-9_~-][A-Za-z0-9_~.-]*)\.md\z};
+    my $topic=$1;
+    my @parts=split /(?=^\#{2,6}[ \t])/m,$text;
+    my $intro=$parts[0]//'';
+    my %headings;
+    ++$headings{$1} while $text =~ /^ {0,3}\#{2,6}[ \t]+(C[0-9]+)(?=[ \t\r\n]|\z)/mg;
+    for my $part (@parts) {
+        next unless $part =~ /\A(\#{2,3} (C[0-9]+)(?: [^\r\n]*)?)(\r?\n)/;
+        my ($title,$short,$nl)=($1,$2,$3);
+        my $id="$topic/$short";
+        next unless $allowed->{$id} && $map->{$id};
+        my $claim=$map->{$id};
+        my $body=substr($part,length($title.$nl));
+        item_error($id,'duplicate_section') if $headings{$short}!=1 || ++$seen->{$id}>1;
+        item_error($id,'legacy_format') if $text =~ /^\s*(?:`{3,}|~{3,})/m;
+        my $value=encode('UTF-8',$claim->{core}{statement});
+        my ($tail,$format);
+        my ($separator)=$body =~ /\r?\n((?:\r?\n)*)\z/;
+        item_error($id,'legacy_format') unless defined $separator;
+        if ($body =~ /\AStatement: /) {
+            item_error($id,'legacy_format') if $value =~ /[\r\n]/;
+            item_error($id,'legacy_statement') unless $body =~ s/\AStatement: \Q$value\E(\r?\n)//;
+            $tail=$1.$body;
+            item_error($id,'legacy_format') unless $body =~ m{\AEvidence: \[(S[0-9]+)\]\(\.\./sources/\1\.md\)[^\r\n]*\r?\n(?:Freshness: [^\r\n]*\r?\n)?(?:\r?\n)*\z};
+            my $source=$1;
+            item_error($id,'legacy_evidence') unless exists $files->{"sources/$source.md"}
+                && grep { $_->{source} eq $source } @{$claim->{evidence}};
+            $format='statement';
+        } else {
+            $body =~ s/((?:\r?\n)+)\z//;
+            $tail=$1;
+            item_error($id,'legacy_statement') unless length($value) && $body eq $value;
+            if ($body =~ /\A- \S/) {
+                item_error($id,'legacy_format') if grep { !/\A(?:  )?- \S/ && length } split /\r?\n/,$body;
+                $format='list';
+            } else {
+                item_error($id,'legacy_format') if $body =~ /[\r\n]|\A[\s#>|*-]/;
+                $format='paragraph';
+            }
+            legacy_sources($id,$intro,$title,$body,$claim,$files);
+        }
+        # A nested claim marker is never part of the selected body, even if
+        # a projection accidentally copied the neighbouring claim into it.
+        item_error($id,'legacy_format') if $body =~ /^(?:  )?- \[[^\]\r\n]+\] /m;
+        $formats->{$id}=$format;
+        $part=$other->{$id} ? $title.$nl.$tail : $separator;
+    }
+    return join('',@parts);
+}
+
 # Only remove byte-exact, unambiguous claim blocks. All surrounding text,
 # including unrecognised legacy sections, must remain in its original file.
 sub remainder {
-    my ($text,$map,$allowed,$seen) = @_;
+    my ($text,$map,$allowed,$seen,$files) = @_;
     for my $id (sort keys %$allowed) {
         next unless my $c=$map->{$id};
         my $key=encode('UTF-8',$id);
         my $value=encode('UTF-8',$c->{core}{statement});
-        fail('ambiguous_topic') if $key =~ /[\r\n]/;
+        item_error($id,'ambiguous_topic') if $key =~ /[\r\n]/;
         my $n=($text =~ s/^(?:## \Q$key\E\r?\n\Q$value\E|- \[\Q$key\E\] \Q$value\E)\r?\n//mg);
         # Older exports used unqualified headings. Only a unique suffix
         # with the exact same statement and a matching evidence ID qualifies.
-        if ($key =~ m{\A[^/]+/(C[0-9]+)\z}) {
-            my $short=$1;
+        if ($key =~ m{\A([^/]+)/(C[0-9]+)\z}) {
+            my ($owner,$short)=($1,$2);
             my @matches=grep { m{/\Q$short\E\z} } keys %$map;
-            if (@matches==1) {
+            if (@matches==1 && !exists $files->{"topics/$owner.md"}) {
                 for my $e (@{$c->{evidence}}) {
                     my $src=encode('UTF-8',$e->{source});
+                    next unless $src eq $owner;
                     $n+=($text =~ s/^\#{2,3} \Q$short\E(?: [^\r\n]*)?\r?\nStatement: \Q$value\E\r?\nEvidence: \[\Q$src\E\]\(\.\.\/sources\/\Q$src\E\.md\)[^\r\n]*\r?\n(?:Freshness: [^\r\n]*\r?\n)?(?=\r?\n|\#|\z)//mg);
                 }
             }
         }
         $seen->{$id}+=$n;
-        fail('duplicate_section') if $seen->{$id}>1;
-        fail('ambiguous_topic') if $text =~ /(?<![A-Za-z0-9_-])\Q$key\E(?![A-Za-z0-9_-])/;
+        item_error($id,'duplicate_section') if $seen->{$id}>1;
+        item_error($id,'ambiguous_topic') if $text =~ /(?<![A-Za-z0-9_-])\Q$key\E(?![A-Za-z0-9_-])/;
     }
     return $text;
 }
 
 sub verify_remote {
     my ($remote,$final,$old,$new,$allowed) = @_;
+    undef $failed_item;
     my %files=map { $_=>sha256_hex($old->{$_}) } grep { !m{\Apublication(?:-ledger)?\.md\z} } keys %$old;
     fail('remote_hash_mismatch') unless equal(\%files,$remote->{files});
     if (exists $old->{'publication.md'}) {
@@ -143,23 +230,26 @@ sub verify_remote {
         fail('missing_remote') if @{$remote->{claims}} || @{$remote->{removed}//[]};
     }
     my ($r,$f)=map { claims($_) } ($remote,$final);
-    my (%before,%after);
+    my (%before,%after,%old_format,%new_format);
     my %paths=map { $_=>1 } (keys %$old,keys %$new);
     for my $path (sort keys %paths) {
         next unless $path =~ m{\Atopics/};
         my ($a,$b)=($old->{$path}//'', $new->{$path}//'');
-        my $left=remainder($a,$r,$allowed,\%before);
-        my $right=remainder($b,$f,$allowed,\%after);
+        $a=legacy_sections($path,$a,$r,$allowed,\%before,$old,$f,\%old_format);
+        $b=legacy_sections($path,$b,$f,$allowed,\%after,$new,$r,\%new_format);
+        my $left=remainder($a,$r,$allowed,\%before,$old);
+        my $right=remainder($b,$f,$allowed,\%after,$new);
         fail('unrelated_topic') if $left ne $right;
         fail('empty_topic') if !length($a) && !length($b) && (exists($old->{$path}) != exists($new->{$path}));
     }
     for my $id (keys %$allowed) {
+        item_error($id,'legacy_format') if $f->{$id} && ($old_format{$id}//'') ne ($new_format{$id}//'');
         if ($r->{$id} && $f->{$id} && equal($r->{$id}{core},$f->{$id}{core})) {
-            fail('retained_section_lost') if $before{$id} && !$after{$id};
+            item_error($id,'retained_section_lost') if $before{$id} && !$after{$id};
             next;
         }
-        fail('unmapped_old_claim') if $r->{$id} && !$before{$id} && grep { m{\Atopics/} } keys %$old;
-        fail('unmapped_new_claim') if $f->{$id} && !$after{$id};
+        item_error($id,'unmapped_old_claim') if $r->{$id} && !$before{$id} && grep { m{\Atopics/} } keys %$old;
+        item_error($id,'unmapped_new_claim') if $f->{$id} && !$after{$id};
     }
     # Keep legacy introductions verbatim. Only index lines for actual file
     # changes may be added or removed, not arbitrary text in manifest.md.

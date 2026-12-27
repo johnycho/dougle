@@ -32,16 +32,129 @@ function stageRemovals(f){
  if(removed.length){const body=removalList(removed);writeFileSync(join(stage,'removed.md'),body);files['removed.md']=createHash('sha256').update(body).digest('hex')}
 }
 const claim=(statement='confirmed after approval')=>({id:'source-a/C01',scope:'source-a',core:{statement,scope:'source-a',dependencies:[]},dependencies:[],evidence:[{source:'source-a',revision:'v1',locator:'section1',provenance:'observed'}],history:[],alternatives:[],status:'needs_recheck'})
+// Exercise the offline entry point with a complete, byte-pinned package.
+// No network, credentials or existing user store are used by these tests.
+function offlineChecks() {
+ const bin=resolve('skills/dougle-publish/scripts')
+ const sha=s=>createHash('sha256').update(s).digest('hex')
+ const env={PATH:'/usr/bin:/bin',HOME:root}
+ const parent='a'.repeat(40)
+ const id='alpha/C05'
+ const oldBody='- 기존 설명\n  - 세부 조건\n\n- 추가 근거 S002'
+ const newBody=oldBody.replace('기존','변경')
+ const intro='# Topic\nSources: [S001](../sources/S001.md)\n\n'
+ const title='### C05 업무 (reported: S001)\n'
+ const section=value=>intro+title+value+'\n\n### C050 other\n- unrelated\n'
+ const remote={'manifest.md':'# Original manifest\n','sources/S001.md':'document one\n','sources/S002.md':'document two\n',
+  'topics/alpha.md':section(oldBody),'topics/beta.md':section(oldBody)}
+ const make=(key,statement,sources)=>({...claim(statement),id:key,evidence:sources.map(source=>({...claim().evidence[0],source}))})
+ const sources=['S001','S002']
+ const old=make(id,oldBody,sources)
+ const other=make('beta/C05',oldBody,sources)
+ const changed={...make(id,newBody,sources),history:[old.core]}
+ const files=data=>Object.fromEntries(Object.entries(data).map(([key,bytes])=>[key,sha(bytes)]))
+ const snap=(data,claims)=>({...snapshot(claims),files:files(data)})
+ const cmd=(file,args,input)=>spawnSync('/usr/bin/perl',[join(bin,file),...args],{input,env,encoding:'utf8'})
+ function attempt(expected,edit=()=>{}) {
+  const dir=mkdtempSync(join(root,'case-'))
+  const candidate={...remote,'topics/alpha.md':section(newBody)}
+  const test=structuredClone({prior:remote,candidate,old,changed,other})
+  edit(test)
+  const {prior,candidate:content,old:r,changed:f,other:peer}=test
+  const write=(directory,data)=>{
+   for(const [path,value] of Object.entries(data)){
+    const file=join(dir,directory,path)
+    mkdirSync(join(file,'..'),{recursive:true})
+    writeFileSync(file,value)
+   }
+  }
+  const R=snap(prior,[r,peer]),L=snap(content,[f]),F=snap(content,[f,peer])
+  const paths=[R,L,R,F].map((d,i)=>{
+   const file=join(dir,'BLRF'[i]+'.json')
+   writeFileSync(file,JSON.stringify(d))
+   return file
+  })
+  if(!test.absent)write('remote',{...prior,...test.extra})
+  write('stage',{...content,'publication.md':'# Dougle publication\n\n```json\n'+JSON.stringify(F)+'\n```\n'})
+  const target=join(dir,'stage')
+  const args=[]
+  if(test.proposal){
+   const proposal={remote:sha(JSON.stringify(R)),local:sha(JSON.stringify(L)),proposed:[test.proposal]}
+   write('',{'proposal.json':JSON.stringify(proposal)})
+   args.push('--propose',join(dir,'proposal.json'))
+  }
+  const ledger=cmd('check-publication.pl',[...paths,target,...args])
+  assert.equal(ledger.status,0,ledger.stderr)
+  write('stage',{'publication-ledger.md':ledger.stdout})
+  const scan=spawnSync('/bin/sh',[join(bin,'check-sensitive.sh'),target],{encoding:'utf8',env})
+  assert.equal(scan.status,0,scan.stdout+scan.stderr)
+  const fp=JSON.parse(cmd('publish.pl',['--fingerprints',paths[1]]).stdout)
+  const scope={package:'knowledge/p',remote_commit:parent,add:[{id,kind:'claim',sha256:fp[id]}],remove:[]}
+  const spec={parent,directory:dir,reviewed:true,packageDigest:JSON.parse(scan.stdout).packageDigest}
+  if(test.proposal)scope.add[0].change='resolution'
+  for(const options of [{preflight:true},{}]){
+   const error=test.proposal&&!options.preflight?'invalid_file':expected
+   const result=cmd('publish.pl',['--check'],JSON.stringify({scope:{...scope,...options},spec}))
+   if(error){
+    assert.notEqual(result.status,0)
+    assert.ok(result.stderr.includes('publication: '+error+'\n'),result.stderr)
+    if(error.startsWith('legacy_')) assert.ok(result.stderr.includes('publication_item: '+id+'\n'))
+    assert.ok(!result.stderr.includes('세부 조건'))
+   } else {
+    assert.equal(result.status,0,result.stderr)
+    assert.equal(JSON.parse(result.stdout).status,'checked')
+   }
+   checks++
+  }
+ }
+ attempt(null)
+ attempt(null,t=>{
+  t.old.status='unresolved'
+  t.old.alternatives=[t.old.core]
+  t.proposal={id,reason:'원본 대조',evidence:t.changed.evidence[0]}
+  t.changed.history.push({resolution:t.proposal.reason,evidence:t.proposal.evidence,alternatives:t.old.alternatives,conflicts:[]})
+ })
+ attempt('remote_snapshot_missing',t=>{t.absent=true})
+ attempt('remote_hash_mismatch',t=>{t.extra={'topics/beta.md':'different bytes'}})
+ attempt('remote_record_mismatch',t=>{t.extra={'publication.md':'# Dougle publication\n\n```json\n{}\n```\n'}})
+ attempt('unrelated_topic',t=>{t.candidate['topics/beta.md']=section(newBody)})
+ attempt('unrelated_topic',t=>{t.candidate['topics/alpha.md']+='unselected\n'})
+ attempt('unrelated_topic',t=>{t.candidate['topics/alpha.md']=section(newBody).replace('업무','다른 제목')})
+ attempt('unrelated_topic',t=>{t.candidate['topics/alpha.md']=section(newBody).replace('C05 ','C050 ')})
+ attempt('duplicate_section',t=>{t.candidate['topics/alpha.md']+=title+newBody+'\n'})
+ attempt('duplicate_section',t=>{t.prior['topics/alpha.md']+='### C05\tother\n- unrelated\n'})
+ attempt('legacy_statement',t=>{t.prior['topics/alpha.md']=section(oldBody+' trailing')})
+ attempt('legacy_statement',t=>{t.candidate['topics/alpha.md']=section(newBody.replace('  -',' -'))})
+ attempt('legacy_evidence',t=>{t.prior['topics/alpha.md']=section(oldBody).replace('reported: S001','reported: S003')})
+ attempt('legacy_evidence',t=>{delete t.prior['sources/S002.md'];delete t.candidate['sources/S002.md']})
+ attempt('unrelated_topic',t=>{t.candidate['topics/alpha.md']=intro+'## '+id+'\n'+newBody+'\n\n### C050 other\n- unrelated\n'})
+ function single(t,body,heading='### C05 판정 (observed)\n',header=intro){
+  t.old=make(id,body,['S001'])
+  t.changed={...make(id,body+' 변경',['S001']),history:[t.old.core]}
+  t.prior['topics/alpha.md']=header+heading+body+'\n'
+  t.candidate['topics/alpha.md']=header+heading+body+' 변경\n'
+ }
+ attempt(null,t=>single(t,'한 문장'))
+ attempt(null,t=>single(t,'- 첫 항목\n- 둘째 항목'))
+ attempt('legacy_evidence',t=>single(t,'한 문장',undefined,intro.trim()+' [S002](../sources/S002.md)\n'))
+ attempt('legacy_format',t=>single(t,'각각 독립된 문장\n\n다른 문단'))
+ attempt('legacy_format',t=>single(t,'- [other/C03] 독립 문단'))
+ attempt(null,t=>{
+  single(t,'문장')
+  for(const data of [t.prior,t.candidate]) data['topics/alpha.md']=data['topics/alpha.md'].replace('\n문장','\nStatement: 문장')+'Evidence: [S001](../sources/S001.md)\n'
+ })
+}
+
 let checks=0
-function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false,selected,questions,only=false}={}){
+function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,proposal=false,stale=false,selected,questions,only=false}={}){
  if(!skipRemovalFile)stageRemovals(f)
  for(const [name,claims] of Object.entries({b,l,r,f}))writeFileSync(join(root,name),JSON.stringify(snapshot(claims)))
  writeFileSync(join(stage,'publication.md'),'# Dougle publication\n\n```json\n'+JSON.stringify(snapshot(f))+'\n```\n')
  const args=[]
  if(approved){
   const digest=claims=>createHash('sha256').update(JSON.stringify(snapshot(claims))).digest('hex')
-  writeFileSync(join(root,'approval.json'),JSON.stringify({approved,local:digest(l),remote:stale?'stale':digest(r)}))
-  args.push('--resolve',join(root,'approval.json'))
+  writeFileSync(join(root,'approval.json'),JSON.stringify({[proposal?'proposed':'approved']:approved,local:digest(l),remote:stale?'stale':digest(r)}))
+  args.push(proposal?'--propose':'--resolve',join(root,'approval.json'))
  }
  const remove=selected??(l.removed||[]).filter(i=>!(r.removed||[]).some(e=>e.id===i.id && e.kind===i.kind))
  if(remove.length){
@@ -63,6 +176,7 @@ function run(b,l,r,f,expected=null,{skipRemovalFile=false,approved,stale=false,s
 }
 const decisionOf=(ledger,id)=>ledger.decisions.find(d=>d.id===id)?.decision
 try {
+ offlineChecks()
  const c=claim(), changed=claim('confirmed before approval')
  run([], [c], [], [c])
  run([c], [c], [c], [c])
@@ -84,6 +198,8 @@ try {
  correction.history.push({resolution:approved[0].reason,evidence:c.evidence[0],alternatives:conflict.alternatives,conflicts:[]})
  run([conflict],[correction],[conflict],[correction],'resolution_stale',{approved,stale:true})
  run([conflict],[correction],[conflict],[correction],'resolution_evidence_missing',{approved:[{...approved[0],evidence:{}}]})
+ assert.equal(decisionOf(run([conflict],[correction],[conflict],[correction],null,{approved,proposal:true}),c.id),'PROPOSE_RESOLUTION')
+ run([conflict],[correction],[conflict],[correction],'resolution_stale',{approved,proposal:true,stale:true})
  assert.equal(decisionOf(run([conflict],[correction],[conflict],[correction],null,{approved}),c.id),'RESOLVE')
  run([correction],[correction],[correction],[correction])
  const cross={...changed,id:'source-a/C02',conflicts:[c.id],status:'unresolved'}

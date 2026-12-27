@@ -22,7 +22,7 @@ const holdReason = (hold?: string) => (hold && hold !== '보류' ? hold : '');
 const NO_REASON = '검토에서 변경이 필요하다고 표시됐지만 이유가 적혀 있지 않습니다.';
 type ProposalText = Omit<Proposal, 'id' | 'run'>;
 export interface PlanItem {
-  id: string; picked?: boolean; requires?: string[]; kind?: string; change?: string; statement: string; reason?: string; hold?: string;
+  id: string; picked?: boolean; requires?: string[]; kind?: string; change?: string; statement: string; reason?: string; hold?: string; structural?: boolean;
   // The preparation's own proposal for a held item; `proposal_invalid` when it wrote one the server could not use.
   proposal?: ProposalText; proposal_invalid?: boolean;
 }
@@ -151,7 +151,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
     return p && dismissed[id] !== p.run && !excluded.has(id) ? p : null;
   };
   const isApproved = (id: string) => { const p = shown(id); return !!p && p.action === 'edit' && approved[id] === p.run; };
-  const heldAdd = plan.add.filter(i => i.hold);
+  const heldAdd = plan.add.filter(i => i.hold && !i.structural);
   const open = heldAdd.filter(i => shown(i.id) && !isApproved(i.id));
   const approvedPicks = heldAdd.filter(i => isApproved(i.id)).map(i => ({ run: (shown(i.id) as Proposal).run, id: i.id }));
   // Held items with nothing open: no proposal waiting for a decision and not left out.
@@ -196,8 +196,8 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
     const done = isApproved(item.id);
     return <>
       {done ? (applying ? <span className="chip accent" data-state="checking">다시 확인 중</span> : <span className="chip ok" data-state="approved">변경 승인함</span>)
-        : <span className="chip warn" data-state="held">{group === 'add' ? '변경 필요' : '확인 필요'}</span>}
-      {group === 'add' && !shown(item.id) ? <button type="button" className="mini" data-fix-item={item.id} disabled={fix.busy || applying}
+        : <span className="chip warn" data-state="held">{group === 'add' && !item.structural ? '변경 필요' : '확인 필요'}</span>}
+      {group === 'add' && !item.structural && !shown(item.id) ? <button type="button" className="mini" data-fix-item={item.id} disabled={fix.busy || applying}
         title={item.proposal_invalid && !asked.has(item.id) ? '처음 만든 변경안을 읽을 수 없어 보여 드리지 못했습니다. 변경안 받기를 눌러 다시 받아 주세요.' : undefined}
         onClick={() => ask([item.id])}>{working ? '변경안 만드는 중…' : '변경안 받기'}</button> : null}
       <span className="state-reason" data-reason="">{holdReason(item.hold) || NO_REASON}</span>
@@ -213,7 +213,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
     const held = items.filter(i => i.hold).length;
     return (
       <Fragment key={group}>
-        <h3>{`${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${items.length}`}</span>{held ? <>{' '}<span className="chip warn" data-held={group}>{`${group === 'add' ? '변경 필요' : '확인 필요'} ${held}`}</span></> : null}</h3>
+        <h3>{`${title} `}<span className="chip" data-count={group}>{`${picked[group].size}/${items.length}`}</span>{held ? <>{' '}<span className="chip warn" data-held={group}>{`${group === 'add' && heldAdd.length === held ? '변경 필요' : '확인 필요'} ${held}`}</span></> : null}</h3>
         <p className="hint" style={{ marginTop: 0 }}>{hint}</p>
         {group === 'add' && heldAdd.length ? <div className="notice warn hold-bar">
           <span>{`변경이 필요한 항목 ${heldAdd.length}건은 수정 전에는 공유할 수 없습니다. `}{heldAdd.length > fixable.length
@@ -228,7 +228,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
             <th data-card="main">지식 ID</th><th data-label="">내용</th><th data-card="type">타입</th><th data-card="state">상태</th></tr></thead>
           <tbody>{items.map(item => {
             const missing = (item.requires || []).filter(id => !picked.add.has(id));
-            const p = group === 'add' ? shown(item.id) : null;
+            const p = group === 'add' && !item.structural ? shown(item.id) : null;
             // A proposal belongs to its item: no line between the two, the row's tint carried on, a line only after both.
             const cls = [item.hold ? 'held' : '', p ? 'has-fix' : ''].filter(Boolean).join(' ') || undefined;
             return (
@@ -262,6 +262,7 @@ export function PlanPicker({ plan, confirm, fix = NO_FIX }: { plan: Plan; confir
   return (
     <div className="panel confirm plan"><h2 style={{ marginTop: 0 }}>원격과 비교한 결과</h2>
       {target ? <p className="hint" style={{ marginTop: 0 }}>{target}{plan.remote_commit ? <>{' · 원격 '}<code>{plan.remote_commit.slice(0, 12)}</code></> : null}</p> : null}
+      {plan.add.concat(plan.remove).some(i => i.structural) && <p className="notice warn">기존 문단 보존을 확인하지 못한 항목은 선택할 수 없습니다. 보류 이유를 확인하고 다시 비교해 주세요.</p>}
       {plan.add.length || plan.remove.length ? GROUPS.map(section) : !plan.kept.length && <p className="empty">반영할 변경 사항이 없습니다.</p>}
       {plan.kept.length ? <details open><summary>{`삭제 보류 ${plan.kept.length}개`}</summary><ul>{plan.kept.map(item => <li key={item.id}><code>{idParts(item.id)}</code>{` ${item.statement} `}<span className="hint">{item.reason}</span></li>)}</ul></details> : null}
       {plan.remote_new ? <div className="notice ok">{`원격에 아직 가져오지 않은 지식이 ${plan.remote_new}개 있습니다. 게시해도 그대로 남으며, `}<a href="#/fetch">가져오기</a>로 받을 수 있습니다.</div> : null}

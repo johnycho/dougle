@@ -424,3 +424,13 @@ it('keeps independent items, prunes dependants and shows the confirmed deletion 
   fireEvent.click(ui.getByText('삭제 1건 포함하여 게시'));
   expect(confirm).toHaveBeenCalledWith({selection: {revision: 'v1', add: ['A', 'D'], remove: ['E']}}, expect.any(Function));
 });
+
+it('keeps structural holds out of editing and selection while other candidates are available', () => {
+  const plan = { ...PLAN, add: [PLAN.add[0], { ...PLAN.add[2], structural: true, hold: '문단 대응 불명확' }] };
+  render(<PlanPicker plan={plan} confirm={vi.fn()} fix={hooks({ proposals: { 'ims/C05': EXCLUDE } })} />);
+  expect(box('ims/C05').disabled).toBe(true);
+  expect(row('ims/C05').textContent).toContain('확인 필요문단 대응 불명확');
+  expect(document.querySelector('[data-fix-item], [data-fix-for], .hold-bar')).toBeNull();
+  expect(count()).toBe('1/2');
+  expect(box(PLAN.add[0].id).checked).toBe(true);
+});

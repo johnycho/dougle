@@ -183,7 +183,7 @@ def test_follow_up_over_http_continues_a_connect_run(server):
     assert status == 201 and follow["parent"] == run["id"] and follow["root"] == run["id"]
 
 
-def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
+def test_publish_plan_and_picked_confirm_over_http(server, tmp_path, monkeypatch):
     import json
     app, calls = server
     app.runner.plan_dir = tmp_path / "plans"
@@ -199,6 +199,11 @@ def test_publish_plan_and_picked_confirm_over_http(server, tmp_path):
     assert status == 200 and plan["add"][0]["id"] == "S001/C01"
     status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"revision": plan["revision"], "add": ["nope"]}})
     assert status == 400 and data["error"] == "invalid_selection"
+    assert plan["add"][0]["structural"] and "사본" in plan["add"][0]["hold"]
+    status, data, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm",
+                              body={"selection": {"revision": plan["revision"], "add": ["S001/C01"]}})
+    assert status == 400 and data["error"] == "invalid_selection"
+    monkeypatch.setattr("dougle_gui.agents.publication.preflight", lambda *args: None)
     status, confirm, _ = request(app, "POST", f"/api/runs/{run['id']}/confirm", body={"selection": {"revision": plan["revision"], "add": ["S001/C01"]}})
     assert status == 201 and confirm["phase"] == "confirm"
 
