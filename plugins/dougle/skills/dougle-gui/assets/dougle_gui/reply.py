@@ -988,9 +988,19 @@ def _render(raw: str, *, source: str, checked: bool, review: bool) -> str:
 
 
 CONFIRMATION_TITLE = "확인이 필요한 부분"
+# What an unattended Q&A could not see. Fixed wording only: no tool name, path or tool output enters the draft.
+GAP_ITEMS = {
+    "thread": "문의 글과 전체 답글 내용은 확인되지 않았습니다.",
+    "file": "문의 글의 첨부파일 내용은 확인되지 않았습니다.",
+    "slack": "관련 Slack 자료 일부는 확인되지 않았습니다.",
+    "data": "현재 처리 상태와 적용 조건을 추가로 확인해야 합니다.",
+    "code": "해당 동작의 적용 조건을 추가로 확인해야 합니다.",
+    "tool": "조사에 필요한 자료 일부는 확인되지 않았습니다.",
+    "internal": "답변 일부에 내부 정보가 있어 본인 확인이 필요합니다.",
+}
 
 
-def confirmation_request(reason="general"):
+def confirmation_request(reason="general", gaps=()):
     """No model content enters a fallback, even when its original packet was unsafe."""
     issue = {
         "data": "현재 처리 상태와 적용 조건을 추가로 확인해야 합니다.",
@@ -998,10 +1008,77 @@ def confirmation_request(reason="general"):
         "thread": "문의 내용과 기존 답글을 먼저 확인해야 합니다.",
         "conflict": "서로 다른 안내 중 어떤 기준이 적용되는지 확인해야 합니다.",
     }.get(reason, "해당 상황에 적용되는 기준을 추가로 확인해야 합니다.")
+    items = list(dict.fromkeys(GAP_ITEMS[gap] for gap in gaps if gap in GAP_ITEMS)) or [issue]
     conclusion = "지금은 처리 가능 여부를 확정하기 어렵습니다."
-    packet = {"required_facts": [conclusion, issue], "conclusion": conclusion, "sections": [
-        {"title": CONFIRMATION_TITLE, "type": "bullets", "items": [issue]}]}
+    packet = {"required_facts": [conclusion, *items], "conclusion": conclusion, "sections": [
+        {"title": CONFIRMATION_TITLE, "type": "bullets", "items": items}]}
     return private_confirmation(json.dumps(packet))
+
+
+def with_gaps(raw, gaps, *, source=""):
+    """Keep the checked investigation and list what could not be seen under the final open-items section.
+
+    Raises like private_confirmation; the caller then falls back to confirmation_request(gaps=...)."""
+    data = _packet(raw)
+    if data.keys() == {"unavailable"}:
+        raise Incomplete("unverified")
+    # A short answer may omit required_facts; its conclusion is then the only fact to cover.
+    facts, sections = data.get("required_facts", [data.get("conclusion")]), data.get("sections", [])
+    if not isinstance(facts, list) or not isinstance(sections, list):
+        raise ValueError
+    items = [GAP_ITEMS[gap] for gap in dict.fromkeys(gaps) if gap in GAP_ITEMS]
+    last = sections[-1] if sections and isinstance(sections[-1], dict) else None
+    if last and last.get("title") == CONFIRMATION_TITLE and last.get("type") == "bullets" and isinstance(last.get("items"), list):
+        items = [item for item in items if item not in last["items"]]
+        last["items"] = [*last["items"], *items]
+    elif items:
+        sections.append({"title": CONFIRMATION_TITLE, "type": "bullets", "items": items})
+    data["sections"] = sections
+    data["required_facts"] = [*facts, *(item for item in items if item not in facts)]
+    return private_confirmation(json.dumps(data, ensure_ascii=False), source=source)
+
+
+def _unsafe_text(value):
+    return (not isinstance(value, str) or not value.strip() or "\0" in value or "✦" in value
+            or INTERNAL_MATERIAL.search(value) or STATUS_MARK.search(value) or PRIVATE.search(value)
+            or INFORMAL.search(QUOTED.sub("", value))
+            or re.search(r"비밀|토큰|비밀번호|접근 키|인증번호|[A-Za-z0-9_-]{24,}", value))
+
+
+def redacted(raw, gaps=(), *, source=""):
+    """Drop every conclusion, item or paragraph that fails the safety checks and note it for private review.
+
+    Raises when nothing safe is left to send or the result still fails; the caller then sends fixed wording."""
+    data = _packet(raw)
+    if not isinstance(data, dict) or data.keys() == {"unavailable"}:
+        raise Incomplete("unverified")
+    data.pop("auxiliary_catalog_only", None)
+    kept = []
+    conclusion = data.get("conclusion")
+    if _unsafe_text(conclusion):
+        conclusion = "지금은 처리 가능 여부를 확정하기 어렵습니다."
+    else:
+        kept.append(conclusion)
+    sections = []
+    for section in data.get("sections") or []:
+        if not isinstance(section, dict) or _unsafe_text(section.get("title")):
+            continue
+        if section.get("type") == "paragraph":
+            if not _unsafe_text(section.get("body")):
+                sections.append(section)
+                kept.append(section["body"])
+            continue
+        items = [item for item in section.get("items") or [] if not _unsafe_text(item)]
+        if items and not ("둘 중 하나" in section["title"] and len(items) != 2):
+            sections.append(dict(section, items=items))
+            kept.extend(items)
+    present = {_key(sentence) for value in kept for sentence in _statements(value)}
+    facts = [fact for fact in data.get("required_facts") or [] if isinstance(fact, str) and not _unsafe_text(fact)
+             and all(_key(sentence) in present for sentence in _statements(fact))]
+    if conclusion not in kept:
+        facts.insert(0, conclusion)
+    packet = {"required_facts": facts, "conclusion": conclusion, "sections": sections}
+    return with_gaps(json.dumps(packet, ensure_ascii=False), [*gaps, "internal"], source=source)
 
 
 def private_confirmation(raw, *, source="", strict=True):

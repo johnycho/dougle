@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from dougle_gui import qna
+from dougle_gui import qna, reply
 from dougle_gui.runs import restore
 
 from .helpers import request
@@ -31,7 +31,7 @@ def test_review_delivery_once_to_owner_and_restore(review_app, monkeypatch):
 
 @pytest.mark.parametrize(("case", "status"), [
     ("legacy", 400), ("unchecked", 400), ("empty", 400), ("private", 400),
-    ("denied", 502), ("changed_owner", 409),
+    ("changed_owner", 409),
 ])
 def test_review_delivery_rechecks_before_send(review_app, monkeypatch, case, status):
     app, _, log = review_app
@@ -47,8 +47,6 @@ def test_review_delivery_rechecks_before_send(review_app, monkeypatch, case, sta
             run.result = "[확인 필요]\n\n**✦ dougle**"
         if case == "private":
             run.result = run.result.replace("격리", "private@example.com")
-        if case == "denied":
-            run.denials.append({"name": "read"})
         if case == "changed_owner":
             app.destinations.change("add", {"type": "user", "name": "다른 DM", "target": "UOTHER", "self": True})
         return run
@@ -56,6 +54,22 @@ def test_review_delivery_rechecks_before_send(review_app, monkeypatch, case, sta
     monkeypatch.setattr(qna, "completed", draft)
     assert request(app, "POST", "/api/qna", body=QNA)[0] == status
     assert not log.exists()
+
+
+def test_review_delivery_late_denial_sends_fixed_review(review_app, monkeypatch):
+    app, _, log = review_app
+    complete = qna.completed
+
+    def denied(*args):
+        run = complete(*args)
+        run.denials.append({"name": "read"})
+        return run
+
+    monkeypatch.setattr(qna, "completed", denied)
+    status, sent, _ = request(app, "POST", "/api/qna", body=QNA)
+    # A refusal never blocks the self DM: without a checked review draft only the fixed wording is sent.
+    assert status == 200 and sent["review_required"] and sent["text"] == reply.confirmation_request(gaps=["tool"])
+    assert json.loads(log.read_text())["text"] == sent["text"]
 
 
 def test_old_review_is_immutable_and_edits_are_still_private(review_app):

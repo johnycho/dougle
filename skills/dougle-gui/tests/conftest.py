@@ -195,10 +195,19 @@ for i, (sql, error) in enumerate(json.loads(os.getenv("FAKE_SQL_EVENTS", "[]")))
     out({{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":str(i),
         "is_error":bool(error),"content":error or "hidden-result"}}]}}}})
 if "[DOUGLE_GUI_REPLY_V1]" in args[args.index("--append-system-prompt") + 1]:
+    if os.getenv("FAKE_QNA_WRITE"):
+        # The investigation itself posts somewhere; unattended Q&A no longer blocks the tool.
+        out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "toolu_write",
+             "name": "mcp__claude_ai_Slack__slack_send_message",
+             "input": {{"channel_id": "COTHER01", "message": "조사 메모\\n\\n**✦ dougle**"}}}}]}}}})
+        out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "toolu_write",
+             "content": "https://marketkurly.slack.com/archives/COTHER01/p1700000009000001"}}]}}}})
     packet = os.getenv("FAKE_QNA_BODY", json.dumps({{"conclusion": "격리 DM입니다."}}))
     out({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": packet}}]}}}})
     print(packet, file=sys.stderr, flush=True)
     denied = [{{"tool_name": "Bash", "tool_input": {{"command": "echo synthetic"}}}}] * 2 if os.getenv("FAKE_QNA_DENY") else []
+    if os.getenv("FAKE_DENY_TOOL"):
+        denied.append({{"tool_name": os.getenv("FAKE_DENY_TOOL"), "tool_input": {{"file_id": "FPRIVATE01"}}}})
     if os.getenv("FAKE_DENIED_READ"):
         denied.extend([
             {{"tool_name": "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly", "tool_input": {{"query": "SELECT 1"}}}},

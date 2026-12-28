@@ -306,6 +306,14 @@ def valid_read(data, channel, ts, *, paged=False):
 
 
 READER = "dougle_slack"
+# Read-only lookups exposed even when a connector omits readOnlyHint. A tool that declares itself not read-only,
+# and any write tool, stays out of the reader.
+READ_TOOLS = (
+    READ, "slack_read_file", "slack_read_channel", "slack_search_public", "slack_search_public_and_private",
+    "slack_read_user_profile", "slack_read_canvas", "slack_list_channel_members", "slack_get_reactions",
+    "slack_search_users", "slack_search_channels")
+WRITE_TOOLS = (SEND, "slack_send_message_draft", "slack_schedule_message", "slack_create_canvas",
+               "slack_update_canvas", "slack_add_reaction", "slack_create_conversation")
 READ_ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError)
 
 
@@ -326,10 +334,10 @@ def catalog(thread, servers):
             annotations = tool.get("annotations") or {}
             hint = annotations.get("readOnlyHint")
             # Older standalone thread readers did not declare annotations.
-            if hint is not True and not (hint is None and local == READ and name == "slack"):
+            if hint is not True and not (hint is None and local in READ_TOOLS):
                 continue
             schema = tool.get("inputSchema")
-            if not isinstance(schema, dict) or local == SEND:
+            if not isinstance(schema, dict) or local in WRITE_TOOLS:
                 continue
             public = local if name == "codex_apps" else "local_" + local
             spec = {"name": public, "description": tool.get("description") or local, "inputSchema": schema,
