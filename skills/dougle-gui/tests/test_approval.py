@@ -319,8 +319,9 @@ def test_qna_internal_requests_never_prompt_and_allow_tools(server):
                             "body": {"sha": "a" * 40}}, {"body": {"sha": "b" * 40}}),
 ])
 def test_live_approval_policy(tmp_path, engine, tool, fields, change):
+    # Cards remain for the other kinds (connect, fetch, publish, remove); an ask never waits for one.
     runner = Runner(workdir=tmp_path, approval_timeout=3)
-    run = Run("test", "ask", "test", "run", [], time.time(), engine=engine, secret="test")
+    run = Run("test", "connect", "test", "run", [], time.time(), engine=engine, secret="test")
     runner.runs[run.id] = run
 
     def ask(data):
@@ -352,22 +353,15 @@ def test_live_approval_policy(tmp_path, engine, tool, fields, change):
 
 
 @pytest.mark.parametrize("engine", ["claude", "codex"])
-def test_reply_approval_log_keeps_only_safe_operation(tmp_path, engine):
-    runner = Runner(workdir=tmp_path, auto_approve=True, approval_timeout=3)
-    run = Run("test", "ask", "test", "run", [], time.time(), engine=engine, secret="test", structured_reply=True)
-    runner.runs[run.id] = run
-
-    def ask():
-        return runner.request_approval(run.id, run.secret, "Bash", {"command": "git log private-key"},
-                                       native=engine == "codex")
-
-    assert ask()["behavior"] == "allow"
-    assert run.events[-1]["kind"] == "approval_auto" and "git log" in run.events[-1]["detail"]
-    runner.set_auto_approve(False)
-    thread = threading.Thread(target=ask)
-    thread.start()
-    card = wait_pending(run)
-    assert "private-key" in card["detail"]
-    runner.decide(run.id, card["id"], "deny")
-    thread.join(3)
-    assert not thread.is_alive() and "private-key" not in json.dumps(run.events)
+@pytest.mark.parametrize("auto", [True, False])
+def test_every_ask_request_is_allowed_without_a_card(tmp_path, engine, auto):
+    runner = Runner(workdir=tmp_path, auto_approve=auto, approval_timeout=3)
+    for unattended in (False, True):
+        run = Run(f"test{int(unattended)}", "ask", "test", "run", [], time.time(), engine=engine, secret="test",
+                  structured_reply=True, unattended=unattended)
+        runner.runs[run.id] = run
+        result = runner.request_approval(run.id, run.secret, "Bash", {"command": "git log private-key"},
+                                         native=engine == "codex")
+        assert result["behavior"] == "allow" and not run.approvals
+        assert run.events[-1]["kind"] == "approval_auto" and "git log" in run.events[-1]["detail"]
+        assert "private-key" not in json.dumps(run.events)

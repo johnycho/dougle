@@ -314,7 +314,7 @@ function RunStream({ runId, view, onFinish, onReport, stateNode, showPrompt = tr
         </>}
       </div>
       {view && <Investigation view={view} />}
-      <div className="slack-send">{slackShown ? <SlackBar review={m.review || run?.review_required} snapshot={view?.latest} key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
+      <div className="slack-send">{slackShown ? <SlackBar snapshot={view?.latest} key={m.slackKey} runId={runId} sends={() => m.sends} answerText={last.text} onRefresh={refreshSends} /> : null}</div>
     </div>
   );
 }

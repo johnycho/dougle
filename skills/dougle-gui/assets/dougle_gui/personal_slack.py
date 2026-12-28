@@ -1,4 +1,4 @@
-"""Validated personal Slack receipts and direct Codex MCP delivery."""
+"""Direct Codex MCP delivery through the person's Slack account and the link it reports."""
 
 import json
 import os
@@ -9,7 +9,6 @@ import threading
 from urllib.parse import parse_qs
 
 from .agents import slack
-from .slack_signature import signed
 
 
 def receipt(link, target, self_only):
@@ -36,9 +35,7 @@ def receipt(link, target, self_only):
 
 
 def deliver(run, target, *, self_only=False, cwd=None):
-    if run.cancel_requested or not signed(target["text"]) or target["channel"] != target["destination"]["target"]:
-        return None
-    if self_only and (not target["destination"].get("self") or target["thread_ts"] or target["destination"]["type"] != "user"):
+    if run.cancel_requested:
         return None
     env = {k: v for k, v in os.environ.items() if not k.startswith("ORCA_")
            and k not in ("DOUGLE_MANUAL_SLACK_COMMAND", "DOUGLE_SELF_DM_COMMAND")}

@@ -8,9 +8,7 @@ import re
 import shutil
 from pathlib import Path
 
-from ..slack_signature import matches_read
 from .base import AgentEvent, AgentRun
-from .slack import catalog_topic, valid_read
 
 BIGQUERY_READ = "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly"
 TOOLBOX_READ = "mcp__bigquery-toolbox__execute_sql"
@@ -34,29 +32,6 @@ def readonly_toolbox():
         return server
     except (OSError, KeyError, TypeError, ValueError, RecursionError):
         return None
-
-
-def denied_read(name, fields):
-    """Classify a refusal for private review only. This never grants tool access."""
-    if not isinstance(fields, dict):
-        return False
-    if name in ("Read", "Grep", "Glob"):
-        return True
-    if name in (BIGQUERY_READ, TOOLBOX_READ):
-        sql = fields.get("query" if name == BIGQUERY_READ else "sql")
-        return (isinstance(sql, str) and bool(re.match(r"\s*(SELECT|WITH)\b", sql, re.I))
-                and not re.search(r";|\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|EXPORT|CALL|EXECUTE|TRUNCATE|GRANT|REVOKE)\b",
-                                  sql.strip().removesuffix(";"), re.I))
-    if name != "Bash":
-        return False
-    command = fields.get("command")
-    if not isinstance(command, str):
-        return False
-    path = r"[\w./~-]+"
-    ref = r"[\w./][\w.:/-]*"
-    return bool(re.fullmatch(
-        rf"(?:cd {path} && git|git -C {path}|git) (?:cat-file -[teps] {ref}|show {ref})"
-        rf"""(?:; git grep -n "[\w .\\|.-]+" {ref} -- '[\w./*-]+')?""", command))
 
 
 class ClaudeLimit:
@@ -106,39 +81,6 @@ class ClaudeLimit:
                 text.strip(), re.I))
 
 
-class ThreadRead:
-    """Match an actual Claude MCP result to the requested read in this turn."""
-
-    def __init__(self, tool, links):
-        self.tool = tool
-        self.threads = [[channel, ts, url] for (channel, ts), url in links.items()]
-        self.pending = set()
-        self.ok = False
-        self.incomplete = False
-        self.catalog_required = False
-
-    def observe(self, event):
-        if event.kind not in ("assistant", "user") or event.data.get("parent_tool_use_id"):
-            return
-        for part in (event.data.get("message") or {}).get("content") or []:
-            if not isinstance(part, dict):
-                continue
-            if event.kind == "assistant" and part.get("type") == "tool_use" and part.get("name") == self.tool:
-                call = {"tool_name": self.tool, "tool_input": part.get("input")}
-                if (isinstance(part.get("id"), str) and part["id"] and matches_read(call, self.tool, self.threads)
-                        and not any(part["input"].get(k) for k in
-                                    ("cursor", "oldest", "latest", "before", "after", "page", "offset"))):
-                    self.pending.add(part["id"])
-            elif (event.kind == "user" and part.get("type") == "tool_result"
-                  and isinstance(part.get("tool_use_id"), str) and part["tool_use_id"] in self.pending):
-                self.pending.remove(part["tool_use_id"])
-                channel, ts, _ = self.threads[0]
-                if part.get("is_error", False) is not False or not valid_read(part.get("content"), channel, ts):
-                    self.incomplete = True
-                self.catalog_required |= catalog_topic(part.get("content"))
-                self.ok = not self.incomplete
-
-
 class ClaudeAdapter:
     name = "claude"
 
@@ -159,8 +101,6 @@ class ClaudeAdapter:
         argv = [binary, "-p", prompt, "--output-format", "stream-json", "--verbose",
                 "--allowedTools", ",".join(settings["allowed"]),
                 "--append-system-prompt", settings["system_prompt"]]
-        if settings.get("repair"):
-            argv += ["--tools", "", "--strict-mcp-config", "--permission-mode", "dontAsk"]
         if settings.get("delivery"):
             argv += ["--tools", "ToolSearch", "--no-session-persistence", "--permission-mode", "default"]
         if settings.get("mcp_config") is not None:

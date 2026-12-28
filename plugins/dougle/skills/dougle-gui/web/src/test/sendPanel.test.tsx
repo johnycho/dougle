@@ -34,17 +34,14 @@ describe('Slack send panel targets', () => {
     expect(q<HTMLDivElement>('[data-thread-box]').hidden).toBe(false);
     fireEvent.change(q('input[name=thread]'), { target: { value: 'https://x.slack.com/archives/C1/p1700000000000000' } });
     expect(q('[data-target-hint]').textContent).toBe('');
-    // A thread is someone else's place: the internal-material check comes first.
-    expect(send().disabled).toBe(true);
-    // Its long label wraps; the checkbox stays on the first line.
-    expect((q('input[name=ack]').closest('label') as HTMLLabelElement).style.alignItems).toBe('baseline');
-    fireEvent.click(q('input[name=ack]'));
+    // No confirmation box stands between a thread and the send.
+    expect(q('input[name=ack]')).toBeNull();
     expect(send().disabled).toBe(false);
     fireEvent.click(q('input[name=use-thread]'));
     expect(send().disabled).toBe(true);
   });
 
-  it('starts with the default destination, needs no check for my own DM, and fills the editor in standard Markdown', async () => {
+  it('starts with the default destination, needs no check for any place, and fills the editor in standard Markdown', async () => {
     const calls = await panel({ default: 'd1', destinations: [
       { id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }, { id: 'd2', name: '#문의', type: 'channel', target: 'C1' }] });
     expect(calls.some(c => c.url.endsWith('/slack-compose'))).toBe(true);
@@ -53,38 +50,33 @@ describe('Slack send panel targets', () => {
     expect(q('input[name=ack]')).toBeNull();
     expect(send().disabled).toBe(false);
     fireEvent.click(q('input[name=dest][value=d2]'));
-    expect(send().disabled).toBe(true);
-    expect(screen.getByText(/#문의에 보내도 되는 내용입니다/)).toBeTruthy();
+    expect(send().disabled).toBe(false);
+    expect(q('input[name=ack]')).toBeNull();
     fireEvent.click(q('input[name=dest][value=d1]'));
     fireEvent.click(q('input[name=dest][value=d2]'));
     expect(send().disabled).toBe(true);
     expect(q('[data-target-hint]').textContent).toBe('보낼 곳을 고르거나 스레드 링크를 넣어 주세요.');
   });
 
-  it('signs generated text and blocks unsigned edits until the signature is restored', async () => {
+  it('signs generated text and sends an unsigned edit as it is', async () => {
     const calls = await panel({ default: 'd1', destinations: [{ id: 'd1', name: '내 DM', type: 'user', target: 'U1', self: true }] }, '답변');
     const edit = q<HTMLTextAreaElement>('textarea[name=text]');
     expect(edit.value).toBe('답변\n\n**✦ dougle**');
     fireEvent.change(edit, { target: { value: '수정한 답변' } });
-    expect(send().disabled).toBe(true);
-    expect(q('[data-copy]')).toBeNull();
-    fireEvent.click(send());
-    expect(calls.some(c => c.url.endsWith('/slack-send'))).toBe(false);
-    fireEvent.click(screen.getByText('서명 복원'));
-    expect(edit.value).toBe('수정한 답변\n\n**✦ dougle**');
     expect(send().disabled).toBe(false);
     expect(q('[data-copy]')).not.toBeNull();
+    await act(async () => { fireEvent.click(send()); });
+    expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text: '수정한 답변' });
   });
 
-  it('checks the thread body after removing the question link', async () => {
+  it('never holds a thread reply back for its content', async () => {
     await panel({ default: null, destinations: [] });
     const link = 'https://x.slack.com/archives/C1/p1700000000000000';
     fireEvent.click(q('input[name=use-thread]'));
     fireEvent.change(q('input[name=thread]'), { target: { value: link } });
     fireEvent.change(q('textarea[name=text]'), { target: { value: link + '\n\n**✦ dougle**' } });
-    fireEvent.click(q('input[name=ack]'));
-    expect(send().disabled).toBe(true);
-    expect(screen.getByText(/원문 링크와 서명 사이/)).toBeTruthy();
+    expect(send().disabled).toBe(false);
+    expect(screen.queryByText(/원문 링크와 서명 사이/)).toBeNull();
   });
 
   it.each(['compose', 'raw'])('sends the selected %s policy with the reviewed text', async mode => {
@@ -161,16 +153,14 @@ describe('Slack send button', () => {
 });
 
 describe('Slack message being written', () => {
-  it('shows the repair count and safe reason outside the draft', async () => {
+  it('shows only the writing progress, never the unfinished text', async () => {
     stubFetch({
       '/api/slack/destinations': { destinations: [] },
-      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'running', result: 'private-packet',
-        reply_repairs: 3, reply_reason: '수량이나 한도 정보가 답변에서 빠졌습니다.' },
-      '/api/runs/ffffffffffff': { status: 'done', result: COMPOSED },
+      [`/api/runs/${RUN}/slack-compose`]: { id: 'ffffffffffff', status: 'running', result: 'private-packet' },
+      '/api/runs/ffffffffffff': { id: 'ffffffffffff', status: 'running', result: 'private-packet' },
     });
     await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
-    expect(q('.slack-edit [data-composing]').textContent).toContain('3회차');
-    expect(q('.slack-edit [data-composing]').textContent).toContain('수량이나 한도');
+    expect(q('.slack-edit [data-composing]').textContent).toContain('정리하는 중');
     expect(q<HTMLTextAreaElement>('textarea[name=text]').value).toBe('');
     expect(document.body.textContent).not.toContain('private-packet');
   });
@@ -272,16 +262,14 @@ it('keeps section spacing and wrapped list items in both the preview and the out
   expect(calls.find(c => c.url.endsWith('/slack-send'))?.body).toMatchObject({ text });
 });
 
-it('shows the fixed Korean reply notice without displaying the raw failed result', async () => {
-  const notice = '유효 기간이나 소요 시간 정보가 서로 일치하지 않습니다. Slack에 보내지 않았습니다.';
+it('offers the answer as it is when writing the message failed', async () => {
   stubFetch({
     '/api/slack/destinations': { destinations: [] },
-    [`/api/runs/${RUN}/slack-compose`]: { status: 'failed', result: 'private-packet', reply_notice: notice },
+    [`/api/runs/${RUN}/slack-compose`]: { status: 'failed', result: 'private-packet' },
   });
   await act(async () => { render(<SendPanel runId={RUN} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
-  expect(screen.getByRole('alert').textContent).toBe(notice);
+  expect(screen.getByText(/"답변 그대로"를 골라 보낼 수 있습니다/)).toBeTruthy();
   expect(document.body.textContent).not.toContain('private-packet');
-  expect(send().disabled).toBe(true);
 });
 
 it.each(['compose', 'raw'])('previews tables and sends the unchanged editor Markdown in %s mode', async mode => {

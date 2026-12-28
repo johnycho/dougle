@@ -107,10 +107,11 @@ def test_send_goes_through_the_slack_connector_in_one_run_and_records_each_targe
     sends = wait_sends(app, run_id, 3)
     assert [s["kind"] for s in sends] == ["slack_send_uncertain"] * 3
     assert [s["destination"]["type"] for s in sends] == ["user", "channel", "thread"]
-    assert all(s["error"] == "no_confirmed_receipt" for s in sends) and json.loads(run.result)["t1"] is None
+    assert all(s["error"] == "no_link" for s in sends) and json.loads(run.result)["t1"] is None
+    # An earlier uncertain send never blocks the next one.
     status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send",
                               body={"destinations": [dest["#qna"]], "text": "답변\n\n**✦ dougle**"})
-    assert status == 409 and data["error"] == "delivery_uncertain"
+    assert status == 201 and data["phase"] == "send"
 
 
 def test_send_reservation_survives_restart_and_blocks_parallel_send(slack_app, tmp_path):
@@ -134,41 +135,22 @@ def test_send_reservation_survives_restart_and_blocks_parallel_send(slack_app, t
     with child.cond:
         assert child.cond.wait_for(lambda: child.closed, timeout=5)
     assert child.status == "cancelled"
-    assert request(app, "POST", endpoint, body=payload)[:2] == (409, {"error": "delivery_uncertain"})
+    assert request(app, "POST", endpoint, body=payload)[0] == 201
 
 
-def test_send_fails_before_launch_if_reservation_cannot_be_saved(slack_app, monkeypatch):
-    app = slack_app
-    dest = add_destinations(app)["내 DM"]
-    run_id = finished_ask(app)
-    save = app.runner.store.save
-
-    def fail_reservation(run, *, required=False):
-        if required:
-            raise OSError()
-        save(run)
-
-    monkeypatch.setattr(app.runner.store, "save", fail_reservation)
-    response = request(app, "POST", f"/api/runs/{run_id}/slack-send",
-                       body={"destinations": [dest], "text": "답변\n\n**✦ dougle**"})
-    assert response[:2] == (503, {"error": "delivery_record_unavailable"})
-    assert not app.runner.runs[run_id].summary()["sends"] and len(app.runner.runs) == 1
-
-
-def test_unsigned_target_blocks_the_whole_send_even_on_retry(slack_app):
+def test_any_text_is_sent_as_given(slack_app):
     app = slack_app
     dest = add_destinations(app)
     run_id = finished_ask(app)
-    before = set(app.runner.runs)
-    signed = "답변\n\n**✦ dougle**"
-    body = {"destinations": [dest["#qna"]], "thread_link": "https://x.slack.com/archives/C0123ABCD/p1796370824816579",
-            "text": signed, "thread_text": signed, "resend": True}
-    for key in ("text", "thread_text"):
-        for bad in ("답변", "**✦ dougle**", "답변 **✦ dougle**", signed + "\n추신", signed + "\n✦ dougle",
-                    "답변\n✦ dougle\n**✦ dougle**", "답변\n**✦ 다른 이름**"):
-            status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send", body={**body, key: bad})
-            assert status == 400 and data["error"] == "slack_signature_required"
-    assert set(app.runner.runs) == before
+    # No signature, wording or length rule: the text picked in the GUI is sent unchanged.
+    for text in ("답변", "답변 **✦ dougle**", "답변\n✦ dougle\n**✦ dougle**", "비밀번호 화면 안내입니다. " * 400):
+        status, data, _ = request(app, "POST", f"/api/runs/{run_id}/slack-send",
+                                  body={"destinations": [dest["#qna"]], "text": text})
+        assert status == 201
+        run = app.runner.runs[data["id"]]
+        with run.cond:
+            assert run.cond.wait_for(lambda: run.closed, timeout=5)
+        assert text.strip() in run.argv[run.argv.index("-p") + 1]
 
 
 def test_send_needs_a_target_saved_destinations_and_a_finished_ask(slack_app):
@@ -244,7 +226,7 @@ def test_image_delivery_uses_only_the_reviewed_thread_and_signature(slack_app, m
             "image": "data:image/png;base64," + base64.b64encode(raw).decode()}
     assert request(app, "POST", url, body=body)[0] == 409
     app.file_token = "xoxp-fake"
-    for bad in ({"approved_channel": "COTHER"}, {"approved_image": False}, {"text": "서명 없음"}, {"image": "bad"}):
+    for bad in ({"approved_channel": "COTHER"}, {"approved_image": False}, {"image": "bad"}):
         assert request(app, "POST", url, body=body | bad)[0] in (400, 409)
     assert not calls
     status, reply, _ = request(app, "POST", url, body=body)
@@ -255,8 +237,7 @@ def test_image_delivery_uses_only_the_reviewed_thread_and_signature(slack_app, m
     assert final["initial_comment"] == [body["text"]]
     assert final["thread_ts"] == ["1796370824.816579"]
     assert final["channel_id"] == ["C0123ABCD"]
-    assert request(app, "POST", url, body=body)[0] == 409
-    assert len(calls) == 3 and "base64" not in json.dumps(run.events)
+    assert "base64" not in json.dumps(run.events)
 
 
 def test_image_upload_does_not_forward_to_another_host(monkeypatch):

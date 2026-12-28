@@ -5,7 +5,13 @@ import json
 import re
 import shlex
 
-from .reply import PRIVATE
+# Progress lines shown on the page leave out names, identifiers and code-like text.
+PRIVATE = re.compile(
+    r"@|<[^>]+>|\b[A-Z]+-\d+\b|\b(?-i:[A-Z][A-Z0-9]{7,})\b|\d{2,3}[- ]?\d{3,4}[- ]?\d{4}|"
+    r"\b[A-Za-z][\w-]*[._][A-Za-z][\w.-]*|[가-힣]{2,4}\s*님|(?:계정|담당자|이름|연락처|사번|아이디|비밀번호|토큰값)\s*[:：]|"
+    r"내부\s*(?:용|문서|근거|자료)|(?:담당자|이름|성명|사번|연락처|전화번호)(?:는|은|가|이)?\s+[가-힣]{2,4}(?:입니다|씨|님)|비공개|개인정보|기밀|[A-Za-z]+/[\w./-]+|\b(?:SQL|SELECT|FROM|WHERE|secret|password)\b", re.I)
+
+
 
 TOOLS = {
     "Read": "파일 읽기", "Grep": "파일 내용 검색", "Glob": "파일 목록 검색",
@@ -393,14 +399,6 @@ class Progress:
         self.business_reads = set()
         self.seen = set()
         self.ambiguous = False
-
-    def auxiliary_only(self):
-        return (not self.ambiguous and not self.queries and bool(self.failed_queries)
-                and all(self.failed_queries.values()))
-
-    @property
-    def query_incomplete(self):
-        return bool(self.ambiguous or self.queries or self.failed_queries)
 
     def commentary(self, text, *, codex=False):
         description = public_step(text, codex=codex)

@@ -35,9 +35,8 @@ class CodexAdapter:
         kind, phase = settings.get("kind"), settings.get("phase")
         skill = f"dougle-{kind}"
         skill_path = Path(__file__).resolve().parents[4] / skill / "SKILL.md"
-        repair = settings.get("repair", False)
         tools = []
-        if kind and phase != "compose" and not settings.get("qna") and settings.get("mcp_config"):
+        if kind and phase != "compose" and settings.get("mcp_config"):
             if kind in ("ask", "connect", "fetch", "publish"):
                 tools.append(github.GITHUB)
                 prompt += "\nGitHub 원격 접근은 dougle_github 도구로 수행하세요. 셸 네트워크 요청은 금지합니다."
@@ -51,8 +50,7 @@ class CodexAdapter:
                            "create(브랜치 최초 생성 때만 true)를 넣으세요. 원격 변경은 이 도구로만 합니다.")
         if kind and phase != "compose":
             prompt = prompt.replace(f"/dougle:dougle-{kind}", f"$dougle-{kind}", 1)
-            connection_note = ("기존 연결만 사용하세요." if settings.get("qna") else
-                               "필요한 연결이 없으면 스킬의 동의 절차를 따르고 가능한 작업은 계속하세요.")
+            connection_note = "필요한 연결이 없으면 가능한 작업을 계속하세요."
             prompt = f"${skill} 스킬({skill_path})을 읽고 적용하세요. {connection_note} 다른 CLI로 대체하지 마세요.\n" + prompt
         elif phase == "compose":
             prompt = f"사용 가능한 문체 스킬은 {skill_path.parent.parent}에서만 읽으세요.\n" + prompt
@@ -61,6 +59,7 @@ class CodexAdapter:
         args = [binary, "app-server", "--listen", "stdio://"]
         question_server = (settings.get("mcp_config") or {}).get("mcpServers", {}).get("dougle_gui")
         mcp_config = {}
+        # The 3qna automation has nobody to answer a question, so only it goes without the question tool.
         if question_server and not settings.get("qna"):
             question_env = {k: v for k, v in question_server["env"].items() if k != "DOUGLE_GUI_APPROVAL_URL"}
             connection = {
@@ -84,10 +83,10 @@ class CodexAdapter:
                           "tool_timeout_sec": settings["approval_timeout"] + 30}
             mcp_config.update({f"mcp_servers.{slack.READER}.{key}": value for key, value in connection.items()})
         write_dir = settings.get("write_dir")
-        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and not repair and phase not in ("fix", "compose") else []
+        roots = [str(Path(write_dir).expanduser().resolve())] if write_dir and phase not in ("fix", "compose") else []
         policy = {"granular": {"sandbox_approval": False, "rules": True, "skill_approval": False,
                                "request_permissions": False, "mcp_elicitations": False}} if question_server else "never"
-        return AgentRun(args, env, {"prompt": prompt, "session": session, "repair": repair, "cwd": str(workspace), "mcp": mcp_config,
+        return AgentRun(args, env, {"prompt": prompt, "session": session, "cwd": str(workspace), "mcp": mcp_config,
                                     "store": str(Path(write_dir).resolve()) if write_dir else None,
                                     "tools": tools, "publish": kind == "publish", "confirm": phase == "confirm",
                                     "reader": reader, "check_slack": kind == "ask", "skill": {"type": "skill", "name": skill,
@@ -114,8 +113,7 @@ class CodexAdapter:
                                          {"type": "text", "text": interaction["prompt"], "textElements": []},
                                      ] + ([interaction["skill"]] if interaction.get("skill") else [])})
 
-        repair = interaction.get("repair")
-        sandbox_policy = {"type": "readOnly", "networkAccess": False} if repair else interaction["sandbox"]
+        sandbox_policy = interaction["sandbox"]
         policy = interaction["approvalPolicy"]
         session = interaction["session"]
         thread = turn = None
@@ -137,9 +135,6 @@ class CodexAdapter:
             if method and request_id is not None:
                 if thread is None or turn is None or params.get("threadId") != thread or params.get("turnId") != turn:
                     reply = None
-                elif repair:
-                    yield AgentEvent("result", {"is_error": True})
-                    return
                 elif method == "item/tool/call":
                     if interaction.get("question") or interaction.get("structured_reply"):
                         yield AgentEvent("tool", {"id": f"dynamic:{request_id}", "name": params.get("tool"),
@@ -149,14 +144,7 @@ class CodexAdapter:
                         yield AgentEvent("tool_end", {"id": f"dynamic:{request_id}", "ok": reply["success"]})
                 else:
                     reply = self._interaction(method, params, approve, question, policy != "never",
-                                              qna=bool(interaction.get("qna")))
-                    accepted = method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval") and (
-                        reply or {}).get("decision") == "accept"
-                    if interaction.get("qna") and not accepted and method in {
-                            "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
-                            "item/permissions/requestApproval", "mcpServer/elicitation/request"}:
-                        yield AgentEvent("denied", {"name": "Bash" if "commandExecution" in method else "MCP",
-                            "input": {"command": params.get("command")} if not params.get("networkApprovalContext") else {}})
+                                              ask=bool(interaction.get("check_slack")))
                 if reply is None:
                     send({"id": request_id, "error": {"code": -32601, "message": "Unsupported request"}})
                 else:
@@ -171,7 +159,7 @@ class CodexAdapter:
                     send({"method": "initialized"})
                     if interaction.get("check_slack") and not interaction.get("reader"):
                         list(slack.inventory(process, {}, interaction["mcp"]))
-                    if repair or interaction["publish"] or interaction.get("check_slack"):
+                    if interaction["publish"] or interaction.get("check_slack"):
                         request(5, "config/read", {"includeLayers": False, "cwd": interaction["cwd"]})
                         continue
                 if request_id in (1, 5):
@@ -179,10 +167,10 @@ class CodexAdapter:
                         # Disable unrelated servers for this start/resume only. Verify the effective tools below.
                         configured = (result.get("config") or {}).get("mcp_servers") or {}
                         for server in configured:
-                            if repair or (server != "dougle_gui" and not (reader and server == slack.READER)
-                                          and (interaction["publish"] or "slack" in server.lower())):
+                            if (server != "dougle_gui" and not (reader and server == slack.READER)
+                                    and (interaction["publish"] or "slack" in server.lower())):
                                 interaction["mcp"][f"mcp_servers.{server}.enabled"] = False
-                        if repair or interaction["publish"]:
+                        if interaction["publish"]:
                             # Plugin-provided MCP servers are absent from config.mcp_servers.
                             for plugin in (result.get("config") or {}).get("plugins") or {}:
                                 interaction["mcp"][f"plugins.{plugin}.enabled"] = False
@@ -216,9 +204,9 @@ class CodexAdapter:
                             or set(sandbox.get("writableRoots", ())) - {*roots, interaction["cwd"]}):
                         yield AgentEvent("result", {"is_error": True, "result": "Codex 권한 정책을 확인하지 못했습니다."})
                         return
-                    if not repair and not interaction.get("check_slack"):
+                    if not interaction.get("check_slack"):
                         yield AgentEvent("session", {"session_id": thread})
-                    if repair or interaction.get("check_slack") or interaction.get("publish"):
+                    if interaction.get("check_slack") or interaction.get("publish"):
                         request(4, "mcpServerStatus/list", {"threadId": thread})
                     elif policy == "never":
                         start_turn()
@@ -235,10 +223,7 @@ class CodexAdapter:
                             if server.get("name") == slack.READER:
                                 exposed.update(server.get("tools") or {})
                         servers = [server for server in servers if server.get("name") != slack.READER]
-                    if repair or interaction.get("check_slack") or interaction.get("publish"):
-                        if repair and any(server.get("tools") for server in servers):
-                            yield AgentEvent("result", {"is_error": True})
-                            return
+                    if interaction.get("check_slack") or interaction.get("publish"):
                         if interaction.get("publish") and any(
                             server.get("name") != "dougle_gui" and server.get("tools") for server in servers
                         ):
@@ -272,7 +257,7 @@ class CodexAdapter:
                     if not interaction.get("qna") and policy != "never" and not has_question_tool:
                         yield AgentEvent("result", {"is_error": True, "result": "Codex GUI 질문 도구에 연결하지 못했습니다."})
                         return
-                    if repair or interaction.get("check_slack"):
+                    if interaction.get("check_slack"):
                         yield AgentEvent("session", {"session_id": thread})
                     start_turn()
                 continue
@@ -295,10 +280,6 @@ class CodexAdapter:
                     yield AgentEvent("text", {"text": item.get("text", ""), "phase": item.get("phase")})
             elif method == "item/started" and params.get("turnId") == turn:
                 item = params.get("item") or {}
-                if repair and item.get("type") in {"commandExecution", "mcpToolCall", "dynamicToolCall",
-                                                    "webSearch", "fileChange", "collabAgentToolCall"}:
-                    yield AgentEvent("result", {"is_error": True})
-                    return
                 if item.get("type") == "commandExecution":
                     yield AgentEvent("tool", {"id": item.get("id"), "name": "Bash", "input": {"command": item.get("command", "")}})
                 elif item.get("type") == "mcpToolCall":
@@ -307,15 +288,6 @@ class CodexAdapter:
             elif method == "turn/completed":
                 completed = params.get("turn") or {}
                 if turn and completed.get("id") == turn:
-                    if reader and (interaction.get("qna") or interaction.get("ask_target")):
-                        required = slack.threads(interaction["question"])
-                        # Unattended Q&A keeps its investigation and lists the missed thread for review instead.
-                        if required and not required.keys() <= reader.completed and not interaction.get("qna"):
-                            yield AgentEvent("result", {"is_error": True, "session_id": thread,
-                                "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
-                            return
-                        interaction["thread_read"] = bool(required) and required.keys() <= reader.completed
-                        interaction["catalog_required"] = bool(required.keys() & reader.catalog_topics)
                     if interaction["confirm"] and not interaction.get("published"):
                         yield AgentEvent("result", {"is_error": True, "session_id": thread,
                             "result": "승인한 브랜치와 커밋의 게시 결과를 확인하지 못했습니다. 다시 시도하기 전에 원격 상태를 확인해 주세요."})
@@ -325,7 +297,7 @@ class CodexAdapter:
                     return
 
     @staticmethod
-    def _interaction(method, params, approve, question, enabled, *, qna=False):
+    def _interaction(method, params, approve, question, enabled, *, ask=False):
         if method == "item/commandExecution/requestApproval":
             fields = {key: params.get(key) for key in ("command", "cwd", "reason")}
             allowed = (enabled and params.get("kind", "command") == "command" and fields["command"]
@@ -333,9 +305,9 @@ class CodexAdapter:
                        and approve("Codex Bash", fields))
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/fileChange/requestApproval":
-            # Unattended Q&A applies the same automatic approval to file changes as to commands.
+            # Every ask path (GUI, Slack reply, 3qna automation) approves file changes like commands.
             fields = {key: params.get(key) for key in ("grantRoot", "reason")}
-            allowed = qna and enabled and approve("Codex 파일 변경", fields)
+            allowed = ask and enabled and approve("Codex 파일 변경", fields)
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/tool/requestUserInput":
             answers = {}

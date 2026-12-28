@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useReducer, useRef, useState } from 'react'
 import { shareImage } from '../../../../dougle-ask/assets/view.mjs';
 import { api, errorCode, sleep, type Err } from '../lib/api';
 import { shortWhen } from '../lib/format';
-import { signed, slackPasteHtml, slackPasteText, slackPreviewHtml, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
+import { slackPasteHtml, slackPasteText, slackPreviewHtml, threadText, toStandardMarkdown, withoutQuestionLink, withoutSources, withSignature } from '../lib/slackText';
 import type { Destination, DestinationsState, Run, SendRecord } from '../lib/types';
 import { CopyButton, ErrorBox, HintList, RunningIcon } from './ui';
 
@@ -27,7 +27,7 @@ export function SendLine({ e }: { e: SendRecord }) {
 
 // Under a finished ask: what was sent where, and the button that opens and closes the send panel. While the panel is
 // open the sent lines stay as they were when it opened; closing the panel draws everything again from the run record.
-export function SlackBar({ review, runId, sends, answerText, onRefresh, snapshot }: { review?: boolean; snapshot?: unknown; runId: string; sends: () => SendRecord[]; answerText: string; onRefresh: () => void }) {
+export function SlackBar({ runId, sends, answerText, onRefresh, snapshot }: { snapshot?: unknown; runId: string; sends: () => SendRecord[]; answerText: string; onRefresh: () => void }) {
   const [opened, setOpened] = useState<SendRecord[] | null>(null);
   const lines = opened || sends();
   const close = () => { setOpened(null); onRefresh(); };
@@ -39,30 +39,24 @@ export function SlackBar({ review, runId, sends, answerText, onRefresh, snapshot
           onClick={() => opened ? close() : setOpened([...sends()])}>{opened ? 'Slack 전송 닫기' : 'Slack으로 전송'}</button>
       </div>
       {opened ? <div className="slack-compose">
-        <SendPanel review={review} snapshot={snapshot} runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
+        <SendPanel snapshot={snapshot} runId={runId} sends={sends} answerText={answerText} onClose={close} onFail={onRefresh} />
       </div> : null}
     </>
   );
 }
 
-class ReplyNotice extends Error {}
-
 // The message is written for the person who asked, the way the channel relay's DM is: Dougle rewrites the answer in
 // the same conversation (plain-language rules, no internal sources, the signature last). Unlike the relay DM it never
 // starts with the link to the question: a first line that is only that link is taken out (withoutQuestionLink).
 // The answer as it is stays available. Several destinations can be picked; each gets its own send and record.
-export async function composeSlack(runId: string, onProgress?: (message: string) => void, onReview?: (review: boolean) => void): Promise<string> {
+// The written message is used as it comes back: nothing is checked or repaired on the way.
+export async function composeSlack(runId: string): Promise<string> {
   let run = await api<Run>(`/api/runs/${runId}/slack-compose`, { body: {} });
   while (run.status === 'running') {
-    if (run.reply_repairs && run.reply_reason) {
-      onProgress?.(`질문자용 답변을 보완하고 있습니다. (${run.reply_repairs}회차) ${run.reply_reason}`);
-    }
     await sleep(1500);
     run = await api<Run>(`/api/runs/${run.id}`);
   }
-  if (run.status === 'failed' && run.reply_notice) throw new ReplyNotice(run.reply_notice);
   if (run.status !== 'done' || !run.result) throw new Error('compose_failed');
-  onReview?.(!!run.review_required);
   return withoutQuestionLink(reviewBody(run.result).trim().replace(/^```[a-z]*\n?/, '').replace(/\n?```$/, '').trim());
 }
 async function waitRun(id: string): Promise<Run> {
@@ -81,12 +75,11 @@ const RAW_HINT = {
 };
 type Result = { d: Partial<Destination>; ok: boolean; e?: Err & { needed?: string } };
 
-export function SendPanel({ review, runId, sends, answerText, onClose, onFail, snapshot }: {
-  review?: boolean; snapshot?: unknown;
+export function SendPanel({ runId, answerText, onClose, onFail, snapshot }: {
+  snapshot?: unknown;
   runId: string; sends: () => SendRecord[]; answerText: string; onClose: () => void; onFail: () => void;
 }) {
-  const [draftReview, setDraftReview] = useState(false);
-  const [progress, setProgress] = useState(COMPOSING);
+  const progress = COMPOSING;
   const [image, setImage] = useState('');
   const [approved, setApproved] = useState('');
   const [state, setState] = useState<DestinationsState | null>(null);
@@ -100,7 +93,6 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
     text: '', generated: '', composed: null as string | null, busy: false, placeholder: '',
     count: 'count' as 'count' | 'running' | { error: Err },
     view: 'edit', sending: false,
-    syncSeq: 0, sentTo: [] as Destination[], others: [] as { name: string }[], ack: false, resend: false,
     results: null as Result[] | null,
   }).current;
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -121,23 +113,15 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
     m.busy = true;
     m.text = '';
     m.placeholder = '';
-    setProgress(COMPOSING);
     m.count = 'running';
     redraw();
-    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId, setProgress, setDraftReview))); m.busy = false; fill(m.composed); }
+    try { m.composed = withSignature(toStandardMarkdown(await composeSlack(runId))); m.busy = false; fill(m.composed); }
     catch (e) { m.busy = false; m.placeholder = ''; m.count = { error: e as Err }; redraw(); }
     return true;
   };
-  // Picking places or a thread draws the duplicate and internal-material warnings again, with their boxes unticked.
+  // Picking places or a thread only asks again for the image approval; earlier sends and other places never block a send.
   const sync = () => {
-    const ds = picked();
-    m.sentTo = ds.filter(d => sends().some(e => (e.destination || {}).id === d.id));
-    m.others = ds.filter(d => !(d.type === 'user' && d.self));
-    if (threadLink()) m.others.push({ name: '스레드' });
-    m.ack = false;
-    m.resend = false;
     setApproved('');
-    m.syncSeq++;
     redraw();
   };
 
@@ -158,18 +142,13 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
   if (loadError) return <ErrorBox err={loadError} />;
   if (!state) return null;
 
-  const showDup = m.sentTo.length > 0;
-  const showWarn = m.others.length > 0;
   const target = hasTarget(picked().length, threadLink());
   const previewBody = m.text.trim();
   const reply = threadLink() ? threadText(previewBody) : undefined;
-  const valid = signed(previewBody);
-  const emptyReply = reply !== undefined && valid && !signed(reply);
   const imageChannel = (picked().length === 1 && !threadLink() && picked()[0].type === 'channel'
     ? picked()[0].target : !picked().length && threadLink().match(/^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/([CGD][A-Z0-9]+)\/p/)?.[1]) || '';
   const approval = JSON.stringify([imageChannel, threadLink(), previewBody, reply, image]);
-  const selfOnly = review || (m.mode === 'compose' && draftReview);
-  const disabled = (selfOnly && (showWarn || picked().length !== 1)) || (!!image && (!imageChannel || approval !== approved || !state.image_upload)) || m.busy || !target || !valid || emptyReply || (showWarn && !m.ack) || (showDup && !m.resend);
+  const disabled = (!!image && (!imageChannel || approval !== approved || !state.image_upload)) || m.busy || !target || !previewBody;
   const n = m.text.length;
 
   const send = async () => {
@@ -185,8 +164,7 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
       const sending = await api<Run>(`/api/runs/${runId}/slack-send`, { body: {
         destinations: targets.map(d => d.id), text: previewBody, mode: m.mode,
         ...(image ? { image, approved_channel: imageChannel, approved_image: true } : {}),
-        thread_link: link || undefined, thread_text: reply,
-        resend: showDup && m.resend } });
+        thread_link: link || undefined, thread_text: reply } });
       await waitRun(sending.id);
       const mine = (e: SendRecord) => (e.delivery_id || '').startsWith(`mcp-${sending.id}-`);
       const want = targets.length + (link ? 1 : 0);
@@ -251,7 +229,6 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
           placeholder="Slack 메시지 링크 (예: https://….slack.com/archives/C…/p…)" autoComplete="off" style={{ marginTop: 6, width: '100%' }} />
         <p className="hint" style={{ marginTop: 4 }}>그 스레드에 내 계정으로 답글을 답니다(내 Slack 연결 사용).<br />맨 앞의 원문 링크는 빼고, 링크 미리보기 없이 보냅니다.</p>
       </div>
-      {selfOnly ? <p role="status" className="notice warn">본인 검토용 문안은 등록한 내 DM에만 보낼 수 있습니다.</p> : null}
       <label>보낼 내용</label>
       <div className="row" style={{ margin: 0, gap: 6, flexWrap: 'wrap' }} role="radiogroup">
         {[['compose', '질문자용 답변으로 정리'], ['raw', '답변 그대로']].map(([value, label]) => (
@@ -272,11 +249,11 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
       <div className="row" style={{ margin: '6px 0 10px', gap: 6, flexWrap: 'wrap' }} role="tablist">
         <button type="button" className={`mini${m.view === 'edit' ? ' primary' : ''}`} data-view="edit" role="tab" aria-selected={m.view === 'edit'} onClick={() => showView('edit')}>편집</button>
         <button type="button" className={`mini${m.view === 'preview' ? ' primary' : ''}`} data-view="preview" role="tab" aria-selected={m.view === 'preview'} onClick={() => showView('preview')}>미리보기</button>
-        {valid ? <span style={{ marginLeft: 'auto' }}><CopyButton copy={copy} /></span> : null}
+        {previewBody ? <span style={{ marginLeft: 'auto' }}><CopyButton copy={copy} /></span> : null}
       </div>
       <div className="slack-edit" hidden={m.view === 'preview'}>
         <textarea name="text" rows={12} value={m.text} placeholder={m.placeholder}
-          onChange={ev => { setApproved(''); m.text = ev.target.value; m.count = 'count'; m.ack = false; redraw(); }} />
+          onChange={ev => { setApproved(''); m.text = ev.target.value; m.count = 'count'; redraw(); }} />
         {composing ? <div className="slack-composing" data-composing="" role="status"><RunningIcon /> {progress}</div> : null}
       </div>
       <div className="slack-preview" data-preview="" hidden={m.view !== 'preview'} style={{ marginTop: 0 }}>
@@ -286,15 +263,9 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
           <div className="slack-text">{previewBody ? <div className="slack-lines" dangerouslySetInnerHTML={{ __html: slackPreviewHtml(previewBody) }} /> : <p className="hint">{composing ? <><RunningIcon /> {progress}</> : '보낼 내용이 없습니다.'}</p>}</div>
           </div></div>
       </div>
-      {previewBody && !valid ? <div className="notice warn" role="alert">
-        답변 마지막 줄에 ✦ dougle 서명이 한 번 있어야 복사하거나 전송할 수 있습니다.{' '}
-        <button type="button" className="mini" onClick={() => { m.text = withSignature(m.text); m.ack = false; redraw(); }}>서명 복원</button>
-      </div> : null}
-      {emptyReply ? <p role="alert">원문 링크와 서명 사이에 답글을 입력해 주세요.</p> : null}
       <div className="hint" data-count="">
         {m.count === 'count' ? `${n.toLocaleString('ko-KR')}자${n > 5000 ? ' · Slack 메시지 하나는 5,000자까지라 보내지 못할 수 있습니다. 줄여 주세요.' : ''}`
           : m.count === 'running' ? null
-          : m.count.error instanceof ReplyNotice ? <span className="notice bad" role="alert">{m.count.error.message}</span>
           : <><ErrorBox err={m.count.error} /><p className="hint">"답변 그대로"를 골라 보낼 수 있습니다.</p></>}
       </div>
       {!!snapshot && state.image_upload && <>
@@ -308,23 +279,11 @@ export function SendPanel({ review, runId, sends, answerText, onClose, onFail, s
           <strong>{threadLink() || picked()[0]?.name} {imageChannel}</strong>
           <pre style={{ whiteSpace: 'pre-wrap' }}>{reply || previewBody}</pre>
           <img alt="공유할 조사 항목별 건수" src={image} style={{ width: '100%', maxWidth: 450 }} />
-          <label><input type="checkbox" disabled={!imageChannel || !valid || m.busy}
+          <label><input type="checkbox" disabled={!imageChannel || !previewBody || m.busy}
             checked={approved === approval} onChange={e => setApproved(e.target.checked ? approval : '')} />
             위 대상에 본문과 이미지를 함께 보내도록 승인합니다.</label>
         </div>}
       </>}
-      <div data-dup="" key={`dup${m.syncSeq}`}>
-        {showDup ? (
-          <div className="notice warn">{`이미 보낸 기록이 있는 곳이 있습니다: ${m.sentTo.map(d => d.name).join(', ')}. 재전송하면 Slack 에 한 번 더 게시됩니다. `}
-            <label style={{ alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="resend" checked={m.resend} onChange={ev => { m.resend = ev.target.checked; redraw(); }} /> 그래도 재전송</label></div>
-        ) : null}
-      </div>
-      <div data-warn="" key={`warn${m.syncSeq}`}>
-        {showWarn ? (
-          <div className="notice bad">이 답변에는 회사 내부 자료(코드, 문서, DB 조회 결과 등)가 들어 있을 수 있습니다.<br />더글은 이런 자료를 자동으로 가리지 않으니, 전송 전에 내용을 확인해 주세요.<br />게시 책임은 보내는 사람에게 있습니다.
-            <label style={{ alignItems: 'baseline', marginTop: 6 }}><input type="checkbox" name="ack" checked={m.ack} onChange={ev => { m.ack = ev.target.checked; redraw(); }} />{` 내용을 확인했고, ${m.others.map(d => d.name).join(', ')}에 보내도 되는 내용입니다`}</label></div>
-        ) : null}
-      </div>
       <div className="actions">
         <span className="hint" data-target-hint="">{target ? '' : TARGET_HINT}</span>
         <button type="button" className="mini" data-cancel="" onClick={onClose}>취소</button>

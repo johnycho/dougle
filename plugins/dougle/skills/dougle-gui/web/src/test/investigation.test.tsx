@@ -67,7 +67,6 @@ it('requires a fresh image approval when a signed message changes', async () => 
     answerText="답변" onClose={() => {}} onFail={() => {}} />); });
   fireEvent.click(screen.getByLabelText(/조사 요약 이미지 첨부/));
   expect(JSON.stringify(ctx.fillText.mock.calls)).not.toMatch(/경로 A|slack\.com/);
-  fireEvent.click(document.querySelector('input[name=ack]')!);
   const send = document.querySelector<HTMLButtonElement>('[data-send]')!;
   expect(send.disabled).toBe(true);
   fireEvent.click(screen.getByLabelText(/이미지를 함께 보내도록/));

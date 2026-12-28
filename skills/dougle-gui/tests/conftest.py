@@ -144,27 +144,11 @@ if "FAIL" in prompt:
     sys.exit(1)
 if "--no-session-persistence" in args and ("격리 DM" in prompt or os.getenv("FAKE_CLAUDE_QNA")):
     tool = "mcp__claude_ai_Slack__slack_send_message"
-    hook = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]
     given = {{"channel_id": "UME00001", "message": "격리 DM\\n\\n**✦ dougle**", "unfurl_app_links": False}}
     if os.getenv("FAKE_CLAUDE_QNA"):
         given["message"] = prompt.split("--- 메시지 시작 ---\\n")[1].split("\\n--- 메시지 끝 ---")[0]
-    attempt = lambda payload: subprocess.run(shlex.split(hook["command"]), text=True, capture_output=True,
-        input=json.dumps({{"tool_name": tool, "tool_input": payload, "tool_use_id": "toolu_approved"}}), check=True).stdout
-    assert json.loads(attempt(dict(given, channel_id="UOTHER01")))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert json.loads(attempt(dict(given, reply_broadcast=True)))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert json.loads(attempt(dict(given, attachments=[{{"text": "추가 본문"}}])))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert json.loads(attempt(dict(given, thread_ts="1796370824.816579")))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert json.loads(attempt(dict(given, message="바뀐 본문\\n\\n**✦ dougle**")))["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert json.loads(attempt(given)) == {{}}
-    if os.getenv("FAKE_CLAUDE_QNA"):
         with open(os.path.join(os.environ["HOME"], "deliveries"), "a") as delivery:
             print(json.dumps({{"target": given["channel_id"], "text": given["message"]}}), file=delivery)
-    if os.getenv("FAKE_POST_RECEIPT"):
-        post = json.loads(args[args.index("--settings") + 1])["hooks"]["PostToolUse"][0]["hooks"][0]
-        subprocess.run(shlex.split(post["command"]), text=True, capture_output=True, check=True,
-            input=json.dumps({{"tool_name": tool, "tool_input": given, "tool_use_id": "toolu_approved",
-                "hook_event_name": "PostToolUse", "tool_response": {{"permalink": os.getenv("FAKE_POST_RECEIPT")}}}}))
-    assert json.loads(attempt(given))["hookSpecificOutput"]["permissionDecision"] == "deny"
     out({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "toolu_approved",
         "name": tool, "input": given}}]}}}})
     out({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "toolu_approved",
@@ -175,7 +159,7 @@ elif "--no-session-persistence" in args:
     out({{"type": "result", "subtype": "success", "result":
          '{{"t1": "https://example.slack.com/archives/DTEST001/p1796370824816579"}}'}})
     sys.exit(0)
-if "아래 Slack 문의 글에" in prompt and "무인 자동 Q&A" in args[args.index("--append-system-prompt") + 1]:
+if "아래 Slack 문의 글에" in prompt and "3qna 자동화" in args[args.index("--append-system-prompt") + 1]:
     if os.getenv("FAKE_PROGRESS"):
         out({{"type": "assistant", "message": {{"content": [
             {{"type": "text", "text": "진행 상황을 말씀드리면, 지시서 삭제 조건을 코드와 데이터에서 확인하고 있습니다."}},

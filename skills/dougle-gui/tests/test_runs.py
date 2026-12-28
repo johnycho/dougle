@@ -1,5 +1,4 @@
 import json
-import shlex
 import subprocess
 import time
 
@@ -14,8 +13,7 @@ from dougle_gui.runs import (
     GUI_VIEW_NOTE,
     PUBLISH_PREPARE_BLOCKED,
     PUBLISH_PREPARE_NOTE,
-    SLACK_READ_TOOL,
-    SLACK_WRITE_NOTE,
+    SLACK_READ_TOOLS,
     SLACK_WRITE_TOOLS,
     Run,
     RunError,
@@ -88,9 +86,11 @@ def test_ask_run_streams_progress_and_result(fake_claude, tmp_path):
         assert expected in kinds
     assert any(e["kind"] == "stderr" for e in run.events)
     argv = calls()[0]
-    assert argv[argv.index("-p") + 1] == f"/dougle:dougle-ask 회송 흐름\n\n{SLACK_WRITE_NOTE}"
-    # An ask may write to Slack itself.
-    assert argv[argv.index("--allowedTools") + 1] == ",".join((*DEFAULT_ALLOWED_TOOLS, *SLACK_WRITE_TOOLS))
+    assert argv[argv.index("-p") + 1] == "/dougle:dougle-ask 회송 흐름"
+    # Every ask may read and write Slack and read the DB through the read-only connector.
+    from dougle_gui.agents import claude
+    assert argv[argv.index("--allowedTools") + 1] == ",".join(
+        (*DEFAULT_ALLOWED_TOOLS, *SLACK_READ_TOOLS, *SLACK_WRITE_TOOLS, claude.BIGQUERY_READ))
     # Nobody can answer AskUserQuestion in a one-shot run; without the GUI channel the model is told to stop and report.
     assert set(argv[argv.index("--disallowedTools") + 1].split(",")) == {"AskUserQuestion"}
     assert "--resume" not in argv
@@ -564,11 +564,11 @@ def test_a_finished_ask_is_written_as_a_slack_message_in_the_same_session(fake_c
     assert argv[argv.index("--resume") + 1] == ask.session
     prompt = argv[argv.index("-p") + 1]
     rules = argv[argv.index("--append-system-prompt") + 1]
-    assert reply.instructions() in rules and "직접 전송하지 마세요" in rules
+    assert reply.instructions() in rules and reply.INSTRUCTION in rules
     # The message never starts with (or carries) the link to the question.
     assert "질문 링크" in rules and "첫 줄에 그 링크를 넣어" not in prompt
     blocked = argv[argv.index("--disallowedTools") + 1].split(",")
-    assert set(SLACK_WRITE_TOOLS) <= set(blocked)
+    assert not set(SLACK_WRITE_TOOLS) & set(blocked)
     # A finished message is reused, and a message step cannot itself be written again.
     assert runner.compose_slack(ask.id).id == compose.id
     with pytest.raises(RunError) as err:
@@ -588,16 +588,11 @@ def test_a_slack_message_is_written_from_its_own_answer_not_the_last_one(fake_cl
     latest.result = "폐기는 검수 후 3일 안에 신청합니다."
     before_compose = len(calls())
     compose = wait(runner.compose_slack(first.id))
-    writing, *repairs = calls()[before_compose:]
+    # One writing turn; the answer is never checked or sent back for repair.
+    writing, = calls()[before_compose:]
     prompt = writing[writing.index("-p") + 1]
     assert "### 질문\n회송 조건" in prompt and first.result in prompt
     assert latest.title not in prompt and latest.result not in prompt and compose.quotes_answer
-    assert repairs
-    for repair in repairs:
-        assert repair[repair.index("--resume") + 1] == first.session
-        prompt = repair[repair.index("-p") + 1]
-        assert "원래 조사 답변의 1번째 문장" in prompt and "기간의 시작 기준" in prompt
-        assert first.result not in prompt and latest.result not in prompt
     # A message written the old way (from "the last answer") is written again instead of being reused.
     compose.quotes_answer = False
     assert wait(runner.compose_slack(first.id)).id != compose.id
@@ -617,8 +612,8 @@ def test_a_send_starts_a_fresh_session_with_only_the_send_tool(fake_claude, tmp_
     prompt = argv[argv.index("-p") + 1]
     assert "channel_id: CNQ3E4T9S" in prompt and "thread_ts: 1796370824.816579" in prompt and "unfurl_app_links=false" in prompt
     assert signed in prompt
-    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
-    assert hook["matcher"] == ".*"
+    # No hook binds the send to a checked body: the text goes out as given.
+    assert "--settings" not in argv
     assert argv[argv.index("--tools") + 1] == "ToolSearch"
     assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
     assert SLACK_SEND_TOOL not in argv[argv.index("--disallowedTools") + 1].split(",")
@@ -635,8 +630,8 @@ def test_claude_explicit_slack_message_uses_reply_rules_without_gui_delivery(fak
     rules = argv[argv.index("--append-system-prompt") + 1]
     assert reply.instructions() in rules and GUI_INVESTIGATION_NOTE not in rules
     assert not follow.structured_reply and not follow.summary()["sends"]
-    assert SLACK_WRITE_NOTE in argv[argv.index("-p") + 1]
-    assert json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"]
+    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--allowedTools") + 1].split(","))
+    assert "--settings" not in argv
 
 
 def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_claude, tmp_path):
@@ -649,18 +644,15 @@ def test_only_an_ask_may_write_to_slack_and_the_compose_step_still_may_not(fake_
     wait(runner.start("connect", "/work/rts"))
     argv = calls()[-1]
     assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--allowedTools") + 1].split(","))
-    assert SLACK_WRITE_NOTE not in argv[argv.index("-p") + 1]
-    # The compose step only writes the text; the send step keeps only the send tool behind its signature hook.
+    # The compose step blocks no Slack tool; the send step runs with only the send tool and no hook.
     wait(runner.compose_slack(ask.id))
     argv = calls()[-1]
-    assert set(SLACK_WRITE_TOOLS) <= set(argv[argv.index("--disallowedTools") + 1].split(","))
-    assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--allowedTools") + 1].split(","))
+    assert not set(SLACK_WRITE_TOOLS) & set(argv[argv.index("--disallowedTools") + 1].split(","))
     wait(runner.send_slack(ask.id, [{"key": "t1", "channel": "C0123ABCD", "thread_ts": None,
                                      "destination": {"id": "channel-test", "target": "C0123ABCD"},
                                      "text": "답\n\n**✦ dougle**"}]))
     argv = calls()[-1]
-    assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",") and "--settings" in argv
-    assert set(SLACK_WRITE_TOOLS) - {SLACK_SEND_TOOL} <= set(argv[argv.index("--disallowedTools") + 1].split(","))
+    assert SLACK_SEND_TOOL in argv[argv.index("--allowedTools") + 1].split(",") and "--settings" not in argv
 
 
 def test_the_messages_an_ask_sent_are_recorded_with_their_links(fake_claude, tmp_path):
@@ -774,35 +766,17 @@ def test_claude_investigation_is_separate_from_text_and_slack(fake_claude, tmp_p
     assert split_view("답변\n@@dougle-view NOT_JSON") == ("답변", None)
     assert split_view("답변\n@@dougle-view " + "x" * 33000) == ("답변", None)
 
-def test_claude_thread_read_is_scoped_to_question(fake_claude, tmp_path):
+def test_claude_slack_tools_are_open_for_every_ask(fake_claude, tmp_path):
     binary, calls = fake_claude
     runner = Runner(claude_bin=str(binary), workdir=tmp_path)
     first = wait(runner.start("ask", "https://test.slack.com/archives/C1234567/p1700000000000001"))
     argv = calls()[0]
-    assert SLACK_READ_TOOL in argv[argv.index("--allowedTools") + 1].split(",")
-    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
-    assert hook["matcher"] == f"^{SLACK_READ_TOOL}$"
-    for channel in ("C1234567", "COTHER01"):
-        payload = {"tool_name": SLACK_READ_TOOL, "tool_input": {"channel_id": channel, "message_ts": "1700000000.000001"}}
-        result = subprocess.run(shlex.split(hook["hooks"][0]["command"]), input=json.dumps(payload),
-                                capture_output=True, text=True, check=True)
-        assert ("deny" in result.stdout) == (channel == "COTHER01")
+    allowed = argv[argv.index("--allowedTools") + 1].split(",")
+    assert set(SLACK_READ_TOOLS) <= set(allowed) and set(SLACK_WRITE_TOOLS) <= set(allowed)
+    # No hook narrows the read to one thread or checks a message the model writes.
+    assert "--settings" not in argv
     wait(runner.compose_slack(first.id))
-    assert SLACK_READ_TOOL in calls()[-1][calls()[-1].index("--disallowedTools") + 1]
-
-
-def test_direct_claude_slack_message_hook(fake_claude, tmp_path):
-    binary, calls = fake_claude
-    runner = Runner(claude_bin=str(binary), workdir=tmp_path)
-    wait(runner.start("ask", "회송 조건"))
-    argv = calls()[-1]
-    hook = json.loads(argv[argv.index("--settings") + 1])["hooks"]["PreToolUse"][0]
-    for tool in SLACK_WRITE_TOOLS[:3]:
-        for body, valid in [("확인했습니다.", True), ("확인했다.", False), ("출처 목록", False)]:
-            event = {"tool_name": tool, "tool_input": {"channel_id": "C1234567", "message": body + "\n\n**✦ dougle**"}}
-            output = subprocess.run(shlex.split(hook["hooks"][0]["command"]), input=json.dumps(event),
-                                    text=True, capture_output=True, check=True)
-            assert (json.loads(output.stdout) == {}) == valid
+    assert not set(SLACK_READ_TOOLS) & set(calls()[-1][calls()[-1].index("--disallowedTools") + 1].split(","))
 
 
 def test_absent_shared_rules_stop_drafting(fake_claude, tmp_path, monkeypatch):

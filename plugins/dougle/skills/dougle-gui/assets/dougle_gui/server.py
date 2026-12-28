@@ -156,7 +156,7 @@ class App:
             target = targets[0]
             if (not re.fullmatch(r"[CGD][A-Z0-9]+", target["channel"])
                     or target["channel"] != data.get("approved_channel") or data.get("approved_image") is not True
-                    or not any(e["kind"] == "view" for e in run.events) or run.unattended):
+                    or not any(e["kind"] == "view" for e in run.events)):
                 raise RunError("image_unavailable", 409)
             try:
                 png = slack_image.reviewed_png(data["image"])
@@ -481,7 +481,7 @@ def make_handler(app: App):
 
         def do_POST(self):
             url = urlparse(self.path)
-            if url.path in ("/api/qna", "/api/qna/receipt", "/api/qna/resend"):
+            if url.path in ("/api/qna", "/api/qna/resend"):
                 # A rejected automation request can still have an unread JSON body.
                 self.close_connection = True
             if not self._host_ok():
@@ -528,7 +528,7 @@ def make_handler(app: App):
             if not self._authorized({}):
                 return self._error(HTTPStatus.UNAUTHORIZED, "invalid_token")
             try:
-                if url.path in ("/api/qna", "/api/qna/receipt", "/api/qna/resend"):
+                if url.path in ("/api/qna", "/api/qna/resend"):
                     # Serve also connects over loopback. Only a direct local client may trigger automatic delivery.
                     if (self.client_address[0] != "127.0.0.1"
                             or self.headers.get_all("Host") != [f"127.0.0.1:{app.port}"]
@@ -538,8 +538,6 @@ def make_handler(app: App):
                         raise RunError("local_only", 403)
                     if url.path == "/api/qna/resend":
                         return self._json(200, qna.resend(app.runner, app.destinations, self._body()))
-                    if url.path == "/api/qna/receipt":
-                        return self._json(200, qna.recover(app.runner, app.destinations, self._body()))
                     return self._json(200, qna.execute(app.runner, app.destinations, self._body()))
                 data = self._body(160_000 if app.file_token and url.path.endswith("/slack-send") else MAX_BODY)
                 if url.path == "/api/agent-settings":

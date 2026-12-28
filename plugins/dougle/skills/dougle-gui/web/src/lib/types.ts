@@ -24,10 +24,7 @@ export interface Run {
   session?: string | null;
   source?: string | null;
   result?: string | null;
-  reply_notice?: string;
   review_required?: boolean;
-  reply_repairs?: number;
-  reply_reason?: string;
   pending_approvals?: number;
   pending_questions?: number;
   denials?: { tool: string; detail: string }[];

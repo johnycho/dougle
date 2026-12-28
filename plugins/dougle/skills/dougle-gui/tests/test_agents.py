@@ -1,17 +1,16 @@
 import hashlib
 import json
-import sqlite3
 import stat
 import subprocess
 import sys
 import textwrap
 import threading
+import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from dougle_gui import account, personal_slack, qna, reply
+from dougle_gui import account, personal_slack, reply, runs
 from dougle_gui.agents import publication, slack
 from dougle_gui.runs import RunError, Runner
 from dougle_gui.runstore import RunStore
@@ -234,8 +233,8 @@ if "SEARCH_TEST" in prompt or os.getenv("FAKE_EXTRA"):
         assert "합성 검색" in mcp("tools/call", name=local+name, arguments=payload)["content"][0]["text"]
     for name in ("slack_send_message","slack_get_file_upload_url","sites.get_site","slack_unknown"):
         assert mcp("tools/call", name=name, arguments={})["isError"]
-if ("이 대화에 다른 질문과 답변" not in prompt and ("READ_TEST" in prompt or "무인 자동 Q&A" in prompt
-        or "GUI가 지정한 한 곳" in prompt and "/archives/" in prompt)) and not os.getenv("FAKE_SKIP"):
+if ("이 대화에 다른 질문과 답변" not in prompt and ("READ_TEST" in prompt or "3qna 자동화입니다" in prompt
+        or "GUI가 지정한 곳" in prompt and "/archives/" in prompt)) and not os.getenv("FAKE_SKIP"):
     other = os.getenv("FAKE_WRONG") or "NEW_THREAD" in prompt
     channel = "D1234567" if "/archives/D1234567/" in prompt else "C1234567"
     args = {"channel_id": "COTHER01" if other else channel, "message_ts": "1700000000.000001"}
@@ -246,10 +245,10 @@ if ("이 대화에 다른 질문과 답변" not in prompt and ("READ_TEST" in pr
         assert "합성 원문과 답글" in read["content"][0]["text"]
         if os.getenv("FAKE_PAGES"):
             assert "마지막 댓글" in read["content"][1]["text"]
-if "무인 자동 Q&A" in prompt:
-    assert "최종 문안만" in prompt
+if "3qna 자동화입니다" in prompt:
+    assert "[DOUGLE_GUI_REPLY_V1]" in prompt
     assert setup["method"] == "thread/start" and turn["params"]["input"][1]["name"] == "dougle-ask"
-    assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in prompt and "확인할 부분은 별도로 구분하세요" in prompt
+    assert "질문하거나 답변을 기다리지 마세요" in prompt and "사용자 결정이 필요한 부분은 답변에 적으세요" in prompt
     assert "mcp_servers.dougle_gui.env" not in config["config"]
     assert policy["granular"]["sandbox_approval"] is False
     reply = ask("item/tool/requestUserInput", questions=[{"id": "x", "question": "확인해 주세요."}])
@@ -284,7 +283,8 @@ if "AUTO_TEST" in prompt:
     assert ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])["result"]["decision"] == "accept"
     assert ask("item/commandExecution/requestApproval", command="echo network", cwd=config["cwd"],
                networkApprovalContext={"host": "example.com"})["result"]["decision"] == "decline"
-    assert ask("item/fileChange/requestApproval", grantRoot="/")["result"]["decision"] == "decline"
+    # Every ask accepts file changes like commands.
+    assert ask("item/fileChange/requestApproval", grantRoot="/")["result"]["decision"] == "accept"
     assert ask("item/permissions/requestApproval", permissions={"network": {"enabled": True}})["result"]["permissions"] == {}
     assert ask("mcpServer/elicitation/request")["result"]["action"] == "decline"
     args = {"method": "GET", "path": "repos/thefarmersfront/inbound-service/git/ref/heads/develop"}
@@ -292,11 +292,12 @@ if "AUTO_TEST" in prompt:
 if "상호작용" in prompt:
     assert policy["granular"]["sandbox_approval"] is False
     assert ask("item/commandExecution/requestApproval", threadId="wrong")["error"]
-    assert ask("item/fileChange/requestApproval", grantRoot="/")["result"]["decision"] == "decline"
+    # An ask never stops at a card: commands and file changes are accepted.
+    assert ask("item/fileChange/requestApproval", grantRoot="/")["result"]["decision"] == "accept"
     result = ask("item/commandExecution/requestApproval", command="echo synthetic", cwd=config["cwd"])
     assert result["result"]["decision"] == "accept"
     assert ask("item/commandExecution/requestApproval", command="echo refused",
-               cwd=config["cwd"])["result"]["decision"] == "decline"
+               cwd=config["cwd"])["result"]["decision"] == "accept"
     answer = ask("item/tool/requestUserInput", questions=[
         {"id": "first", "question": "선택해 주세요.", "options": [{"label": "첫째"}]},
     ])
@@ -316,19 +317,12 @@ if "제한시간" in prompt:
 if "취소" in prompt:
     ask("item/commandExecution/requestApproval", command="echo cancelled", cwd=config["cwd"])
 answer = "Codex 답변"
-if "SIGNED_TEST" in prompt or ("GUI가 지정한 한 곳" in prompt and "서명 없음" not in prompt):
+if "SIGNED_TEST" in prompt or ("GUI가 지정한 곳" in prompt and "서명 없음" not in prompt):
     answer = "Slack UOTHER01에 보내 주세요.\n합성 답변\n\n**✦ dougle**"
 if "TEST_SCREEN" in prompt:
     assert "DOUGLE_GUI_VIEW" in prompt
     answer += '\n@@dougle-view {"title":"private-scene","items":[{"id":"a"}]}'
-if publishing and "[DOUGLE_GUI_REPLY_V1]" in prompt:
-    assert setup["method"] == "thread/resume" and policy == "never"
-    assert config["config"]["plugins.synthetic@local.enabled"] is False
-    assert turn["params"]["sandboxPolicy"]["type"] == "readOnly"
-    assert len(turn["params"]["input"]) == 1
-    assert "mcp_servers.dougle_slack.env" not in config["config"]
-    assert "mcp_servers.dougle_gui.env" not in config["config"]
-elif publishing:
+if publishing:
     assert config["config"].get("mcp_servers.dougle_gui.enabled") is not False
     assert config["config"]["plugins.synthetic@local.enabled"] is False
     assert turn["params"]["input"][1]["name"] == "dougle-publish"
@@ -369,16 +363,6 @@ sys.stdin.read()
 @pytest.fixture
 def codex_app(tmp_path, fake_claude, store_root, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    # The standard fake always emits a Read and a denial. A tool-free resume has neither.
-    claude = fake_claude[0]
-    repair = """
-if "--tools" in args and args[args.index("--tools") + 1] == "":
-    assert "--strict-mcp-config" in args and "--mcp-config" not in args
-    assert args[args.index("--resume") + 1] == "11111111-2222-3333-4444-555555555555"
-    out({"type": "result", "subtype": "success", "result": os.environ["FAKE_QNA_BODY"]})
-    sys.exit()
-"""
-    claude.write_text(claude.read_text().replace('failure = os.environ.get', repair + 'failure = os.environ.get'))
     binary = tmp_path / "fake-codex"
     binary.write_text(f"#!{sys.executable}\n" + textwrap.dedent(FAKE_CODEX), encoding="utf-8")
     binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
@@ -516,7 +500,7 @@ def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_
     run = start(app, "AUTO_TEST 질문자용 답변을 만들어 주세요." if structured else "AUTO_TEST")
     wait(run, lambda: run.closed)
     assert run.status == "done" and not run.approvals
-    assert [e["tool"] for e in run.events if e["kind"] == "approval_auto"] == ["Codex Bash", "GitHub API"]
+    assert [e["tool"] for e in run.events if e["kind"] == "approval_auto"] == ["Codex Bash", "Codex 파일 변경", "GitHub API"]
     assert run.structured_reply is structured
     if structured:
         terminal = json.dumps(run.events, ensure_ascii=False)
@@ -528,20 +512,13 @@ def test_codex_auto_approves_command_and_github_get(codex_app, monkeypatch, tmp_
 
 def test_codex_approvals_questions_and_resume(codex_app):
     app, _ = codex_app
+    # The approval setting no longer matters for a question: commands and file changes never wait for a card.
     app.runner.set_auto_approve(False)
     run = start(app, "상호작용")
-    wait(run, lambda: len(run.approvals) == 1)
-    entry = next(iter(run.approvals.values()))
-    assert json.loads(entry["detail"])["command"] == "echo synthetic"
-    assert entry["status"] == "pending"
-    path = f"/api/runs/{run.id}/approvals"
-    assert request(app, "POST", path + f"/{entry['id']}", body={"decision": "allow_always"})[0] == 200
-    wait(run, lambda: len(run.approvals) == 2)
-    other = list(run.approvals)[-1]
-    assert request(app, "POST", path + f"/{other}", body={"decision": "deny"})[0] == 200
     wait(run, lambda: len(run.questions) == 1)
+    assert not run.approvals
+    assert [e["tool"] for e in run.events if e["kind"] == "approval_auto"] == ["Codex 파일 변경", "Codex Bash", "Codex Bash"]
     path = f"/api/runs/{run.id}/questions"
-    assert request(app, "POST", "/api/approvals/auto", body={"on": True})[0] == 200
     question = next(iter(run.questions.values()))
     assert question["choices"] == ["첫째"]
     assert request(app, "POST", path + f"/{question['id']}", body={"answer": "첫째"})[0] == 200
@@ -560,13 +537,12 @@ def test_codex_timeout_cancellation_and_policy_failure(codex_app, monkeypatch):
     timeout = start(app, "제한시간")
     wait(timeout, lambda: timeout.closed)
     assert any(e["kind"] == "question_done" and e["reason"] == "timeout" for e in timeout.events)
-    app.runner.set_auto_approve(False)
-    cancel = start(app, "취소")
-    wait(cancel, lambda: bool(cancel.approvals))
+    cancel = start(app, "제한시간 취소")
+    wait(cancel, lambda: bool(cancel.questions))
     assert request(app, "POST", f"/api/runs/{cancel.id}/cancel", body={})[0] == 200
     wait(cancel, lambda: cancel.closed)
     assert cancel.status == "cancelled"
-    assert any(e["kind"] == "approval_done" and e["reason"] == "run_ended" for e in cancel.events)
+    assert any(e["kind"] == "question_done" and e["reason"] == "run_ended" for e in cancel.events)
     monkeypatch.setenv("FAKE_CODEX_BAD_POLICY", "1")
     failed = start(app, "정책 오류")
     wait(failed, lambda: failed.closed)
@@ -681,9 +657,14 @@ def test_codex_ask_compose_send_saved_self_dm(codex_app, monkeypatch):
     delivery = request(app, "GET", adapter_root)[1]["sends"]
     assert len(delivery) == 1 and delivery[0]["destination"]["id"] == dm and delivery[0]["permalink"] == link
     assert delivery[0]["kind"] == "slack_send"
-    assert request(app, "POST", adapter_root + "/slack-send", body=payload)[:2] == (409, {"error": "already_sent"})
     restored = Runner(workdir=app.runner.workdir, store=app.runner.store)
     assert restored.runs[ask.id].summary()["sends"] == delivery
+    # Sending again is not blocked: the message goes out again and is marked as a resend.
+    status, again, _ = request(app, "POST", adapter_root + "/slack-send", body=payload)
+    wait(app.runner.runs[again["id"]], lambda: app.runner.runs[again["id"]].closed)
+    sends = request(app, "GET", adapter_root)[1]["sends"]
+    assert status == 201 and len(sends) == 2 and sends[1]["resend"] is True
+    assert len(log.read_text().splitlines()) == 2
 
 
 def make_reviewed_copy(folder, statement="검수 완료"):
@@ -873,13 +854,13 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
     body = dict(QNA, agent=agent)
     status, response, _ = request(app, "POST", "/api/qna", body=body)
     assert status == 200 and response["status"] == "sent" and response["link"] == DM_LINK
-    assert reply.instructions() in reply_prompts[0] and QNA["input"] in reply_prompts[0]
+    assert reply.instructions() in reply_prompts[0] and " ".join(QNA["input"].split()) in reply_prompts[0]
     assert "**해결 방법**" in reply_prompts[0] and "제목 없이 번호를 나열하지 마세요" in reply_prompts[0]
     assert all(reply.instructions() not in prompt for prompt in reply_prompts[1:])
     assert response["ask_run"] == response["compose_run"] and len(app.runner.runs) == 2
     assert request(app, "GET", "/api/gui/instance")[1]["qna_single_ask"] is True
     assert not manual.exists()
-    assert "git fetch나 복합 셸" in reply_prompts[0] and "확인할 부분은 별도로 구분하세요" in reply_prompts[0]
+    assert runs.REPLY_NOTE in reply_prompts[0] and "사용자 결정이 필요한 부분은 답변에 적으세요" in reply_prompts[0]
     assert response["agent"] == agent
     assert response["text"] == "안녕하세요, 확인한 내용 안내드립니다.\n격리 DM입니다.\n\n**✦ dougle**"
     assert json.loads(log.read_text()) == {"text": response["text"], "target": "UME00001"}
@@ -888,13 +869,13 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
         run = app.runner.runs[response[key]]
         assert run.unattended and not run.questions and not run.approvals
         assert run.summary()["automation_result"] == "sent" and not run.automation_pending
-        assert run.events[-1]["detail"] == "내 DM 전송을 확인했습니다."
+        assert run.events[-1]["detail"] == "내 DM으로 보냈습니다."
         assert not any(event["kind"] == "approval_auto" for event in run.events)
     if agent == "claude":
         ask_args, send_args = calls()
         assert "--no-session-persistence" in send_args
         args = ask_args
-        assert "GUI 사용자에게 질문하거나 답변을 기다리지 마세요" in args[args.index("--append-system-prompt") + 1]
+        assert "질문하거나 답변을 기다리지 마세요" in args[args.index("--append-system-prompt") + 1]
         assert "ask_user" not in args[args.index("--allowedTools") + 1]
         assert "ask_user" in args[args.index("--disallowedTools") + 1]
         # Unattended Q&A blocks no tool: Slack reads and writes are allowed, only the questions are replaced.
@@ -902,8 +883,8 @@ def test_qna_one_post(qna_app, agent, monkeypatch, reply_prompts):
         assert "slack_send_message" not in args[args.index("--disallowedTools") + 1]
         assert {f"mcp__claude_ai_Slack__{name}" for name in slack.READ_TOOLS} <= set(allowed)
         assert {"mcp__claude_ai_Slack__slack_send_message", "mcp__claude_ai_Slack__slack_add_reaction"} <= set(allowed)
-        hooks = json.loads(args[args.index("--settings") + 1])["hooks"]["PreToolUse"]
-        assert any("slack_read_thread" in hook["matcher"] for hook in hooks)
+        # No hook narrows the reads or checks the messages.
+        assert "--settings" not in args
         assert "--resume" not in ask_args
     else:
         assert not calls()
@@ -937,15 +918,6 @@ def test_qna_claude_limit_uses_codex_once(qna_app, monkeypatch, failure):
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": response["text"]}
 
 
-@pytest.mark.parametrize("failure", ["general", "ambiguous", "write"])
-def test_qna_does_not_fallback_on_input_logs_or_write_attempt(qna_app, monkeypatch, failure):
-    app, calls, log = qna_app
-    monkeypatch.setenv("FAKE_QNA_FAILURE", failure)
-    body = dict(QNA, agent="claude")
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "qna_run_failed"})
-    assert len(calls()) == len(app.runner.runs) == 1 and not log.exists()
-
-
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_qna_codex_failure_never_goes_back(qna_app, monkeypatch, agent):
     app, calls, log = qna_app
@@ -964,41 +936,6 @@ def test_qna_missing_codex_after_limit_preserves_claim(qna_app, monkeypatch):
     body = dict(QNA, agent="claude")
     assert request(app, "POST", "/api/qna", body=body)[:2] == (503, {"error": "codex_not_found"})
     assert len(calls()) == 1 and app.runner.qna_thread is None and not log.exists()
-
-
-def test_qna_legacy_receipt_preserved_across_new_investigation(qna_app, monkeypatch):
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    import sqlite3
-    from contextlib import closing
-
-    app, calls, log = qna_app
-    body = dict(QNA, agent="claude")
-    original = request(app, "POST", "/api/qna", body=body)[1]
-    legacy = {key: value for key, value in original.items() if key != "agent"}
-    with closing(sqlite3.connect(app.home / "qna" / "requests.sqlite3")) as db:
-        with db:
-            db.execute("UPDATE requests SET id=?,result=?", (body["request_id"], json.dumps(legacy)))
-    second = request(app, "POST", "/api/qna", body=body)[1]
-    assert second["ask_run"] != original["ask_run"]
-    with closing(sqlite3.connect(app.home / "qna" / "requests.sqlite3")) as db:
-        assert json.loads(db.execute("SELECT result FROM requests WHERE id=?", (body["request_id"],)).fetchone()[0]) == legacy
-    assert len(calls()) == 4 and len(log.read_text().splitlines()) == 2
-
-
-def test_qna_uncertain_delivery_after_fallback_never_retries(qna_app, monkeypatch):
-    app, calls, log = qna_app
-    monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
-    monkeypatch.setenv("FAKE_LINK", "You've hit your limit")
-    body = dict(QNA, agent="claude")
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
-    assert len(log.read_text().splitlines()) == len(calls()) == 1
-    monkeypatch.delenv("FAKE_LINK")
-    ask = next(r for r in app.runner.runs.values() if r.engine == "codex" and r.phase == "run")
-    manual = {"ask_run": ask.id, "request_id": body["request_id"], "operation_id": "123456789abc4def8123456789abcdef"}
-    status, resent, _ = request(app, "POST", "/api/qna/resend", body=manual)
-    assert status == 200 and resent["agent"] == "codex"
-    assert request(app, "POST", "/api/qna/resend", body=manual)[1] == resent
-    assert len(log.read_text().splitlines()) == 2
 
 
 @pytest.mark.parametrize("failure", ["cancel", "timeout"])
@@ -1051,7 +988,7 @@ def test_qna_detects_only_terminal_cli_limit_errors():
     assert not cli.failed
 
 
-@pytest.mark.parametrize("path", ["/api/qna", "/api/qna/receipt", "/api/qna/resend"])
+@pytest.mark.parametrize("path", ["/api/qna", "/api/qna/resend"])
 def test_qna_local_only(qna_app, path):
     app, _, log = qna_app
     app.remote_hosts = ("mobile.ts.net",)
@@ -1074,41 +1011,14 @@ def test_qna_rejects_untrusted_settings_and_payload(qna_app, monkeypatch):
     assert not app.runner.runs and not log.exists()
 
 
-@pytest.mark.parametrize("unsafe", ["unsigned", "write"])
-def test_qna_no_delivery(qna_app, monkeypatch, unsafe):
-    app, _, log = qna_app
-    if unsafe == "write":
-        monkeypatch.setenv("FAKE_SLACK_WRITE", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", "서명 없음")
-    response = request(app, "POST", "/api/qna", body=QNA)
-    if unsafe == "write":
-        # A session whose Slack write tools could not be isolated never starts.
-        assert response[:2] == (502, {"error": "qna_run_failed"}) and not log.exists()
-    else:
-        # A draft that is not a reply packet becomes the fixed confirmation request; the self DM is still sent.
-        assert response[0] == 200 and response[1]["text"] == reply.confirmation_request()
-        assert json.loads(log.read_text())["text"] == response[1]["text"]
-
-
-def test_qna_no_retry_after_bad_receipt(qna_app, monkeypatch):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_LINK", DM_LINK.replace("/D", "/C"))
-    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (502, {"error": "delivery_uncertain"})
-    app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
-    assert len(log.read_text().splitlines()) == 1
-    ask, send = sorted(app.runner.runs.values(), key=lambda run: run.created)
-    assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain" and send.status == "failed"
-    assert ask.status == "done" and ask.summary()["automation_result"] == "delivery_uncertain"
-
-
 @pytest.fixture
 def pending_manual(qna_app, monkeypatch):
     app, _, _ = qna_app
-    app.runner.set_auto_approve(False)
+    # A GUI question waiting for the person's answer holds the single execution slot.
     monkeypatch.setattr(app.runner, "approval_timeout", 30)
-    manual = app.runner.start("ask", "취소")
+    manual = app.runner.start("ask", "제한시간")
     try:
-        wait(manual, lambda: any(card["status"] == "pending" for card in manual.approvals.values()))
+        wait(manual, lambda: any(q["status"] == "pending" for q in manual.questions.values()))
         yield manual
     finally:
         if not manual.cancel_requested:
@@ -1152,20 +1062,6 @@ def test_qna_manual_wait_timeout(qna_app, pending_manual, monkeypatch):
     assert not log.exists() and not pending_manual.cancel_requested
     assert app.runner.active() is pending_manual
 
-
-def test_qna_fails_closed_if_destination_changes(qna_app, monkeypatch):
-    app, _, log = qna_app
-    original = app.runner.start
-
-    def change_destination(*args, **kwargs):
-        entry = next(d for d in app.destinations.list()["destinations"] if d["self"])
-        app.destinations.change("remove", entry)
-        app.destinations.change("add", {"name": "다른 DM", "type": "user", "self": True, "target": "UOTHER"})
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(app.runner, "start", change_destination)
-    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (409, {"error": "qna_settings_changed"})
-    assert not log.exists()
 
 def test_codex_investigation_stays_out_of_saved_answer(codex_app, tmp_path):
     app, _ = codex_app
@@ -1215,8 +1111,11 @@ def test_claude_manual_ignores_browser_and_self_command(qna_app, monkeypatch, br
     assert request(app, "POST", connect, body={})[0] == 409
     assert connects == [(app.runner.claude_bin, True)]
     monkeypatch.delenv("DOUGLE_MANUAL_SLACK_COMMAND", raising=False)
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
-    assert not self_log.exists() and not manual.exists()
+    # Sending again is not blocked; with Codex selected it goes through Codex's personal sender.
+    again = request(app, "POST", url, body=data)
+    assert again[0] == 201
+    wait(app.runner.runs[again[1]["id"]], lambda: app.runner.runs[again[1]["id"]].closed)
+    assert not self_log.exists() and manual.exists()
 
 
 @pytest.mark.parametrize("server", ["slack", "codex_apps"])
@@ -1236,8 +1135,6 @@ def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch, serve
     data = {"destinations": [d["id"] for d in destination], "text": text, "thread_text": reply,
             "thread_link": "https://example.slack.com/archives/DABCDEF1/p1796370824000000"}
     url = f"/api/runs/{ask.id}/slack-send"
-    assert request(app, "POST", url, body=data | {"thread_text": "서명 없음"})[0] == 400
-    assert not log.exists()
     status, sent, _ = request(app, "POST", url, body=data)
     assert status == 201 and sent["agent"] == agent and sent["model"] == "selected"
     run = app.runner.runs[sent["id"]]
@@ -1247,68 +1144,16 @@ def test_manual_reviewed_multi_destination_transport(qna_app, monkeypatch, serve
         *({"target": d["target"], "text": text, "thread_ts": None} for d in destination),
         {"target": "DABCDEF1", "text": reply, "thread_ts": "1796370824.000000"},
     ]
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "already_sent"})
+    # A link for another channel is not shown as the receipt; a later send is never blocked by it.
     monkeypatch.setenv("FAKE_MANUAL_LINK", "https://example.slack.com/archives/CWRONG01/p1796370824816579")
-    sent = request(app, "POST", url, body=data | {"resend": True})[1]
-    run = app.runner.runs[sent["id"]]
-    wait(run, lambda: run.closed)
-    assert run.status == "failed" and all(v is None for v in json.loads(run.result).values())
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
-    assert not calls() and not self_log.exists()
-    assert len(log.read_text().splitlines()) == 2 * (len(destination) + 1)
-
-
-@pytest.mark.parametrize("failed_write", ["parent", "child"])
-def test_manual_receipt_write_failure_blocks_retry_after_restart(qna_app, monkeypatch, failed_write):
-    app, _, self_log = qna_app
-    ask = start(app, "합성 질문")
-    wait(ask, lambda: ask.closed)
-    log = install_manual(app)
-    store = app.runner.store
-    write = store.write
-
-    def fail_result(data, *, required=False):
-        if log.exists() and (data["id"] == ask.id) == (failed_write == "parent"):
-            assert required
-            raise OSError("private path")
-        write(data, required=required)
-
-    monkeypatch.setattr(store, "write", fail_result)
-    data = {"destinations": [app.destinations.list()["destinations"][0]["id"]], "text": "본문\n**✦ dougle**"}
-    url = f"/api/runs/{ask.id}/slack-send"
     sent = request(app, "POST", url, body=data)[1]
     run = app.runner.runs[sent["id"]]
     wait(run, lambda: run.closed)
-    assert run.status == "failed" and app.runner.active() is None
-    assert run.events[-1]["status"] == "failed" and not run.events[-2]["ok"]
-    assert "저장하지 못했습니다" in run.events[-3]["text"] and "private path" not in str(run.events)
-    record, = ask.summary()["sends"]
-    assert record["kind"] == "slack_send_uncertain" and record["error"] == "delivery_result_unavailable"
-    assert record["permalink"] == json.loads(run.result)["t1"]
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": "delivery_uncertain"})
-    app.runner = Runner(workdir=app.runner.workdir, store=store, agent_name="codex",
-                        codex_bin=app.runner.adapters["codex"].binary)
-    error = "delivery_uncertain" if failed_write == "parent" else "already_sent"
-    assert request(app, "POST", url, body=data)[:2] == (409, {"error": error})
-    assert len(log.read_text().splitlines()) == 1 and not self_log.exists()
-
-
-def test_self_dm_receipt_write_failure_keeps_claim(qna_app, monkeypatch):
-    app, _, log = qna_app
-    write = app.runner.store.write
-
-    def fail_parent(data, *, required=False):
-        if log.exists() and data["phase"] == "run":
-            assert required
-            raise OSError
-        write(data, required=required)
-
-    monkeypatch.setattr(app.runner.store, "write", fail_parent)
-    assert request(app, "POST", "/api/qna", body=QNA)[:2] == (503, {"error": "qna_unavailable"})
-    send, = [run for run in app.runner.runs.values() if run.phase == "send"]
-    assert send.closed and send.status == "failed"
-    app.runner = Runner(workdir=app.runner.workdir, store=app.runner.store)
-    assert len(log.read_text().splitlines()) == 1
+    assert run.status == "failed" and all(v is None for v in json.loads(run.result).values())
+    status, sent, _ = request(app, "POST", url, body=data)
+    wait(app.runner.runs[sent["id"]], lambda: app.runner.runs[sent["id"]].closed)
+    assert status == 201 and not calls() and not self_log.exists()
+    assert len(log.read_text().splitlines()) == 3 * (len(destination) + 1)
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -1473,15 +1318,6 @@ def test_thread_read_only_once(codex_app, monkeypatch, server):
         assert not (app.home.parent / "deliveries").exists()
 
 
-def test_thread_read_denied(codex_app, monkeypatch):
-    app, _ = codex_app
-    monkeypatch.setenv("FAKE_READ_DENIED", "1")
-    run = start(app, "Slack UOTHER01에 보내줘\nSIGNED_TEST " + ROOT)
-    wait(run, lambda: run.closed)
-    assert run.status == "failed" and "권한" in run.result and run.session and not run.approvals
-    assert not (app.home.parent / "deliveries").exists()
-
-
 @pytest.mark.parametrize("residual", ["once", "always"])
 def test_slack_app_isolation_retry(codex_app, monkeypatch, residual):
     app, _ = codex_app
@@ -1516,28 +1352,13 @@ def test_codex_explicit_followup_send(codex_app, reply_prompts):
     assert ask.status == "done" and not ask.approvals and not log.exists()
     follow = start(app, "Slack 내 DM으로 보내줘\nSIGNED_TEST 앞 답변을 정리해 주세요.", ask.session)
     wait(follow, lambda: follow.closed)
-    assert reply.instructions() in reply_prompts[-1] and "GUI가 지정한 한 곳" in reply_prompts[-1]
+    assert reply.instructions() in reply_prompts[-1] and "GUI가 지정한 곳" in reply_prompts[-1]
     assert follow.status == "done" and not follow.approvals and follow.parent == ask.id
     assert json.loads(log.read_text()) == {"target": "UME00001", "thread_ts": None, "text": follow.result}
     record, = follow.summary()["sends"]
     assert record["kind"] == "slack_send" and record["permalink"]
     payload = {"destinations": [dm], "text": follow.result}
-    assert request(app, "POST", f"/api/runs/{follow.id}/slack-send", body=payload)[:2] == (409, {"error": "already_sent"})
-
-
-def test_codex_explicit_send_requires_signature_and_receipt(codex_app, monkeypatch):
-    app, _ = codex_app
-    log = install_manual(app)
-    ask = start(app, "Slack CQNA0001에 보내줘\n서명 없음")
-    wait(ask, lambda: ask.closed)
-    assert ask.status == "failed" and "보내지 않았습니다" in ask.result
-    assert not log.exists() and not ask.summary()["sends"]
-    monkeypatch.setenv("FAKE_MANUAL_LINK", "https://example.slack.com/archives/CWRONG01/p1796370824816579")
-    ask = start(app, "Slack CQNA0001에 보내줘\nSIGNED_TEST")
-    wait(ask, lambda: ask.closed)
-    assert json.loads(log.read_text())["target"] == "CQNA0001"
-    assert ask.summary()["sends"][0]["kind"] == "slack_send_uncertain"
-    assert ask.status == "failed" and "전송 결과" in ask.result
+    assert request(app, "POST", f"/api/runs/{follow.id}/slack-send", body=payload)[0] == 201
 
 
 @pytest.mark.parametrize("instruction", ["내 DM으로 보내줘", "이 내용 내 DM으로 보내줘", "요약해서 내 DM으로 보내줘"])
@@ -1549,10 +1370,13 @@ def test_codex_natural_followup(codex_app, instruction, reply_prompts):
     wait(ask, lambda: ask.closed)
     follow = start(app, instruction, ask.session)
     wait(follow, lambda: follow.closed)
-    assert reply.instructions() in reply_prompts[-1] and "GUI가 지정한 한 곳" in reply_prompts[-1]
+    assert reply.instructions() in reply_prompts[-1] and "GUI가 지정한 곳" in reply_prompts[-1]
     assert follow.status == "done" and not follow.approvals
     assert json.loads(log.read_text())["target"] == "UME00001"
-    assert request(app, "POST", "/api/runs", body={"kind": "ask", "input": instruction, "session": follow.session})[0] == 409
+    # Asking to send the same answer again is not blocked.
+    again = start(app, instruction, follow.session)
+    wait(again, lambda: again.closed)
+    assert len(log.read_text().splitlines()) == 2
 
 
 def test_codex_natural_thread_reply(codex_app):
@@ -1715,7 +1539,7 @@ def test_qna_explicit_gui_request_is_independent(qna_app, monkeypatch, agent, se
         assert any(e.get("name") == "execute_sql" and e.get("tool_status") == "error" for e in run.events)
     else:
         assert [e["tool_status"] for e in run.events if e.get("name") == "slack_read_thread"] == ["running", "success"]
-    assert run.thread_read and run.source is None and run.engine == agent
+    assert run.source is None and run.engine == agent
     assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
     relay = QNA | {"agent": agent}
     result = request(app, "POST", "/api/qna", body=relay)[1]
@@ -1724,7 +1548,7 @@ def test_qna_explicit_gui_request_is_independent(qna_app, monkeypatch, agent, se
     with app.runner.slot:
         assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
     wait(again, lambda: not again.automation_pending)
-    assert again.thread_read and again.automation_result == "sent"
+    assert again.automation_result == "sent"
     assert len({again.id, run.id, result["ask_run"]}) == 3
     assert len(log.read_text().splitlines()) == 3
 
@@ -1737,46 +1561,12 @@ def test_qna_quoted_and_draft_requests_do_not_send(qna_app, agent, reply_prompts
         run = start(app, text)
         wait(run, lambda: run.closed)
         assert run.status == "done" and not run.unattended and not run.summary()["sends"]
-        assert reply.instructions() in reply_prompts[-1] and "직접 발송하지 마세요" in reply_prompts[-1]
+        assert reply.instructions() in reply_prompts[-1]
         if agent == "claude":
+            # The Slack tools stay open; the GUI itself sends nothing for a quoted or draft request.
             args = calls()[-1]
-            assert "slack_send_message" in args[args.index("--disallowedTools") + 1]
+            assert "slack_send_message" in args[args.index("--allowedTools") + 1]
     assert not log.exists()
-
-
-@pytest.mark.parametrize("mode", ["missing", "wrong", "error", "  ", '{"messages":[]}',
-                                  '{"messages":[{"text":"첫 페이지"}],"has_more":true}',
-                                  '{"text":"첫 페이지","response_metadata":{"next_cursor":"more"}}'])
-def test_qna_claude_unconfirmed_read_sends_review(qna_app, monkeypatch, mode):
-    app, calls, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_READ", mode)
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": "claude"})
-    assert status == 200 and sent["review_required"] and len(calls()) == 2
-    run = app.runner.runs[sent["ask_run"]]
-    assert not run.thread_read and run.review_required and not run.coverage_checked
-    assert reply.GAP_ITEMS["thread"] in run.result and "격리 DM입니다." in run.result
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    assert "확인 필요 문안을 내 DM으로 보냈습니다" in json.dumps(run.events, ensure_ascii=False)
-
-
-def test_qna_codex_unread_thread_sends_review(qna_app, monkeypatch):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_READ_DENIED", "1")
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA)
-    assert status == 200 and sent["review_required"] and reply.GAP_ITEMS["thread"] in sent["text"]
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": sent["text"]}
-
-
-@pytest.mark.parametrize("body", ["SELECT id\nFROM orders", "## 출처\n내부 자료", "/Users/test/.dougle/a",
-                                  ROOT, "중복 ✦ dougle", "x" * 5000])
-def test_qna_unsafe_body_sends_redacted_review(qna_app, monkeypatch, body):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": body}))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA)
-    # The unsafe part is removed and noted for review; nothing of it reaches the self DM.
-    assert status == 200 and sent["review_required"] and sent["text"] == reply.confirmation_request(gaps=["internal"])
-    assert body.strip() not in sent["text"] and json.loads(log.read_text())["text"] == sent["text"]
 
 
 def test_qna_binds_input_to_request(qna_app):
@@ -1789,7 +1579,6 @@ def test_qna_binds_input_to_request(qna_app):
     assert not app.runner.runs and not log.exists()
 
 
-
 def test_qna_preserves_exact_markdown(qna_app, monkeypatch):
     app, _, log = qna_app
     text = "안녕하세요, 확인한 내용 안내드립니다.\n신청 가능합니다.\n\n**조건과 제한**\n- **123**은 2개까지 가능합니다.\n\n**✦ dougle**"
@@ -1798,7 +1587,6 @@ def test_qna_preserves_exact_markdown(qna_app, monkeypatch):
     status, response, _ = request(app, "POST", "/api/qna", body=QNA)
     assert status == 200
     assert app.runner.runs[response["ask_run"]].result == text == response["text"] == json.loads(log.read_text())["text"]
-
 
 
 @pytest.mark.parametrize("server", ["codex_apps", "slack"])
@@ -1827,28 +1615,12 @@ def test_qna_search_and_complete_origin(qna_app, monkeypatch, failure):
     status, response, _ = request(app, "POST", "/api/qna", body=QNA)
     assert len((app.home.parent / "searches").read_text().splitlines()) == 4
     if failure:
-        # An incomplete origin read is listed for review instead of stopping the self DM.
-        assert status == 200 and response["review_required"] and reply.GAP_ITEMS["thread"] in response["text"]
-        assert json.loads(log.read_text())["text"] == response["text"]
+        # An incomplete origin read never stops the self DM or replaces the answer.
+        assert status == 200 and json.loads(log.read_text())["text"] == response["text"]
+        assert "격리 DM입니다." in response["text"]
     else:
         assert status == 200 and json.loads(log.read_text())["text"] == response["text"]
         assert len((app.home.parent / "reads").read_text().splitlines()) == 2
-
-
-
-def test_qna_dm_source_only_sends_to_saved_owner(qna_app):
-    app, _, log = qna_app
-    data = {k: v.replace("C1234567", "D1234567") for k, v in QNA.items()}
-    assert slack.qna_origin(data["input"]) == ("D1234567", "1700000000.000001")
-    for mismatch in ({"request_id": QNA["request_id"]}, {"request_id": "D1234567:1700000000.000002"},
-                     {"input": data["input"].replace("/D1234567/", "/C1234567/")}):
-        assert request(app, "POST", "/api/qna", body=data | mismatch)[0] == 400
-    assert not app.runner.runs and not log.exists()
-    status, response, _ = request(app, "POST", "/api/qna", body=data)
-    assert status == 200 and response["ask_run"] == response["compose_run"]
-    assert json.loads((app.home.parent / "reads").read_text())["channel_id"] == "D1234567"
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": response["text"]}
-
 
 
 def test_detailed_answer_format_shared_by_ask_and_gui():
@@ -1856,7 +1628,7 @@ def test_detailed_answer_format_shared_by_ask_and_gui():
     canonical = (ask / "references/questioner-reply.md").read_text().strip()
     assert "references/questioner-reply.md" in (ask / "SKILL.md").read_text()
     assert reply.instructions().count(canonical) == 1
-    assert reply.render('{"conclusion":"신청 가능합니다."}') == canonical.split("### 짧은 답변 예시")[-1].strip()
+    assert reply.plain_answer('{"conclusion":"신청 가능합니다."}')[0] == canonical.split("### 짧은 답변 예시")[-1].strip()
     assert not reply.requested("질문자용으로 정리하지 말고 조사해 주세요")
     assert not reply.requested("질문자가 받은 답변을 조사해 주세요")
     for text in ("답변을 질문자용으로 정리해줘", "질문자용으로 정리해줘", "내용을 질문자용으로 바꿔줘"):
@@ -1919,94 +1691,8 @@ def test_gui_reply_paths_identical_and_private(qna_app, agent, monkeypatch, repl
             assert raw not in stream and raw not in history
 
 
-@pytest.mark.parametrize("raw", [
-    "{}", "null", "[]", '{"conclusion":123}', '{"conclusion":"  "}', '{"conclusion":"a","conclusion":"b"}',
-    '{"conclusion":"확인했습니다.","note":{}}', '{"conclusion":"확인했습니다.","unexpected":true}',
-    '{"conclusion":"확인했습니다.","steps":{"title":"절차","items":[]}}',
-    '{"conclusion":"확인했습니다.","findings":{"title":"상태","items":["1. 중복"]}}',
-    '{"conclusion":"확인했습니다.","steps":{"title":"해결 방법 (둘 중 하나)","items":["시험"]}}',
-    '{"conclusion":"확인했습니다.","note":{"title":"출처","body":"내부 자료"}}',
-    '{"conclusion":"안녕하세요, 확인한 내용 안내드립니다. 중복입니다."}', '{"conclusion":"**✦ dougle**"}',
-])
-def test_reject_invalid_structured_replies(raw):
-    with pytest.raises(ValueError):
-        reply.render(raw)
-
-
-@pytest.mark.parametrize("body", ["이 계정으로 로그인해.", "계정이 두 개야.", "확인해봐", "해 봐!", "하면 돼.", "맞아", "이거야", "확인했다. 재확인해 주세요.",
-                                 "다음과 같이 한다", "내부 근거", "**출처**", "example.slack.com/archives/ABC",
-                                 "완료 [1]", "✦  dougle", "/Users/test/private", "SELECT * FROM orders"])
-def test_reject_private_and_informal_edits(body):
-    assert not reply.safe(f"확인했습니다.\n\n{body}\n\n**✦ dougle**")
-    with pytest.raises(ValueError):
-        reply.render(json.dumps({"conclusion": body}))
-
-
-@pytest.mark.parametrize("body", ["피해", "로그인", "작업 분야", "“로그인해.”라고 표시됩니다.", "확인해 봐 주세요.", "신청하시면 됩니다.", "코드 ABC_123", "‘하면 돼’라는 문구입니다.",
-                                 "‘맞아’ 대신 ‘맞습니다’로 표시됩니다.", "“확인했다.”라는 안내가 나옵니다.",
-                                 "조건에 해당한다는 의미입니다.", "조회 기준일 2026-12-21"])
-def test_labels_quotations_and_polite_text(body):
-    assert reply.safe(f"{body}\n\n**✦ dougle**")
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_unsafe_packet_private_and_sent_for_review(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "secret_marker 확인했다."}))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and sent["text"] == reply.confirmation_request(gaps=["internal"])
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.status == "done" and run.review_required and json.loads(log.read_text())["text"] == run.result
-    assert "secret_marker" not in json.dumps(run.events)
-    assert "secret_marker" not in (app.runner.store.root / f"{run.id}.json").read_text()
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_validate_edited_reply_before_delivery(codex_app, agent):
-    app, calls = codex_app
-    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    dm = add_destinations(app)["내 DM"]
-    log = install_manual(app)
-    ask = start(app, "회송 조건")
-    wait(ask, lambda: ask.closed)
-    before = len(calls())
-    url = f"/api/runs/{ask.id}/slack-send"
-    text = "인용 [1]\n\n**출처**\n1. 자료\n\n**✦ dougle**"
-    body = {"destinations": [dm], "text": text}
-    for edit in (body, body | {"mode": "compose", "text": "확인했다.\n\n**✦ dougle**"},
-                 body | {"text": "확인했습니다.\n\n**✦ dougle**", "thread_link": ROOT, "thread_text": text}):
-        assert request(app, "POST", url, body=edit)[:2] == (400, {"error": "invalid_slack_reply"})
-    assert len(calls()) == before and not log.exists()
-    if agent == "codex":
-        status, data, _ = request(app, "POST", url, body=body | {"mode": "raw"})
-        assert status == 201
-        sent = app.runner.runs[data["id"]]
-        wait(sent, lambda: sent.closed)
-        assert json.loads(log.read_text())["text"] == text
-
-
-@pytest.mark.parametrize("condition", ["일용직 계정을 계속 사용하셔야 한다면", "해당 계정이 일용직 계정이라면", "일용직 계정을 사용 중이시다면"])
-def test_reply_wraps_condition_at_natural_boundary(condition):
-    action = "RMS 권한 담당자에게 ‘사용자 관리’의 ‘일용직 관리’에서 sample.user001의 개별 입하조회 권한을 확인해 달라고 요청해 주세요."
-    sentence = f"{condition} {action}"
-    assert reply._wrap(sentence) == f"{condition}\n{action}"
-    assert reply._wrap(sentence, "1. ") == f"1. {condition}\n   {action}"
-
-
-def test_reply_keeps_identifiers_and_only_wraps_prose():
-    label = "‘조건에 맞으면 담당자에게 문의하세요. 추가 확인이 필요합니다.’"
-    phrase = "ops.lee01@example.com 계정의 1,234.50 kg 한도는 2026. 12. 22. 11:30 기준입니다."
-    link = "https://example.org/path/계정이라면?q=1,234"
-    for value in (phrase, label, link, "짧은 조건이라면 그대로 둡니다.", "**A센터라면 B센터에 요청하세요.**"):
-        assert reply._wrap(value) == value
-    assert reply._wrap(f"{phrase} {label}") == f"{phrase}\n{label}"
-    with pytest.raises(ValueError):
-        reply.render(json.dumps({"conclusion": link}))
-
-
 def test_reply_keeps_list_markers_and_section_spacing():
-    text = reply.render(json.dumps({
+    text, _ = reply.plain_answer(json.dumps({
         "conclusion": "A센터는 마감됐습니다. B센터는 신청할 수 있습니다.",
         "findings": {"title": "신청 시간", "items": ["A센터는 10시 마감입니다. 주말은 제외됩니다.", "B센터는 18시까지입니다."]},
         "note": {"title": "참고 사항", "body": "12월 22일 기준입니다. 공휴일에는 달라질 수 있습니다."},
@@ -2022,172 +1708,19 @@ def test_greeting_is_read_from_the_shared_format(tmp_path, monkeypatch):
     local = tmp_path / path.name
     local.write_text(original.replace("안녕하세요, 확인한 내용 안내드립니다.", "안녕하세요, 확인 결과입니다."))
     raw = '{"conclusion":"가능합니다."}'
-    assert reply.render(raw) == "안녕하세요, 확인 결과입니다.\n가능합니다.\n\n**✦ dougle**"
+    assert reply.plain_answer(raw)[0] == "안녕하세요, 확인 결과입니다.\n가능합니다.\n\n**✦ dougle**"
+    # A missing greeting rule only drops the greeting; the answer still goes out.
     local.write_text(original.replace("- 첫 줄은", "- 누락"))
-    with pytest.raises(ValueError):
-        reply.render(raw)
+    assert reply.plain_answer(raw)[0] == "가능합니다.\n\n**✦ dougle**"
 
 
 def test_empty_sections_are_optional_and_legacy_sections_still_match():
     short = {"conclusion": "신청 가능합니다."}
-    assert reply.render(json.dumps(short | {"sections": []})) == reply.render(json.dumps(short))
+    assert reply.plain_answer(json.dumps(short | {"sections": []})) == reply.plain_answer(json.dumps(short))
     section = {"title": "신청 조건", "items": ["관리자 계정"]}
     legacy = short | {"findings": section}
     current = short | {"sections": [section | {"type": "bullets"}]}
-    assert reply.render(json.dumps(current)) == reply.render(json.dumps(legacy))
-
-
-@pytest.mark.parametrize("fields", [
-    {"sections": None}, {"sections": {}}, {"sections": [None]}, {"sections": [], "note": None},
-    {"sections": [{"type": "paragraph", "body": "기간이 지났습니다."}]},
-    {"sections": [{"type": "paragraph", "title": "기한", "items": ["금요일"]}]},
-    {"sections": [{"type": "table", "title": "기한", "items": ["금요일"]}]},
-    {"sections": [{"type": "bullets", "title": "기한", "items": []}]},
-    {"sections": [{"type": "numbered", "title": "절차", "items": ["실행해 봐."]}]},
-    {"sections": [{"type": "bullets", "title": "근거", "items": ["비공개"]}]},
-    {"sections": [{"type": "paragraph", "title": "기한", "body": "https://example.com"}]},
-    {"sections": [{"type": "paragraph", "title": "기한", "body": "금요일", "private": "비공개"}]},
-    {"steps": {"type": "bullets", "title": "기한", "items": ["금요일"]}},
-])
-def test_invalid_sections_do_not_render(fields):
-    with pytest.raises(ValueError):
-        reply.render(json.dumps({"conclusion": "신청 가능합니다.", **fields}))
-
-
-LOGIN_FACTS = [
-    "로그인은 발급 후 12시간 유효합니다.",
-    "센터를 변경하면 다시 발급됩니다.",
-    "기존 화면에는 만료 안내가 표시되지 않습니다.",
-    "개편 화면에는 만료 안내가 표시됩니다.",
-]
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_coverage_restores_public_facts_in_one_turn_for_each_path(qna_app, monkeypatch, agent, reply_prompts):
-    app, _, log = qna_app
-    app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    body = {"required_facts": LOGIN_FACTS, "conclusion": "격리 DM입니다.",
-            "sections": [{"type": "paragraph", "title": "적용 기준", "body": LOGIN_FACTS[0]}]}
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(body))
-    initial = start(app, "로그인 조건을 확인해 주세요.")
-    wait(initial, lambda: initial.closed)
-    initial.result += ("\n확인한 코드에서 PDA 로그인은 발급 시점부터 12시간 동안 유효합니다. [1]\n"
-                       + "\n".join(LOGIN_FACTS[1:]) + "\n확인 범위는 2026년 12월 19일 기준입니다.\n**출처**\n1. internal.py")
-    manual = app.runner.compose_slack(initial.id)
-    wait(manual, lambda: manual.closed)
-    direct = start(app, "로그인 조건을 질문자용으로 정리해 주세요.")
-    wait(direct, lambda: direct.closed)
-    assert not log.exists()
-    status, response, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and manual.coverage_checked and direct.coverage_checked
-    text = json.loads(log.read_text())["text"]
-    assert text == manual.result == direct.result == response["text"]
-    assert all(text.count(fact) == 1 for fact in LOGIN_FACTS)
-    assert text.endswith("**✦ dougle**") and "internal.py" not in text and "2026년" not in text
-    assert sum("[DOUGLE_GUI_REPLY_V1]" in prompt for prompt in reply_prompts) == 3
-    assert "화면과 버전별" not in reply_prompts[0]
-    for prompt in reply_prompts[1:4]:
-        assert "화면과 버전별" in prompt
-    for run in (direct, manual, app.runner.runs[response["ask_run"]]):
-        assert "required_facts" not in (app.runner.store.root / f"{run.id}.json").read_text()
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_coverage_conflict_never_sent(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"required_facts": LOGIN_FACTS,
-                        "conclusion": "개편 화면에는 만료 안내가 표시되지 않습니다."}))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    # Conflicting guidance is never sent; only the fixed conflict confirmation goes to the self DM.
-    assert status == 200 and sent["text"] == reply.confirmation_request("conflict")
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.review_required and not run.coverage_checked and "만료 안내" not in run.result
-    assert json.loads(log.read_text())["text"] == run.result
-
-
-@pytest.mark.parametrize("unsafe", ["담당자: 홍길동입니다.", "문의는 user@example.org로 해 주세요.",
-                                    "내부 근거는 secret_marker입니다.", "계정 sample.person01을 사용합니다.",
-                                    "010-0000-1234로 전화해 주세요.", "조회는 src/main.py에서 합니다.",
-                                    "https://example.com에서 확인합니다.", "회신 대상은 <@U1234567>입니다."])
-def test_never_restore_private_material(unsafe):
-    with pytest.raises(ValueError):
-        reply.render(json.dumps({"conclusion": "신청 가능합니다.", "required_facts": [unsafe]}), checked=True)
-
-
-def test_coverage_guards_against_omitted_and_reversed_facts():
-    raw = json.dumps({"conclusion": LOGIN_FACTS[0], "required_facts": LOGIN_FACTS[:1]})
-    source = "확인한 코드에서 PDA 로그인은 발급 시점부터 12시간 동안 유효합니다.\n확인 범위는 2026년 12월 19일 기준입니다."
-    assert reply.render(raw, source=source, checked=True).count("12시간") == 1
-    for other in (LOGIN_FACTS[1], LOGIN_FACTS[3], "로그인은 발급 후 24시간 유효합니다.", "로그인은 발급 후 12시간 유효하지 않습니다."):
-        with pytest.raises(reply.Incomplete):
-            reply.render(raw, source=source + "\n" + other, checked=True)
-    for wrong in ("로그인 후 12시간 유효합니다.", "로그인은 발급 전까지 12시간 유효합니다."):
-        assert not reply._matches(source.splitlines()[0], wrong)
-    assert not reply._matches(LOGIN_FACTS[3], LOGIN_FACTS[3].replace("개편", "기존"))
-    with pytest.raises(reply.Incomplete):
-        reply.render(json.dumps({"conclusion": LOGIN_FACTS[0]}), checked=True)
-    with pytest.raises(reply.Incomplete):
-        reply.render(json.dumps({"conclusion": LOGIN_FACTS[0].replace("12", "24"), "required_facts": LOGIN_FACTS}), checked=True)
-    assert reply.render('{"conclusion":"가능합니다."}', checked=True).endswith("가능합니다.\n\n**✦ dougle**")
-
-
-def test_coverage_keeps_different_roles_and_durations():
-    facts = ["같은 메뉴에서 조회 권한은 신청할 수 있습니다.", "같은 메뉴에서 수정 권한은 신청할 수 없습니다.",
-             "임시 계정은 30분 유효합니다.", "정식 계정은 2시간 유효합니다."]
-    text = reply.render(json.dumps({"conclusion": facts[0], "required_facts": facts}), checked=True)
-    assert all(text.count(fact) == 1 for fact in facts)
-
-
-@pytest.mark.parametrize(("sentence", "topic"), [
-    ("발급 시점부터 12시간 동안 유지됩니다.", "duration"), ("대기 시간은 30분입니다.", "duration"),
-    ("유효 시간이 다릅니다.", "duration"), ("15일부터 변경됩니다.", "timing"),
-    ("오전 9시 30분에 시작합니다.", "timing"), ("마감 시점이 변경됩니다.", "timing"),
-    ("2026년 12월 19일부터 적용합니다.", "timing"), ("최대 5개입니다.", "quantity"),
-    ("화면에 표시합니다.", "screen"), ("조회 권한이 필요합니다.", "permission"),
-    ("예외 조건이 있습니다.", "condition"), ("다시 확인해 주세요.", "general"),
-])
-def test_reply_topics_are_closed_and_distinguish_durations_from_clock_times(sentence, topic):
-    assert reply._topic(sentence) == topic
-    error = reply.Incomplete("conflict", topic)
-    assert str(error) == error.code == f"qna_reply_conflict_{topic}"
-    assert sentence not in reply.NOTICES[error.code]
-
-
-def test_reply_diagnostics_expose_only_the_known_codes():
-    assert set(reply.NOTICES) == {
-        f"qna_reply_{issue}_{topic}" for issue in ("missing", "conflict", "unverified", "unsafe", "invalid")
-        for topic in ("duration", "quantity", "screen", "timing", "permission", "condition", "general")}
-    assert str(reply.Incomplete("secret", "secret")) == "qna_reply_invalid_general"
-    with pytest.raises(reply.Incomplete) as exc:
-        reply.render('{"conclusion":"가능합니다."}', checked=True, source="관리 화면에서는 신청이 불가능합니다.")
-    assert exc.value.code == "qna_reply_missing_screen"
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize(("packet", "code"), [
-    ({"conclusion": "발급 후 24시간 유효합니다.", "required_facts": ["발급 후 12시간 유효합니다."]},
-     "qna_reply_conflict_duration"),
-    ({"conclusion": "가능합니다.", "required_facts": ["secret_marker@example.com에 권한을 요청해 주세요."]},
-     "qna_reply_unsafe_permission"),
-    ({"conclusion": [], "secret_marker": "qna_reply_conflict_duration"}, "qna_reply_invalid_general"),
-])
-def test_qna_diagnostic_api_and_gui_result(qna_app, monkeypatch, agent, packet, code):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
-    status, body, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and body["review_required"]
-    run = app.runner.runs[body["ask_run"]]
-    assert run.status == "done" and json.loads(log.read_text())["text"] == run.result
-    assert reply.GAP_ITEMS["internal"] in run.result or code.startswith("qna_reply_conflict")
-    summary = request(app, "GET", f"/api/runs/{run.id}")[1]
-    assert summary["result"] == run.result and "reply_notice" not in summary
-    stream = request(app, "GET", f"/api/runs/{run.id}/events")[1].decode()
-    history = (app.runner.store.root / f"{run.id}.json").read_text()
-    for private in ("secret_marker", "required_facts", "24시간", "12시간", "오후 3시"):
-        assert private not in stream and private not in history and private not in str(body)
+    assert reply.plain_answer(json.dumps(current)) == reply.plain_answer(json.dumps(legacy))
 
 
 def test_publication_rechecks_a_moving_head_only_once(monkeypatch, tmp_path):
@@ -2277,161 +1810,6 @@ def test_codex_deletion_only_keeps_a_and_b_and_rechecks_c_before_upload(tmp_path
     notes.write_text(notes.read_text().replace("pending", "cancelled"))
     with pytest.raises(subprocess.CalledProcessError):
         publication.checked_stage(spec, ctx)
-
-
-def test_coverage_translated_status_and_reordered_readings():
-    source = ("**변경을 확인했습니다.** 운영 복제본에 예약표는 3월 8일 09:15 KST에 `DELETED`로 기록됐습니다. "
-              "예약표의 잔여 수량은 4개입니다. 환불 여부는 확인되지 않았습니다.")
-    facts = ["3월 8일 09:15 KST에 예약표는 삭제 상태로 기록됐습니다.",
-             "예약표의 잔여 수량은 4개입니다.", "환불 여부는 확인되지 않았습니다."]
-    raw = json.dumps({"conclusion": " ".join(facts), "required_facts": facts}, ensure_ascii=False)
-    text = reply.render(raw, source=source, checked=True)
-    assert text.count("09:15") == 1
-    assert "복제본" not in text and "DELETED" not in text
-    for before, after in (("3월", "5월"), ("8일", "9일"), ("09:15", "09:16"), ("09:15", ""),
-                          ("예약표", "주문표"), ("삭제", "완료"), ("4개", "5개"),
-                          ("확인되지 않았습니다", "확인됐습니다"), ("확인되지 않았습니다", "불가합니다"),
-                          ("삭제", "내부 근거: 삭제")):
-        with pytest.raises(reply.Incomplete):
-            reply.render(raw.replace(before, after), source=source, checked=True)
-
-
-def test_coverage_split_conditions_and_screen_instructions():
-    source = ("일반 취소 기능은 대기에서만 동작하며, 쿠폰이 있으면 복구를 요청합니다. "
-              "문의자는 예약 화면에서 **적용하기**를 누르지 않았다고 설명했습니다. "
-              "화면 코드에서도 이 버튼을 누를 때 이름을 서버에 저장하도록 되어 있습니다.")
-    facts = ["대기 상태에서만 취소할 수 있습니다.", "쿠폰이 있으면 복구를 요청합니다.",
-             "`적용하기`를 누르지 않아 이름이 저장되지 않았습니다.",
-             "예약 화면에서 이름을 입력하고 `적용하기`를 눌러 저장해 주세요."]
-    raw = json.dumps({"conclusion": " ".join(facts), "required_facts": facts}, ensure_ascii=False)
-    assert "적용하기" in reply.render(raw, source=source, checked=True)
-    for before, after in (("상태에서만", "상태에서도"), ("예약 화면", "결제 화면"),
-                          ("복구를 요청합니다", "복구를 요청하지 않습니다")):
-        with pytest.raises(reply.Incomplete):
-            reply.render(raw.replace(before, after), source=source, checked=True)
-    with pytest.raises(reply.Incomplete):
-        reply.render(json.dumps({"conclusion": facts[0], "required_facts": facts[:1]}),
-                     source=source.split(". ")[0] + ".", checked=True)
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize("path", ["compose", "direct", "qna"])
-def test_repair_in_place(qna_app, monkeypatch, agent, path):
-    app, _, log = qna_app
-    runner = app.runner
-    runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "격리 DM은 오후 3시부터 접수합니다."}))
-    adapter = runner.adapters[agent]
-    launch = adapter.start
-    repairs = []
-
-    def capture(prompt, **kwargs):
-        if kwargs["settings"].get("repair"):
-            repairs.append((kwargs["session"], prompt))
-            fact = "격리 DM은 오후 3시부터 접수합니다."
-            packet = {"conclusion": fact, "required_facts": [fact]}
-            if len(repairs) == 1:
-                packet = {"conclusion": "화면에서 버튼을 누르면 저장됩니다."}
-            elif len(repairs) == 2:
-                packet = {"conclusion": "세션은 3시간 동안 유지됩니다."}
-            kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(packet)}
-        return launch(prompt, **kwargs)
-
-    monkeypatch.setattr(adapter, "start", capture)
-    if path == "qna":
-        status, response, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-        assert status == 200
-        run = runner.runs[response["ask_run"]]
-        assert run.thread_read and json.loads(log.read_text())["text"] == run.result
-    elif path == "compose":
-        parent = start(app, "접수 시각을 알려 주세요.")
-        wait(parent, lambda: parent.closed)
-        parent.result += "\n격리 DM은 오후 3시부터 접수합니다."
-        run = runner.compose_slack(parent.id)
-    else:
-        run = start(app, "접수 시각을 질문자용으로 정리해 주세요.")
-    wait(run, lambda: run.closed)
-    assert run.status == "done" and run.coverage_checked and not run.review_required
-    assert repairs == [(run.session, reply.repair_prompt(reply.Incomplete("missing", topic)))
-                       for topic in ("timing", "screen", "duration")]
-    assert run.summary()["reply_repairs"] == 3
-    assert run.summary()["reply_reason"] == "유효 기간이나 소요 시간 정보가 답변에서 빠졌습니다."
-    assert len([e for e in run.events if e["kind"] == "result"]) == 1
-    assert log.exists() == (path == "qna")
-    assert not run.reply_error and "required_facts" not in (runner.store.root / f"{run.id}.json").read_text()
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_repair_repeat_private_review(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "격리 DM은 오후 3시부터 접수합니다."}))
-    status, response, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200
-    run = app.runner.runs[response["ask_run"]]
-    assert run.review_required and not run.coverage_checked and run.summary()["review_required"]
-    assert run.result.startswith("안녕하세요, 확인한 내용 안내드립니다.\n") and json.loads(log.read_text())["text"] == run.result
-    assert app.runner.compose_slack(run.id) is run
-    target = {"channel": "COTHER01", "thread_ts": None, "destination": {"type": "channel"}, "text": run.result}
-    with pytest.raises(RunError, match="invalid_self_dm"):
-        app.runner.send_slack(run.id, [target], raw=True)
-    assert app.runner._send_ask_result(run, target)
-    assert len(log.read_text().splitlines()) == 1
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_cancel_before_repair(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    runner = app.runner
-    runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    monkeypatch.setenv("FAKE_QNA_BODY", "secret_marker")
-    prompt = reply.repair_prompt
-
-    def cancel(failure):
-        runner.cancel(runner.active().id)
-        return prompt(failure)
-
-    monkeypatch.setattr(reply, "repair_prompt", cancel)
-    run = start(app, "질문자용으로 정리해 주세요.")
-    wait(run, lambda: run.closed)
-    assert run.status == "cancelled" and not log.exists()
-    assert "secret_marker" not in (runner.store.root / f"{run.id}.json").read_text()
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_missing_required_facts_stops_despite_rewording(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    runner = app.runner
-    runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    adapter = runner.adapters[agent]
-    launch = adapter.start
-    packet = {"conclusion": "오후 3시부터 접수합니다.", "required_facts": []}
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
-    repairs = []
-
-    def cycle(prompt, **kwargs):
-        if kwargs["settings"].get("repair"):
-            repairs.append(prompt)
-            draft = {"conclusion": "오후 3시부터 접수를 받습니다."} if len(repairs) == 1 else dict(reversed(packet.items()))
-            kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(draft, ensure_ascii=False, indent=2)}
-        return launch(prompt, **kwargs)
-
-    monkeypatch.setattr(adapter, "start", cycle)
-    run = start(app, "질문자용으로 정리해 주세요.")
-    wait(run, lambda: run.closed)
-    assert run.review_required and len(repairs) == 1 and not log.exists()
-    assert "접수를 받습니다" in run.result and "접수합니다" not in str(run.events)
-
-
-def test_repair_stops_at_run_deadline(qna_app, monkeypatch):
-    app, _, log = qna_app
-    monkeypatch.setattr("dougle_gui.runs.REPLY_RUN_SECONDS", 0)
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": "오후 3시부터 접수합니다."}))
-    monkeypatch.setattr(reply, "repair_prompt", lambda _: pytest.fail("시간이 지난 뒤 보완을 요청했습니다."))
-    run = start(app, "질문자용으로 정리해 주세요.")
-    wait(run, lambda: run.closed)
-    assert run.review_required and not log.exists()
 
 
 def test_git_publication_local_round_trip(tmp_path, monkeypatch):
@@ -2585,108 +1963,6 @@ def test_claude_gui_uses_reviewed_writer(fake_claude, tmp_path, monkeypatch):
     assert len(calls()) == 3 and (tmp_path / "args").read_text().count("PATCH") == 1
 
 
-@pytest.mark.parametrize("resolve", [False, True])
-def test_compose_tracks_missing_source_facts_across_different_drafts(qna_app, monkeypatch, resolve):
-    app, _, log = qna_app
-    runner = app.runner
-    parent = start(app, "재고 확인을 부탁드립니다.")
-    wait(parent, lambda: parent.closed)
-    facts = ["입고는 3건입니다.", "배송은 5건입니다.", "반품은 7건입니다.", "취소는 9건입니다."]
-    parent.result += "\n" + " ".join(facts)
-    adapter = runner.adapters[parent.engine]
-    launch = adapter.start
-    attempts = []
-
-    def capture(prompt, **kwargs):
-        n = len(attempts) + 1
-        attempts.append(prompt)
-        selected = facts[:n] if resolve else facts[:1]
-        packet = {"conclusion": f"안내 {n}. " + " ".join(selected), "required_facts": selected}
-        kwargs["env"] = kwargs["env"] | {"FAKE_QNA_BODY": json.dumps(packet)}
-        return launch(prompt, **kwargs)
-
-    monkeypatch.setattr(adapter, "start", capture)
-    run = runner.compose_slack(parent.id)
-    wait(run, lambda: run.closed)
-    assert run.status == "done" and not log.exists()
-    assert run.review_required is not resolve and run.coverage_checked is resolve
-    assert run.summary()["reply_repairs"] == (3 if resolve else 1)
-    assert run.summary()["reply_reason"] == "수량이나 한도 정보가 답변에서 빠졌습니다."
-    assert len(attempts) == run.reply_repairs + 1
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_denied_after_read_sends_review(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_DENY", "1")
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and sent["review_required"]
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.thread_read and run.denials and not run.automation_pending and run.automation_result == "sent"
-    assert run.denials == [{"tool": "Bash" if agent == "claude" else "MCP", "detail": ""}] * (2 if agent == "claude" else 1)
-    # The checked answer stays; what could not be seen is listed under the open-items section.
-    assert "격리 DM입니다." in run.result and reply.GAP_ITEMS["tool"] in run.result
-    assert run.result.endswith("**✦ dougle**") and "**확인이 필요한 부분**" in run.result
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    terminal = json.dumps(run.events, ensure_ascii=False)
-    assert "echo synthetic" not in terminal and "확인 필요 문안을 내 DM으로 보냈습니다" in terminal
-    assert "내 DM을 보내지 않았습니다" not in terminal
-
-
-@pytest.mark.parametrize(("tool", "gap"), [
-    ("mcp__claude_ai_Slack__slack_read_file", "file"), ("mcp__claude_ai_Slack__slack_read_thread", "slack"),
-    ("mcp__claude_ai_Slack__slack_read_canvas", "slack"), ("mcp__claude_ai_Atlassian__getConfluencePage", "tool")])
-def test_qna_denied_attachment_read_sends_review(qna_app, monkeypatch, tool, gap):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_DENY_TOOL", tool)
-    conclusion = "지시서 삭제 방법을 문의해 주셨습니다."
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": conclusion, "required_facts": [conclusion]}))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": "claude"})
-    assert status == 200 and sent["status"] == "sent" and sent["review_required"], sent
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.thread_read and run.denials and run.gap_keys() == [gap]
-    assert run.result == ("안녕하세요, 확인한 내용 안내드립니다.\n" + conclusion + "\n\n**확인이 필요한 부분**\n- "
-                          + reply.GAP_ITEMS[gap] + "\n\n**✦ dougle**")
-    assert reply.valid_review(run.result) and "FPRIVATE01" not in run.result and "slack_read" not in run.result
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    terminal = json.dumps(run.events, ensure_ascii=False)
-    assert "확인 필요 문안을 내 DM으로 보냈습니다" in terminal and "FPRIVATE01" not in terminal
-
-
-def test_qna_investigation_write_still_sends_answer(qna_app, monkeypatch):
-    app, calls, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_WRITE", "1")
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": "claude"})
-    assert status == 200 and sent["status"] == "sent", sent
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.slack_write_attempted and run.thread_read and not run.denials
-    kinds = [(r["kind"], r["delivery_id"].split("-")[0]) for r in run.summary()["sends"]]
-    # The investigation's own post is recorded, and the GUI still makes exactly one self-DM delivery.
-    assert kinds == [("slack_send", "ask"), ("slack_send", "mcp")]
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    assert len(log.read_text().splitlines()) == 1 and len(calls()) == 2
-
-
-def test_qna_review_settles_late_denial():
-    from dougle_gui import qna
-    from dougle_gui.runs import Run
-    run = Run(id="a" * 12, kind="ask", title="", phase="run", argv=[], created=0, thread_read=True,
-              result="안녕하세요, 확인한 내용 안내드립니다.\n가능합니다.\n\n**✦ dougle**", coverage_checked=True)
-    qna._settle_gaps(run)
-    assert run.coverage_checked and not run.review_required
-    run.denials.append({"tool": "기타 도구", "detail": ""})
-    qna._settle_gaps(run)
-    assert run.review_required and not run.coverage_checked and run.confirmation == run.result
-    assert run.result == reply.confirmation_request(gaps=["tool"])
-    run.thread_read = False
-    run.confirmation = ""
-    qna._settle_gaps(run)
-    assert run.result == reply.confirmation_request(gaps=["thread"])
-
-
 def test_codex_reader_exposes_slack_reads_without_writes():
     tools = {}
     for name in (*slack.READ_TOOLS, *slack.WRITE_TOOLS, "slack_unknown"):
@@ -2698,37 +1974,7 @@ def test_codex_reader_exposes_slack_reads_without_writes():
     assert set(entries) == set(slack.READ_TOOLS) - {"slack_read_canvas"}
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_safety_failure_keeps_safe_parts_for_review(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    conclusion = "지시서는 대기 상태에서만 삭제할 수 있습니다."
-    step = "화면에서 삭제 버튼을 누르세요."
-    unsafe = ["SELECT id FROM orders 조회 결과입니다.", "조회는 src/main.py에서 합니다."]
-    packet = {"conclusion": conclusion, "required_facts": [conclusion, step, *unsafe], "sections": [
-        {"title": "처리 방법", "type": "paragraph", "body": step},
-        {"title": "조회 내역", "type": "bullets", "items": unsafe}]}
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet, ensure_ascii=False))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and sent["review_required"]
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.result == ("안녕하세요, 확인한 내용 안내드립니다.\n" + conclusion + "\n\n**처리 방법**\n" + step
-                          + "\n\n**확인이 필요한 부분**\n- " + reply.GAP_ITEMS["internal"] + "\n\n**✦ dougle**")
-    assert reply.valid_review(run.result) and json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-    history = json.dumps(run.events, ensure_ascii=False) + (app.runner.store.root / f"{run.id}.json").read_text()
-    assert "SELECT" not in history and "src/main.py" not in history
-
-
-def test_qna_redaction_falls_back_to_fixed_wording():
-    for raw in ("서명 없음", json.dumps({"unavailable": True}), json.dumps({"conclusion": "x" * 5000})):
-        try:
-            text = reply.redacted(raw)
-        except (ValueError, RecursionError):
-            continue
-        assert text == reply.confirmation_request(gaps=["internal"])
-
-
-def test_codex_unattended_file_change_is_auto_approved():
+def test_codex_ask_file_change_is_auto_approved():
     from dougle_gui.agents.codex import CodexAdapter
     calls = []
 
@@ -2737,228 +1983,11 @@ def test_codex_unattended_file_change_is_auto_approved():
         return True
     params = {"grantRoot": "/tmp/work", "reason": "write"}
     method = "item/fileChange/requestApproval"
-    assert CodexAdapter._interaction(method, params, approve, None, True, qna=True) == {"decision": "accept"}
+    # Every ask path accepts file changes through the same approval as commands.
+    assert CodexAdapter._interaction(method, params, approve, None, True, ask=True) == {"decision": "accept"}
     assert calls == [("Codex 파일 변경", params)]
-    # A person in the GUI keeps the previous decline for file changes outside the sandbox.
+    # Other kinds (publish and the rest) keep declining file changes outside the sandbox.
     assert CodexAdapter._interaction(method, params, approve, None, True) == {"decision": "decline"}
-    assert CodexAdapter._interaction(method, params, lambda *_: False, None, True, qna=True) == {"decision": "decline"}
-
-
-def test_one_line_qna_strict(qna_app):
-    app, _, log = qna_app
-    text = QNA["input"].replace("\n", " ")
-    for invalid in ("> " + text, text + " 보내지 마세요.", text.replace("나에게", "UOTHER01에게"),
-                    text.replace("channel_id C1234567", "channel_id COTHER01"), text + " " + ROOT,
-                    text.replace("ts 1700000000", "ts 1700000001"), text.replace(" - 원문", "  - 원문")):
-        assert slack.qna_origin(invalid) is None
-        assert request(app, "POST", "/api/qna", body=QNA | {"input": invalid})[0] == 400
-    assert not app.runner.runs and not log.exists()
-
-
-def test_one_line_qna_ignores_uncertain_relay(qna_app, monkeypatch):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_SKIP", "1")
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 200
-    app.runner.set_agent_preferences("codex", "test-codex")
-    body = {"kind": "ask", "input": QNA["input"].replace("\n", " ")}
-    monkeypatch.delenv("FAKE_SKIP")
-    run = start(app, body["input"])
-    with app.runner.slot:
-        assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 10)
-    wait(run, lambda: not run.automation_pending)
-    assert run.automation_result == "sent" and len(log.read_text().splitlines()) == 2
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize("legacy", [True, False])
-def test_qna_retry_proven_failure_once(qna_app, monkeypatch, agent, legacy):
-    app, calls, log = qna_app
-    body = QNA | {"agent": agent}
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    # Refusals and unsafe bodies no longer fail the request. A missing signature is the proven pre-send failure.
-    signature = qna.slack_signature
-    monkeypatch.setattr(qna, "slack_signature", SimpleNamespace(signed=lambda text: False))
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (400, {"error": "slack_signature_required"})
-    monkeypatch.setattr(qna, "slack_signature", signature)
-    assert not log.exists()
-    if legacy:
-        old = app.runner.store.load()[0]
-        old["events"] = [e for e in old["events"] if e.get("name") not in ("확인 요청 예시 · 미전송", "다음 조치")]
-        app.runner.store.write(old)
-        # Multiple historical attempts with a prior CLI success but a terminal pre-send failure.
-        for index in (1, 2):
-            key = str(index) * 12
-            app.runner.store.write({**old, "id": key, "root": key, "created": old["created"] - index,
-                "automation_result": None if index == 2 else "not_sent",
-                "events": old["events"][:-1] if index == 2 else old["events"]})
-        with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
-            db.execute("ALTER TABLE requests DROP COLUMN state")
-    monkeypatch.setenv("FAKE_QNA_BODY", '```json\n{"conclusion": "격리 DM입니다."}\n```')
-    status, sent, _ = request(app, "POST", "/api/qna", body=body)
-    assert status == 200 and sent["status"] == "sent" and "```" not in sent["text"]
-    assert len(log.read_text().splitlines()) == 1
-    if agent == "claude":
-        args = calls()[0]
-        allowed = args[args.index("--allowedTools") + 1].split(",")
-        assert "mcp__claude_ai_Google_Cloud_BigQuery__execute_sql_readonly" in allowed
-        assert "mcp__bigquery-toolbox__execute_sql" not in allowed
-        assert "git -C" in args[args.index("--append-system-prompt") + 1]
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_sending_failure_no_receipt_stays_blocked(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    body = QNA | {"agent": agent}
-    def lose_receipt(*args, **kwargs):
-        with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
-            assert db.execute("SELECT state FROM requests").fetchone() == ("sending",)
-        raise RunError("another_run_active", 409)
-    monkeypatch.setattr(app.runner, "send_slack", lose_receipt)
-    assert request(app, "POST", "/api/qna", body=body)[:2] == (502, {"error": "delivery_uncertain"})
-    assert not log.exists()
-
-
-@pytest.mark.parametrize("state", ["active", None])
-def test_qna_never_uses_stale_or_conflicting_failure(qna_app, monkeypatch, state):
-    app, _, log = qna_app
-    signature = qna.slack_signature
-    monkeypatch.setattr(qna, "slack_signature", SimpleNamespace(signed=lambda text: False))
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 400
-    monkeypatch.setattr(qna, "slack_signature", signature)
-    with sqlite3.connect(app.home / "qna" / "requests.sqlite3") as db:
-        db.execute("UPDATE requests SET state=?", (state,))
-    if state is None:
-        row = app.runner.store.load()[0]
-        app.runner.store.write({**row, "id": "f" * 12, "phase": "send", "parent": row["id"]})
-    assert request(app, "POST", "/api/qna", body=QNA)[0] == 200
-    assert len(log.read_text().splitlines()) == 1
-
-
-def test_qna_fence_and_public_progress():
-    from dougle_gui.reply_progress import command_summary, public_step, reason
-    packet = '{"conclusion":"신청 가능합니다."}'
-    assert reply.render("```\r\n" + packet + "\r\n```") == reply.render(packet)
-    for invalid in ("본문\n```json\n" + packet + "\n```", "```json\n" + packet + "\n```\n뒤",
-                    "```json\n" + packet + "\n```\n" * 2, "```json\n본문\n```", packet + packet):
-        with pytest.raises(ValueError):
-            reply.render(invalid)
-    for sentence in ("지시서 삭제 조건을 코드와 데이터에서 확인하겠습니다.", "피킹 중 적치 가능 여부를 확인하고 있습니다.",
-                     "입하확정 이후 과입고가 가능한지 확인하고 있습니다.", "소비기한별 분할 검수 조건을 검토합니다."):
-        assert public_step("[공개 진행] " + sentence) == public_step(sentence, codex=True) == sentence
-        assert public_step(sentence) is None
-    for unsafe in ('{"conclusion":"지시서 삭제 조건을 확인합니다."}', '담당자 김철수님 권한 확인', '토큰을 확인합니다.'):
-        assert public_step("[공개 진행] " + unsafe) is None
-    assert "cd [보호] && git cat-file" in command_summary("cd /private-secret && git cat-file -e secret")
-    assert "private" not in command_summary("git -C /private-secret show HEAD:private")
-    assert "경로" in reason("No such file or directory: private")
-    assert "권한" in reason("무인 자동 Q&A에서는 추가 권한을 허용하지 않습니다.")
-
-
-def test_qna_toolbox_requires_explicit_readonly(tmp_path, monkeypatch):
-    from dougle_gui.agents.claude import readonly_toolbox
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
-    config = tmp_path / ".claude.json"
-    valid = {"command": "toolbox", "args": ["--prebuilt", "bigquery", "--stdio"],
-             "env": {"BIGQUERY_WRITE_MODE": "blocked"}}
-    for change in ({}, {"args": []}, {"command": "shell"}, {"env": {}}, {"env": {"BIGQUERY_WRITE_MODE": "allowed"}}):
-        config.write_text(json.dumps({"mcpServers": {"bigquery-toolbox": valid | change}}))
-        assert bool(readonly_toolbox()) == (not change)
-
-
-@pytest.mark.parametrize("agent,mode", [("claude", "git"), ("claude", "db")])
-@pytest.mark.parametrize("detailed", [True, False])
-def test_qna_denied_reads_only_allow_owner_confirmation(qna_app, monkeypatch, agent, mode, detailed):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_DENIED_READ", mode)
-    conclusion = "지시서 삭제 방법을 문의해 주셨습니다."
-    issue = "삭제하려는 지시서의 현재 상태를 알려 주세요."
-    packet = {"conclusion": conclusion, "required_facts": [conclusion, issue], "sections": [
-        {"title": "확인이 필요한 부분", "type": "bullets", "items": [issue]}]} if detailed else {
-            "conclusion": "모두 삭제 가능합니다."}
-    monkeypatch.setenv("FAKE_QNA_BODY", "```json\n" + json.dumps(packet) + "\n```")
-    body = QNA | {"agent": agent}
-    status, sent, _ = request(app, "POST", "/api/qna", body=body)
-    assert status == 200
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.denials and run.thread_read and run.review_required and not run.coverage_checked
-    assert run.result.startswith("안녕하세요, 확인한 내용 안내드립니다.\n") and "**확인이 필요한 부분**" in run.result
-    assert "삭제 가능합니다" not in run.result and "SELECT" not in json.dumps(run.events)
-    if not detailed:
-        assert run.reply_repairs == 1
-    if detailed:
-        assert conclusion in run.result and issue in run.result
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_general_denial_wins_over_partial(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_DENIED_READ", "git")
-    monkeypatch.setenv("FAKE_QNA_DENY", "1")
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and sent["review_required"] and reply.GAP_ITEMS["tool"] in sent["text"]
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.denials and run.confirmation == run.result
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-
-
-def test_qna_denial_classifier_never_allows_writes():
-    from dougle_gui.agents.claude import TOOLBOX_READ, denied_read
-    assert not denied_read(TOOLBOX_READ, {"sql": "SELECT 1; DELETE FROM test"})
-    assert not denied_read("Bash", {"command": "cd a && git cat-file -t HEAD; git push"})
-    assert not denied_read("Write", {"file_path": "private"})
-    assert not denied_read("mcp__unknown__execute_sql", {"sql": "SELECT 1"})
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize("denied", [True, False])
-def test_qna_keeps_checked_sections_before_open_item(qna_app, monkeypatch, agent, denied):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    if denied:
-        monkeypatch.setenv("FAKE_DENIED_READ", "git")
-    conclusion = "원문에 접수 이력이 있습니다."
-    known = "A 화면에 접수 기록이 2건 표시됩니다."
-    item = "적용 시점을 확인해 주세요."
-    packet = {"required_facts": [conclusion, known, item], "conclusion": conclusion, "sections": [
-        {"title": "접수 내역", "type": "paragraph", "body": known},
-        {"title": "확인이 필요한 부분", "type": "bullets", "items": [item]}]}
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and known in sent["text"] and item in sent["text"]
-    assert json.loads(log.read_text())["text"] == sent["text"]
-
-
-def test_qna_query_error_recovery_requires_matching_read():
-    from dougle_gui.reply_progress import Progress
-    from dougle_gui.runs import Run
-    progress = Progress(Run(id="demo", kind="ask", phase="run", title="", argv=[], created=0))
-    for index, sql in enumerate(("SELECT 1", "SELECT 2", "SELECT 1")):
-        progress.start(str(index), "execute_sql", {"sql": sql})
-        progress.finish(str(index), index != 0, "private-error")
-        assert progress.query_incomplete == (index != 2)
-    assert "private-error" not in json.dumps(progress.run.events)
-
-
-def test_qna_private_confirmation_rejects_conflicting_facts():
-    packet = {"required_facts": ["발급 후 12시간 유효합니다."], "conclusion": "발급 후 24시간 유효합니다.",
-              "sections": [{"title": "확인이 필요한 부분", "type": "bullets", "items": ["적용 시점을 확인해 주세요."]}]}
-    with pytest.raises(reply.Incomplete, match="conflict"):
-        reply.private_confirmation(json.dumps(packet))
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_qna_verified_thread_no_conclusion_requests_confirmation(qna_app, monkeypatch, agent):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    monkeypatch.setenv("FAKE_QNA_BODY", '{"unavailable":true}')
-    status, sent, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-    assert status == 200 and sent["text"] == reply.confirmation_request()
-    run = app.runner.runs[sent["ask_run"]]
-    assert run.thread_read and run.review_required and not run.coverage_checked
-    assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
@@ -2966,16 +1995,19 @@ def test_qna_each_submission_gets_a_new_delivery(qna_app, monkeypatch, agent):
     app, _, log = qna_app
     monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
     body = dict(QNA, agent=agent)
-    # Unconfirmed delivery belongs only to the original operation, even for a four-field client.
+    # A send without a link is reported, and the next submission is a new investigation and a new send.
     monkeypatch.setenv("FAKE_NO_LINK", "1")
     monkeypatch.setenv("FAKE_LINK", "bad")
-    assert request(app, "POST", "/api/qna", body=body)[0] == 502
+    status, first, _ = request(app, "POST", "/api/qna", body=body)
     monkeypatch.delenv("FAKE_NO_LINK")
     monkeypatch.delenv("FAKE_LINK")
     old = next(r for r in app.runner.runs.values() if r.phase == "run")
-    assert old.automation_result == "delivery_uncertain"
+    if agent == "codex":
+        assert status == 502 and old.automation_result == "delivery_failed"
+    else:
+        assert status == 200 and first["link"] is None and old.automation_result == "sent"
     fresh = [request(app, "POST", "/api/qna", body=body)[1] for _ in range(2)]
-    assert fresh[0]["ask_run"] != fresh[1]["ask_run"] and old.automation_result == "delivery_uncertain"
+    assert fresh[0]["ask_run"] != fresh[1]["ask_run"]
     other = "codex" if agent == "claude" else "claude"
     app.runner.set_agent_preferences(other, "test-codex" if other == "codex" else "claude-sonnet-5-5")
     for _ in range(2):
@@ -2983,12 +2015,12 @@ def test_qna_each_submission_gets_a_new_delivery(qna_app, monkeypatch, agent):
         with app.runner.slot:
             assert app.runner.slot.wait_for(lambda: app.runner.qna_thread is None, 15)
         wait(run, lambda: not run.automation_pending)
-        assert run.thread_read and run.engine == other and run.automation_result == "sent"
+        assert run.engine == other and run.automation_result == "sent"
     assert request(app, "POST", "/api/qna", body=body)[0] == 200
     changed = body | {"agent": other, "input": body["input"].replace("\n", " ")}
     assert request(app, "POST", "/api/qna", body=changed)[0] == 200
     asks = [r for r in app.runner.runs.values() if r.phase == "run"]
-    assert len(asks) == len({r.qna_key for r in asks}) == len(log.read_text().splitlines()) == 7
+    assert len(asks) == len(log.read_text().splitlines()) == 7
     assert all(len(r.summary()["sends"]) == 1 for r in asks)
     assert all(json.loads(line)["target"] == "UME00001" for line in log.read_text().splitlines())
 
@@ -3026,60 +2058,12 @@ def test_qna_gui_and_relay_wait_in_order(qna_app, monkeypatch):
     first = responses["gui"]
     second = app.runner.runs[responses["relay"][1]["ask_run"]]
     assert first.automation_result == second.automation_result == "sent"
-    assert first.finished < second.created and first.qna_key != second.qna_key
+    assert first.finished < second.created and first.id != second.id
     assert not app.runner.qna_queue and len(log.read_text().splitlines()) == 2
 
 
 DATA_READ = "SELECT status FROM `example.hidden_dataset.items`"
 CATALOG_READ = "SELECT schema_name FROM `example.region-asia-northeast3.INFORMATION_SCHEMA.SCHEMATA` WHERE REGEXP_CONTAINS(schema_name,'example')"
-
-
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize("mode", ["auxiliary", "unknown", "topic", "incomplete", "failed", "retry", "ordinary"])
-def test_catalog_evidence_and_terminal(qna_app, monkeypatch, agent, mode):
-    app, _, log = qna_app
-    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
-    table = "SELECT table_name FROM `example.hidden_dataset.INFORMATION_SCHEMA.TABLES`"
-    reads = [(table, ""), (table + " LIMIT 5", ""), (DATA_READ, ""), (DATA_READ + " LIMIT 8", "")]
-    if mode in ("failed", "retry"):
-        reads.append((DATA_READ, "hidden-error timeout"))
-    if mode == "retry":
-        reads.append((DATA_READ, ""))
-    reads.append((CATALOG_READ, "Access Denied hidden-error"))
-    monkeypatch.setenv("FAKE_SQL_EVENTS", json.dumps(reads))
-    if mode == "topic":
-        monkeypatch.setenv("FAKE_TOPIC", "스키마 목록을 알려 주세요.")
-        monkeypatch.setenv("FAKE_READ", "스키마 목록을 알려 주세요.")
-    conclusion = "접수가 완료되었습니다."
-    packet = {"conclusion": conclusion, "required_facts": [conclusion]}
-    if mode != "unknown":
-        packet["auxiliary_catalog_only"] = True
-    if mode == "incomplete":
-        issue = "처리 상태를 확인해야 합니다."
-        packet["sections"] = [{"title": "확인이 필요한 부분", "type": "bullets", "items": [issue]}]
-        packet["required_facts"].append(issue)
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps(packet))
-    if mode == "ordinary":
-        app.runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-        run = start(app, "접수 조건을 조사해 주세요.")
-        wait(run, lambda: run.closed)
-        assert not log.exists() and run.status == "done"
-    else:
-        status, response, _ = request(app, "POST", "/api/qna", body=QNA | {"agent": agent})
-        assert status == 200
-        run = app.runner.runs[response["ask_run"]]
-        review = mode not in ("auxiliary", "retry")
-        assert run.review_required == response.get("review_required", False) == review
-        assert run.coverage_checked != review
-        assert run.result.startswith("안녕하세요, 확인한 내용 안내드립니다.\n")
-        assert json.loads(log.read_text()) == {"target": "UME00001", "text": run.result}
-        if review:
-            assert "**확인이 필요한 부분**" in run.result
-            assert not any(e.get("detail") == "통과했습니다." for e in run.events)
-    public = json.dumps(run.events, ensure_ascii=False)
-    assert "INFORMATION_SCHEMA.SCHEMATA" in public and "접근할 권한" in public and "BigQuery · SELECT" in public
-    for secret in ("SELECT ", "hidden-", "hidden_dataset", "auxiliary_catalog_only", "region-asia-"):
-        assert secret not in public and secret not in (app.runner.store.root / f"{run.id}.json").read_text()
 
 
 def test_catalog_classification_and_scope():
@@ -3094,7 +2078,7 @@ def test_catalog_classification_and_scope():
                                (3, "bigquery", CATALOG_READ, True)]:
         progress.start(str(i), "execute_sql", {"sql": sql}, server)
         progress.finish(str(i), ok, "access denied")
-    assert progress.query_incomplete and not progress.auxiliary_only()
+    assert any(e.get("tool_status") == "error" for e in progress.run.events)
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
@@ -3122,40 +2106,6 @@ def test_markdown_transport_keeps_table_and_breaks(codex_app, monkeypatch, agent
     assert child.status == "done"
 
 
-@pytest.mark.parametrize("agent", ["claude", "codex"])
-@pytest.mark.parametrize("mode", ["explicit", "compose", "follow"])
-def test_auxiliary_on_interactive_answers(qna_app, monkeypatch, agent, mode):
-    app, _, log = qna_app
-    runner = app.runner
-    runner.set_agent_preferences(agent, "test-codex" if agent == "codex" else "claude-sonnet-5-5")
-    if mode != "explicit":
-        parent = start(app, "접수 조건을 알려 주세요.")
-        wait(parent, lambda: parent.closed)
-    monkeypatch.setenv("FAKE_SQL_EVENTS", json.dumps([(DATA_READ, ""), (CATALOG_READ, "Access Denied")]))
-    conclusion = "접수되었습니다."
-    monkeypatch.setenv("FAKE_QNA_BODY", json.dumps({"conclusion": conclusion, "required_facts": [conclusion],
-                                                     "auxiliary_catalog_only": True}))
-    run = runner.compose_slack(parent.id) if mode == "compose" else start(
-        app, "질문자용으로 정리해 주세요.", parent.session if mode == "follow" else None)
-    wait(run, lambda: run.closed)
-    assert run.coverage_checked and not run.review_required and not log.exists()
-    assert conclusion in run.result and "hidden" not in json.dumps(run.events)
-
-
-def test_review_source_and_status_are_separate_from_content():
-    source = "접수는 2건입니다."
-    issue = "이후 진행 상황은 담당 부서에서 추가 확인이 필요합니다."
-    packet = {"conclusion": source, "required_facts": [source, issue],
-              "sections": [{"title": "확인이 필요한 부분", "type": "paragraph", "body": issue}]}
-    raw = json.dumps(packet)
-    assert issue in reply.private_confirmation(raw, source=source, strict=False)
-    with pytest.raises(reply.Incomplete):
-        reply.private_confirmation(raw, source="접수는 3건입니다.", strict=False)
-    for mark in ("[확인 필요]", "[검토 필요]", "[검증 완료]", "[전송 완료]"):
-        with pytest.raises(reply.Incomplete):
-            reply.render(json.dumps({"conclusion": mark + source}))
-
-
 def test_progress_public_command_target_and_unconfirmed_read():
     from dougle_gui.reply_progress import Progress, command_summary
     from dougle_gui.runs import Run
@@ -3169,10 +2119,12 @@ def test_progress_public_command_target_and_unconfirmed_read():
             progress.start(key, "execute_sql", {"sql": DATA_READ}, "bigquery")
         if key != "pending":
             progress.finish(key, True, receipt=key != "missing")
-        assert progress.query_incomplete and not progress.auxiliary_only()
+        progress.close()
+        # An unconfirmed read shows as an error on the page; it never changes the answer.
+        assert key == "duplicate" or any(e.get("tool_status") == "error" for e in progress.run.events)
     orphan = Progress(Run(id="demo", kind="ask", phase="run", title="", argv=[], created=0))
     orphan.finish("unknown", True, name="execute_sql")
-    assert orphan.query_incomplete and not orphan.auxiliary_only()
+    assert any(e.get("tool_status") == "error" for e in orphan.run.events)
 
 
 def test_terminal_safe_input_preserves_shell_and_api_structure():
@@ -3357,3 +2309,66 @@ def test_preflight_failure_reports_only_recognized_error_and_holds_removals(monk
                           tmp_path, tmp_path / ".dougle", None, "abc")
     assert reason in plan["add"][0]["hold"] and "남은 후보" in plan["remove"][0]["hold"]
     assert "private" not in json.dumps(plan)
+
+
+# The two cases that used to stop the 3qna self DM, with synthetic data.
+PROGRESS_PACKET = "[공개 진행] 문의 화면을 확인했고 이제 답변 문안을 정리하고 있습니다.\n\n" + json.dumps({
+    "conclusion": "기기 시작 화면에서 비밀번호를 입력하면 진행할 수 있습니다.",
+    "sections": [{"title": "처리 순서", "type": "numbered",
+                  "items": ["Android 시작 비밀번호 화면에서 기기 비밀번호를 입력합니다.", "토큰 재발급 안내가 나오면 다시 로그인합니다."]},
+                 {"title": reply.CONFIRMATION_TITLE, "type": "bullets", "items": ["기기 비밀번호를 모르는 경우 관리자에게 알려 주세요."]}],
+}, ensure_ascii=False)
+PROGRESS_REPLY = ("안녕하세요, 확인한 내용 안내드립니다.\n기기 시작 화면에서 비밀번호를 입력하면 진행할 수 있습니다.\n\n"
+                  "**처리 순서**\n1. Android 시작 비밀번호 화면에서 기기 비밀번호를 입력합니다.\n"
+                  "2. 토큰 재발급 안내가 나오면 다시 로그인합니다.\n\n"
+                  f"**{reply.CONFIRMATION_TITLE}**\n- 기기 비밀번호를 모르는 경우 관리자에게 알려 주세요.\n\n**✦ dougle**")
+
+
+def test_plain_answer_keeps_the_investigation_as_written():
+    assert reply.plain_answer(PROGRESS_PACKET) == (PROGRESS_REPLY, True)
+    # Words like password or token, long identifiers and informal endings are the answer, not a reason to stop.
+    raw = json.dumps({"conclusion": "토큰 값 ABCDEFGHIJKLMNOPQRSTUVWXYZ123456 는 재발급하면 된다."}, ensure_ascii=False)
+    assert "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456" in reply.plain_answer(raw)[0]
+    # Prose that never became JSON is sent as it is, without the progress lines, with the usual signature.
+    text = "[공개 진행] 확인하고 있습니다.\n비밀번호 화면은 기기 설정에서 끌 수 있습니다.\n**✦ dougle**"
+    assert reply.plain_answer(text) == ("비밀번호 화면은 기기 설정에서 끌 수 있습니다.\n\n**✦ dougle**", False)
+    assert reply.plain_answer("") == (reply.UNSURE + "\n\n**✦ dougle**", True)
+    assert reply.plain_answer('{"unavailable":true}') == (
+        "안녕하세요, 확인한 내용 안내드립니다.\n" + reply.UNSURE + "\n\n**✦ dougle**", True)
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+@pytest.mark.parametrize(("body", "expected", "review"), [
+    (PROGRESS_PACKET, PROGRESS_REPLY, True),
+    ("조사 결과입니다.\n비밀번호 화면은 기기 설정에서 끌 수 있습니다.",
+     "조사 결과입니다.\n비밀번호 화면은 기기 설정에서 끌 수 있습니다.\n\n**✦ dougle**", False),
+])
+def test_qna_sends_the_investigation_as_written(qna_app, monkeypatch, agent, body, expected, review):
+    app, _, log = qna_app
+    monkeypatch.setenv("FAKE_CLAUDE_QNA", "1")
+    monkeypatch.setenv("FAKE_QNA_BODY", body)
+    status, response, _ = request(app, "POST", "/api/qna", body=dict(QNA, agent=agent))
+    assert status == 200 and response["status"] == "sent" and response["text"] == expected
+    assert bool(response.get("review_required")) is review
+    assert json.loads(log.read_text()) == {"target": "UME00001", "text": expected}
+    ask = app.runner.runs[response["ask_run"]]
+    assert ask.result == expected and ask.automation_result == "sent"
+
+
+def test_a_manual_claude_limit_asks_again_in_codex(qna_app, monkeypatch):
+    app, calls, _ = qna_app
+    app.runner.set_agent_preferences("codex", "test-codex")
+    app.runner.set_agent_preferences("claude", "claude-sonnet-5-5")
+    monkeypatch.setenv("FAKE_CODEX_EXPECT_MODEL", "test-codex")
+    monkeypatch.setenv("FAKE_QNA_FAILURE", "limit")
+    first = start(app, "회송 조건")
+    wait(first, lambda: first.closed)
+    assert first.status == "failed" and first.usage_limited
+    deadline = time.time() + 10
+    while time.time() < deadline and not any(r.engine == "codex" for r in app.runner.runs.values()):
+        time.sleep(0.05)
+    retry = next(r for r in app.runner.runs.values() if r.engine == "codex")
+    wait(retry, lambda: retry.closed)
+    assert retry.title == first.title and retry.status == "done" and retry.parent is None
+    assert any(e.get("name") == "Codex 재조사" for e in first.events)
+    assert app.runner.agent_selection() == ("claude", "claude-sonnet-5-5") and len(calls()) == 1

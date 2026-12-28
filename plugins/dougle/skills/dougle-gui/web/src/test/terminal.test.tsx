@@ -268,7 +268,7 @@ describe('복사 버튼', () => {
   });
 });
 
-it('keeps a private review notice outside the edited Slack body and preview', async () => {
+it('keeps the legacy review header out of the Slack body and never limits where it goes', async () => {
   const id = 'aaaaaaaaaaaa';
   stubFetch({
     '/api/slack/destinations': { default: 'c', destinations: [
@@ -277,13 +277,13 @@ it('keeps a private review notice outside the edited Slack body and preview', as
       result: '[확인 필요]\n안녕하세요, 확인한 내용 안내드립니다.\n확인해 주세요.\n\n**✦ dougle**' },
   });
   await act(async () => { render(<SendPanel runId={id} sends={() => []} answerText="답변" onClose={() => {}} onFail={() => {}} />); });
-  expect(screen.getByText(/본인 검토용 문안은/)).toBeTruthy();
+  expect(screen.queryByText(/본인 검토용 문안은/)).toBeNull();
   const input = document.querySelector('textarea')!;
   expect(input.value.startsWith('안녕하세요')).toBe(true);
   fireEvent.change(input, { target: { value: input.value.replace('확인해 주세요.', '다시 확인해 주세요.') } });
   expect(document.querySelector('.slack-lines')?.textContent).not.toContain('[확인 필요]');
-  expect((document.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(document.querySelector('input[value=c]')!);
+  // An answer with open items may go to any picked place, a channel included.
+  expect((document.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(false);
   fireEvent.click(document.querySelector('input[value=me]')!);
   expect((document.querySelector('[data-send]') as HTMLButtonElement).disabled).toBe(false);
 });
