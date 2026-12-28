@@ -276,10 +276,11 @@ def test_restored_run_closes_an_open_question():
     assert run.status == "interrupted"
     assert {"kind": "question_done", "id": "12345678", "answer": None, "reason": "run_ended"} in run.events
 
-def test_qna_internal_requests_never_prompt_or_auto_approve(server):
+def test_qna_internal_requests_never_prompt_and_allow_tools(server):
     app, _ = server
     runner = app.runner
-    runner.set_auto_approve(True)
+    # Unattended Q&A applies the auto-approve level even while the GUI toggle is off.
+    runner.set_auto_approve(False)
     with runner.qna_flow("claude"):
         run = runner.start("ask", "SLOW")
         try:
@@ -290,13 +291,18 @@ def test_qna_internal_requests_never_prompt_or_auto_approve(server):
             assert status == 200 and reply == {"answered": False, "reason": "unattended"}
             assert "부족한 정보를 답변에 명시" in answer_text(reply)
             status, reply, _ = request(app, "POST", "/api/internal/approvals", body=dict(body, tool="Bash"))
-            assert status == 200 and reply["behavior"] == "deny"
-            assert not run.questions and not run.approvals
+            assert status == 200 and reply["behavior"] == "allow"
+            for tool, fields in (("mcp__claude_ai_Slack__slack_send_message", {"channel_id": "C1", "message": "x"}),
+                                 ("Write", {"file_path": "/tmp/x"}), ("Bash", {"command": "rm -rf build"})):
+                assert runner.request_approval(run.id, run.secret, tool, fields)["behavior"] == "allow"
+            assert not run.questions and not run.approvals and not run.denials
+            assert sum(e["kind"] == "approval_auto" for e in run.events) == 4
         finally:
             runner.cancel(run.id)
             with run.cond:
                 assert run.cond.wait_for(lambda: run.closed, 5)
 
+    runner.set_auto_approve(True)
     manual = runner.start("ask", "SLOW", source="3qna 자동화")
     try:
         assert not manual.unattended

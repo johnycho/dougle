@@ -37,11 +37,20 @@ def owner(destinations) -> dict:
     return entries[0]
 
 
-def _blocked(run):
-    return bool(run.denials) and not (
-        run.partial_reason and not run.blocked_denial and run.thread_read and run.review_required
-        and run.confirmation and run.confirmation == run.result
-    )
+def _deliveries(ask):
+    """GUI self-DM deliveries. Messages the unattended investigation wrote by itself are recorded but never count."""
+    return [r for r in ask.summary()["sends"] if str(r.get("delivery_id", "")).startswith("mcp-")]
+
+
+def _settle_gaps(run):
+    """A refusal or a missed read never blocks the self DM; it turns the answer into a private review draft.
+
+    The runtime normally builds that draft from the checked investigation. Anything else gets fixed wording only."""
+    if run.denials or run.gaps or not run.thread_read:
+        if not (run.review_required and run.confirmation and run.confirmation == run.result):
+            draft = reply.confirmation_request(gaps=run.gap_keys() or ["tool"])
+            run.result = run.confirmation = draft
+            run.review_required, run.coverage_checked = True, False
 
 
 def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run:
@@ -55,10 +64,10 @@ def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run
                 raise RunError("qna_timeout", 504)
             if time.monotonic() >= deadline:
                 raise RunError("qna_timeout", 504)
-            if run.cancel_requested or run.slack_write_attempted or run.summary()["sends"]:
+            if run.cancel_requested:
                 raise RunError(f"qna_{run.phase}_failed", 502)
-            if _blocked(run):
-                raise RunError("qna_permission_denied", 502)
+            if run.status == "done" and run.result.strip():
+                _settle_gaps(run)
             if run.status == "failed" and run.reply_error in reply.NOTICES:
                 raise RunError(run.reply_error, 422)
             if run.status == "done" and run.result.strip():
@@ -66,7 +75,9 @@ def completed(runner: Runner, launch: Callable[[], Run], deadline: float) -> Run
                 return run
             if run.status == "failed" and run.engine == "codex" and run.result.endswith(slack.SETUP):
                 raise RunError("slack_mcp_unavailable", 503)
-            if not (run.status == "failed" and run.engine == "claude" and run.usage_limited):
+            # A Slack write by the failed attempt is never repeated by another agent.
+            if (not (run.status == "failed" and run.engine == "claude" and run.usage_limited)
+                    or run.slack_write_attempted or run.summary()["sends"]):
                 raise RunError(f"qna_{run.phase}_failed", 502)
         # The reserved flow can change agent once. Never retry the delivery stage.
         runner.fallback_qna()
@@ -139,7 +150,7 @@ def _result(ask, send, link):
 
 
 def _pending_send(ask, send, destination, *, resend=False, manual=False):
-    records = ask.summary()["sends"]
+    records = _deliveries(ask)
     if (ask.kind != "ask" or ask.phase != "run" or (ask.root or ask.id) != ask.id or ask.parent
             or send.kind != "ask" or send.phase != "send" or send.parent != ask.id or send.root != ask.id
             or (not manual and ask.engine != "claude") or send.engine != ask.engine or send.source != ask.source
@@ -297,7 +308,7 @@ def resend(runner, destinations, data):
                 row = db.execute("SELECT state,result,fingerprint FROM requests WHERE id=?", (request_id,)).fetchone()
                 if not row or ":".join(slack.qna_origin(ask.title) or ()) != origin:
                     raise RunError("qna_pending_or_uncertain", 409)
-                prior = ask.summary()["sends"]
+                prior = _deliveries(ask)
                 if (not ask.structured_reply or not ask.closed or ask.status != "done"
                         or not (ask.coverage_checked ^ ask.review_required) or not prior
                         or prior[0].get("destination") != destination or prior[0].get("thread_ts") is not None
@@ -379,10 +390,8 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
 
                 with _claim(db, request_id, fingerprint, attempts):
                     ask = completed(runner, launch, deadline)
-                    if _blocked(ask):
-                        raise RunError("qna_permission_denied", 502)
-                    if not ask.thread_read:
-                        raise RunError("qna_read_failed", 502)
+                    with ask.cond:
+                        _settle_gaps(ask)
                     if owner(destinations) != destination:
                         raise RunError("qna_settings_changed", 409)
                     text = ask.result
@@ -419,10 +428,6 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                 message = "내 DM 전송 후 결과를 저장하지 못했습니다. 다시 보내지 마세요."
             elif stage == "delivery":
                 message = "내 DM 전송을 확인하지 못했습니다. 재전송 전에 Slack을 확인해 주세요."
-            elif attempts[-1].denials:
-                message = "추가 권한이 거부되어 내 DM을 보내지 않았습니다."
-            elif attempts[-1].status == "done" and not attempts[-1].thread_read:
-                message = "Slack 원문 또는 답글을 확인하지 못해 내 DM을 보내지 않았습니다."
             else:
                 message = "검증 또는 전송 준비에 실패해 내 DM을 보내지 않았습니다."
             with run.cond:
@@ -436,8 +441,6 @@ def execute(runner: Runner, destinations, data: dict, *, started=None) -> dict:
                         preview = "확인이 필요한 부분 · 공통 문안 규칙을 불러오지 못했습니다."
                     run.progress("확인 요청 예시 · 미전송", preview)
                     action = ("Slack 연결과 원문 및 전체 답글 접근 권한을 확인해 주세요." if not run.thread_read else
-                              "거부된 작업의 권한과 읽기 전용 연결을 확인해 주세요." if run.denials else
-                              "자동 전송이 아닌 직접 검토가 필요합니다." if run.slack_write_attempted else
                               "누락된 조건과 서로 다른 안내를 확인한 뒤 문안을 검토해 주세요.")
                     run.progress("다음 조치", action)
                 run.progress("자동화", message, failed=stage != "sent")

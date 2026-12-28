@@ -243,7 +243,7 @@ def safe_value(key, value):
 def describe(name, fields, *, approval=False):
     fields = fields if isinstance(fields, dict) else {}
     tool = name.split("__")[-1].removeprefix("local_")
-    if tool not in TOOLS and tool not in ("Bash", "Codex Bash"):
+    if tool not in TOOLS and tool not in ("Bash", "Codex Bash", "Codex 파일 변경"):
         tool = tool if re.fullmatch(r"[a-zA-Z][\w.-]{0,63}", tool, re.ASCII) and not SECRET.search(tool) else "MCP"
     sql = fields.get("sql", fields.get("query"))
     if ("sql" in fields or tool in ("execute_sql", "execute_sql_readonly")

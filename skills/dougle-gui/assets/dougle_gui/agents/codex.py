@@ -148,8 +148,11 @@ class CodexAdapter:
                     if interaction.get("question") or interaction.get("structured_reply"):
                         yield AgentEvent("tool_end", {"id": f"dynamic:{request_id}", "ok": reply["success"]})
                 else:
-                    reply = self._interaction(method, params, approve, question, policy != "never")
-                    if interaction.get("qna") and method in {
+                    reply = self._interaction(method, params, approve, question, policy != "never",
+                                              qna=bool(interaction.get("qna")))
+                    accepted = method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval") and (
+                        reply or {}).get("decision") == "accept"
+                    if interaction.get("qna") and not accepted and method in {
                             "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
                             "item/permissions/requestApproval", "mcpServer/elicitation/request"}:
                         yield AgentEvent("denied", {"name": "Bash" if "commandExecution" in method else "MCP",
@@ -306,11 +309,12 @@ class CodexAdapter:
                 if turn and completed.get("id") == turn:
                     if reader and (interaction.get("qna") or interaction.get("ask_target")):
                         required = slack.threads(interaction["question"])
-                        if required and not required.keys() <= reader.completed:
+                        # Unattended Q&A keeps its investigation and lists the missed thread for review instead.
+                        if required and not required.keys() <= reader.completed and not interaction.get("qna"):
                             yield AgentEvent("result", {"is_error": True, "session_id": thread,
                                 "result": "Slack 스레드 원문과 답글을 확인하지 못했습니다. " + slack.SETUP})
                             return
-                        interaction["thread_read"] = bool(required)
+                        interaction["thread_read"] = bool(required) and required.keys() <= reader.completed
                         interaction["catalog_required"] = bool(required.keys() & reader.catalog_topics)
                     if interaction["confirm"] and not interaction.get("published"):
                         yield AgentEvent("result", {"is_error": True, "session_id": thread,
@@ -321,7 +325,7 @@ class CodexAdapter:
                     return
 
     @staticmethod
-    def _interaction(method, params, approve, question, enabled):
+    def _interaction(method, params, approve, question, enabled, *, qna=False):
         if method == "item/commandExecution/requestApproval":
             fields = {key: params.get(key) for key in ("command", "cwd", "reason")}
             allowed = (enabled and params.get("kind", "command") == "command" and fields["command"]
@@ -329,7 +333,10 @@ class CodexAdapter:
                        and approve("Codex Bash", fields))
             return {"decision": "accept" if allowed else "decline"}
         if method == "item/fileChange/requestApproval":
-            return {"decision": "decline"}
+            # Unattended Q&A applies the same automatic approval to file changes as to commands.
+            fields = {key: params.get(key) for key in ("grantRoot", "reason")}
+            allowed = qna and enabled and approve("Codex 파일 변경", fields)
+            return {"decision": "accept" if allowed else "decline"}
         if method == "item/tool/requestUserInput":
             answers = {}
             for entry in (params.get("questions") or []) if enabled else ():
